@@ -208,17 +208,17 @@ public enum LibraryAPI {
     /// row, so the newest plays are on the last pages: walk them all (rows are sorted client-side).
     private static func serverHistories() async throws -> [ListenHistoryItem] {
         let pageSize = 200
-        var records: [[String: Any]] = []
-        var seen = Set<String>()
-        for page in 0..<40 {
-            let data = try await request(.listenHistories(pageIndex: page, pageSize: pageSize))
-            let chunk = arrayPayload(try jsonObject(data))
-            let fresh = chunk.filter { seen.insert(string($0, "id")).inserted || string($0, "id").isEmpty }
-            if fresh.isEmpty { break }
-            records.append(contentsOf: fresh)
-            if chunk.count < pageSize { break }
-        }
-        let rows = records.map { row in
+        // Pages are requested a few at a time: the newest plays are on the last pages, so a
+        // one-by-one walk costs a round trip per 200 rows.
+        let records = try await HistoryPaging.fetchAll(
+            pageSize: pageSize,
+            id: { (row: HistoryRow) in string(row.json, "id") },
+            fetch: { page in
+                let data = try await request(.listenHistories(pageIndex: page, pageSize: pageSize))
+                return arrayPayload(try jsonObject(data)).map(HistoryRow.init)
+            }
+        ).map(\.json)
+        var rows = records.map { row in
             let itemId = string(row, "sutra_item_id", "sutraItemId")
             let serverId = string(row, "id")
             return ListenHistoryItem(
@@ -232,6 +232,9 @@ public enum LibraryAPI {
                 createdAt: epochSeconds(row, "created_at", "createdAt")
             )
         }.sortedNewestFirst()
+        // What an earlier launch already resolved is stored on the device; ask the network only
+        // for episodes it has never described.
+        rows = LocalHistory.shared.fillingGaps(in: rows)
         let missing = rows.filter { $0.title.isEmpty || $0.sutraName.isEmpty || $0.sutraId.isEmpty }
         guard !missing.isEmpty else { return rows }
         let directory = await ItemDirectory.shared.entries(for: missing.map { ($0.sutraItemId, $0.sutraId) })
@@ -244,6 +247,13 @@ public enum LibraryAPI {
             if row.cover.isEmpty { row.cover = entry.cover }
             return row
         }
+    }
+
+    /// The list as last seen on this device, plus plays not confirmed yet. Instant (no network),
+    /// shown while the server list is still loading.
+    public static func cachedHistories() -> [ListenHistoryItem] {
+        let local = LocalHistory.shared
+        return local.merged(with: local.cachedRows())
     }
 
     public static func deleteHistory(id: String) async throws {
@@ -323,8 +333,9 @@ public enum LibraryAPI {
         return profile
     }
 
-    /// Same as Android `WXEntryActivity`: first login creates the server record from WeChat's info;
-    /// an existing record only has a stale WeChat avatar refreshed (custom avatars are left alone).
+    /// First WeChat login creates the server record. Later logins (WeChat or phone) keep the
+    /// server avatar: a newer WeChat `qlogo` URL used to overwrite it, so the two login
+    /// methods showed different photos.
     public static func syncWeChatProfile(_ wx: WeChatLoginResponse?) async {
         guard let wx, let unionid = wx.unionid, !unionid.isEmpty else { return }
         WeChatProfileCache.save(nickname: wx.nickname ?? "", avatar: wx.headimgurl ?? "")
@@ -341,11 +352,15 @@ public enum LibraryAPI {
         }
         let serverAvatar = string(record, "headimgurl")
         let wxAvatar = wx.headimgurl ?? ""
-        guard !wxAvatar.isEmpty, serverAvatar.isEmpty || serverAvatar.contains("qlogo.cn"), serverAvatar != wxAvatar else { return }
+        guard shouldWriteWeChatAvatar(serverAvatar: serverAvatar, wechatAvatar: wxAvatar) else { return }
         record["headimgurl"] = wxAvatar
         record["sex"] = String(intValue(record, "sex"))
         record["note"] = (record["note"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "ios"
         _ = try? await request(.addUserInfo(parameters: record))
+    }
+
+    static func shouldWriteWeChatAvatar(serverAvatar: String, wechatAvatar: String) -> Bool {
+        !wechatAvatar.isEmpty && serverAvatar.isEmpty
     }
 
     static func userInfoParameters(_ wx: WeChatLoginResponse) -> [String: Any] {
@@ -435,6 +450,7 @@ public enum LibraryAPI {
         guard !token.isEmpty else { throw NetworkError.apiError("登录失败，请稍后重试") }
         AuthManager.shared.unionid = unionid
         AuthManager.shared.token = token
+        WeChatProfileCache.save(nickname: string(user, "nickname"), avatar: string(user, "headimgurl"))
     }
 
     public static func submitFeedback(
@@ -713,6 +729,11 @@ private final class CoverCache: @unchecked Sendable {
         defer { lock.unlock() }
         cache[sutraId] = (url, Date().addingTimeInterval(TimeInterval(max(60, expireSeconds - 60))))
     }
+}
+
+/// A server row as parsed JSON; only read after it has been produced, never mutated.
+private struct HistoryRow: @unchecked Sendable {
+    let json: [String: Any]
 }
 
 /// Episode titles and album names for records whose server row omits them

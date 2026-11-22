@@ -14,7 +14,7 @@ The `AlbumDetailView` SHALL present a header containing the album's name and cov
 #### Scenario: Displaying album header
 - **WHEN** the album detail state is initialized with an `Album` object
 - **THEN** the system SHALL resolve a valid signed cover URL for the album
-- **AND** render the cover image using `AsyncImage` with placeholder fallback.
+- **AND** render the cover image using `HTZRemoteImage` / `HTZImageCache` with placeholder fallback.
 
 ### Requirement: Track Tap Playback Signed URL Resolution
 The `AlbumDetailFeature` SHALL request a signed file URL before sending audio items to the player store.
@@ -43,11 +43,16 @@ Album detail SHALL show the cover and description, sort, episode picker, and dow
 - **THEN** the detail screen SHALL show a 续播 row for that chapter.
 
 ### Requirement: Album Tab Grid
-The album tab SHALL list albums in a three-column grid and show the most recently listened album above the grid.
+The album tab SHALL list albums in a three-column grid and show the most recently listened album above the grid. The 「所有专辑」 header SHALL NOT offer a 播放历史 action; listen history stays on 我的 and the search-bar calendar control.
 
 #### Scenario: Continue listening
 - **WHEN** the user has a listening history and taps 继续收听
 - **THEN** that album's detail SHALL open.
+
+#### Scenario: Covers on revisit
+- **WHEN** the album grid appears after covers were already downloaded
+- **THEN** cells SHALL paint from `HTZImageCache` (keyed by image path, ignoring signed-URL query strings)
+- **AND** SHALL NOT re-download the same cover because the signed URL changed.
 
 ### Requirement: Album Queue Handoff
 Opening a track from album detail SHALL give the player the whole chapter list, not only the tapped item.

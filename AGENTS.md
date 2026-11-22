@@ -6,28 +6,35 @@
 ## How to run
 - **HTZNext（默认）**：`open HTZNext/HTZNext.xcodeproj`，scheme `HTZNext`。
   - Build：`xcodebuild -project HTZNext/HTZNext.xcodeproj -scheme HTZNext -destination 'platform=iOS Simulator,name=iPhone 17,OS=26.5' build`
-  - Package tests：`cd Packages && xcodebuild test -scheme HTZPackages-Package -destination 'platform=iOS Simulator,name=iPhone 17,OS=26.5' -only-testing:HomeTests -only-testing:PlayerFeatureTests`
-  - CI：`.github/workflows/package-tests.yml` 在 `master` 推送和 pull request 上只跑 `HomeTests`、`PlayerFeatureTests`。
+  - Package tests：`cd Packages && xcodebuild test -scheme HTZPackages-Package -destination 'platform=iOS Simulator,name=iPhone 17,OS=26.5' -only-testing:HomeTests -only-testing:PlayerFeatureTests -only-testing:QuickNotesTests -only-testing:QuickNotesCoreTests`
+  - CI：`.github/workflows/package-tests.yml` 在 `master` 推送和 pull request 上只跑 `HomeTests`、`PlayerFeatureTests`、`QuickNotesTests`、`QuickNotesCoreTests`。
   - 模拟器名以本机 `xcodebuild -showdestinations` 为准（常见 iPhone 17 / OS 26.x）。
 - **Legacy**：`cd htz && pod install`，再 `open htz/htz.xcworkspace`，scheme `htz`。`htz/Pods` 不入库。
 
 ## Stack
-- HTZNext：Swift 5.9+ / iOS 16+ / SwiftUI / TCA / SPM（`Packages/`：NetworkKit、HTZAudio、PlayerFeature、Home、Auth、DesignSystem）
+- HTZNext：Swift 5.9+ / iOS 16+ / SwiftUI / TCA / SPM（`Packages/`：NetworkKit、HTZAudio、PlayerFeature、Home、Auth、DesignSystem、QuickNotes、QuickNotesCore）
 - Playback：`HTZAudio.AudioEngine`（`@MainActor` + `AVPlayer`）；TCA 经 `\.playerClient`、`\.playback`（`PlayerRelay`）
 - Downloads：`\.downloads` / `DownloadCenter`；网络：`\.library` → `LibraryAPI`
-- Share：`\.shareClient`（`ShareClient`）；微信 SDK 只在 app target、真机分支注入（`#if !targetEnvironment(simulator)`），并链接 `htz/Pods/WechatOpenSDK`。真机编译前先在 `htz/` 执行 `pod install`。
+- Share：`\.shareClient`（`ShareClient`）；微信 SDK 只在 app target、真机分支注入（`#if !targetEnvironment(simulator)`），并链接随仓库提供的 `HTZNext/Vendor/WechatOpenSDK`（2.0.4，仅 arm64；模拟器不链接）。HTZNext 不再依赖 `htz/Pods`，真机编译不用先 `pod install`。升级 SDK 见该目录 `README.md`。
 - Dialogs：清空/退出等用 `htzConfirmSheet`；居中付费弹窗用 `htzCenterDialog`（勿再加系统 `confirmationDialog`/`alert` 做同类确认）
 - Legacy：UIKit + CocoaPods + SnapKit；类型前缀 `HTZ`
 
 ## Layout & conventions
 - App shell：`HTZNext/HTZNext/`（`RootView` 用 `@ComposableArchitecture.Bindable` + `.sending` 绑 `showFullPlayer`）
 - Features：`Packages/Features/{Home,Player,Auth}/`；「我的」在 `Home/Profile/`
+- 日课（养气功课 / 善本 / 宽两秒 / 黄庭禅观察表）：`Packages/Features/QuickNotes/`（TCA，第 4 个 Tab，「系统设置 → 日课」开关控制，默认关）；数据层与宽两秒计数在无依赖的 `Packages/QuickNotesCore/`，供 App 和小组件共用。记录是本机 JSON，按 `unionid` 分账号，存在 App Group `group.cn.org.htz.next2`。宽两秒小组件 / 锁屏小组件 / 控制中心按钮在 `HTZNext/HTZNextWidgets/`（扩展 iOS 17+，控制中心 iOS 18+）：扩展读不到 Keychain，由 `QuickNotesApp.syncAccount()` 把当前账号写进 App Group；扩展只链接 `QuickNotesCore`。观察表字段以课程表为准，改字段只改 `ObservationSchema`；宽两秒文案不得写成情绪管理（`WaitTests` 会检查）；宽两秒每天目标按阶段 20 / 30 / 40 次（`WaitStage.dailyGoal`），只显示进度、不倒数、不说「还差」。每日打卡（十年持志）的统计和 H5 页也在日课里（`CheckIn/`，「系统设置 → 每日打卡」开关控制）：它是公开的打卡圈，和私有记录分两块，首页和「我的」不再放打卡入口（安卓仍在，未同步）。日课或每日打卡任一开关打开，底栏就出现该 Tab。闹钟在 `QuickNotes/Alarm/`（日课里的「工具」→ 闹钟）：本地通知 id 以 `htz.alarm.` 开头，系统最多同时挂 64 条，闹钟用 56 条（日课提醒占 4 条），由 `AlarmScheduler` 取最近的并在回到前台 / 响铃后续排；App 在前台时由 `AppDelegate` 的通知代理交给 `AlarmRinger` 自己响（音量独立、2 秒、可关闭）；铃声是随包的 2 秒 caf（轻/中/响三档），要拷到 `Library/Sounds` 才能当通知铃声。养气功课（来自独立 App 养气功课）在 `QuickNotes/Practice/`，计分在 `QuickNotesCore/PracticeScoring.swift`：七项满分 100，宽两秒那 16 分取宽两秒里今天的次数、按当前阶段目标算满分（以前的日子沿用当时的阶段），读经典分钟可从「今天收听了 N 分钟」提示填入（收听时长由 App 壳通过 `ListenTimeClient` 提供）；只往上说分数，不写「还差」。每个日课模块各有一个每日提醒（共 4 个，占 4 条通知名额）。日课页的卡片可在「日课 → 编辑」里逐个显示/隐藏并拖动排序（`HubLayout`，按账号存在本机 UserDefaults；只改显示，不影响记录、闹铃和提醒）。进行中的变更见 `openspec/changes/quick-notes/`。
 - Shared：`Packages/{NetworkKit,HTZAudio,DesignSystem}/`；Android 对照图标在 `DesignSystem/.../Images.xcassets`（`HTZImage`）
+- 底栏画在每个 Tab 的 NavigationStack 根上（`htzTabRoot`）。子页面盖住它；不要再单独收起/展开底栏。不要在 `RootView` body 里观察 `HTZChrome`（会在推页动画结束时整壳刷新）。
+- 封面与个人头像用 `HTZRemoteImage` / `HTZImageCache`（内存+磁盘，按路径缓存，忽略签名 query）。专辑网格、收藏、播放历史、下载、迷你条、播放列表、「我的」头像走这套；不要用 `AsyncImage` 做这些。首页推荐 banner 仍是 `AsyncImage`（未改）。
+- 头像以服务器 `headimgurl` 为准：微信登录只在服务器还没有头像时写入；已有头像（含旧的微信 `qlogo`）不再被微信新地址覆盖。手机号登录与微信登录同一 `unionid`，读同一份服务器资料。
 - OpenSpec：`openspec/`；提交：`<Type>: <imperative>`。密钥走 xcconfig，模拟器样例凭据包在 `#if targetEnvironment(simulator)`。
 - 播放：点上一集/下一集**始终按列表顺序**；随机模式只在**播完自动切歌**时生效；切歌失败须恢复上一集。
 
-## Current status (2026-11-11)
-- `master` 已快进到 `384f8e9`，与 `feature/rf-zhihao` 相同。工作区干净。这条线是 HTZNext 发布线。
+## Current status (2026-11-22)
+- 分支 `feature/rf-zhihao` @ `ff725a5`（已推远程；远端同提交）。本机没有 `master` 分支。工作区仍有大量未提交改动（日课整包、底栏、封面缓存、头像同步等）。
+- 进行中、未归档：`openspec/changes/quick-notes/`。代码在 `Packages/Features/QuickNotes/`、`Packages/QuickNotesCore/`、`HTZNext/HTZNextWidgets/`；微信 SDK 在未跟踪的 `HTZNext/Vendor/`。归档前，打卡入口和底栏以该变更为准。`openspec/specs/` 里的首页打卡、三个 Tab、从「我的」进入十年持志，是这次变更之前的合同。
+- 该变更仍开着的项：善本微信卡片分享与四施文案复核、小组件真机验收、Siri 短语、安卓打卡入口是否跟进、社区 / 导出 / 换号提醒。见该变更的 `tasks.md`。
+- 底栏、封面缓存、头像「以服务器为准」、养气功课「作息」印章字「睡」已在工作区落地；真机/手测还没确认底栏返回与列表出图。
 - 主机：`http://app.htzchina.org:9100`。本机若开 fake-IP 代理导致 9100 超时，需直连该域名。
-- 2026-11-11 真机验收通过：手机号发码并登录；反馈 `image_urls` 按 JSON 数组字符串入库；微信分享；登录 `token` 写入 Keychain，杀进程后重新打开仍为已登录。
-- 没有进行中的 OpenSpec 变更。`audio-engine-v2` 已归档；播放器以 `openspec/specs/player/spec.md` 为准（`@MainActor` + `AVPlayer`）。任务 4.5–4.7（播放条 UI 测试、后台播放手测、回滚彩排）延期，不是下一步。ADR-004（用 Actor 包 FreeStreamer）已废弃。
+- 2026-11-11 真机验收过：手机号发码并登录；反馈 `image_urls` 按 JSON 数组字符串入库；微信分享；登录 `token` 写入 Keychain，杀进程后重新打开仍为已登录。日课小组件还没有真机验收。
+- `audio-engine-v2` 已归档；播放器以 `openspec/specs/player/spec.md` 为准（`@MainActor` + `AVPlayer`）。任务 4.5–4.7（播放条 UI 测试、后台播放手测、回滚彩排）延期，不是下一步。ADR-004（用 Actor 包 FreeStreamer）已废弃。

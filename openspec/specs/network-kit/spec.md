@@ -38,3 +38,10 @@ NetworkKit SHALL call the existing listen-history, favorite, notification, profi
 #### Scenario: Authorized request
 - **WHEN** any of these endpoints is called and a token exists
 - **THEN** the request SHALL send that token in the `token` header.
+
+### Requirement: WeChat Profile Sync Does Not Clobber Avatar
+`LibraryAPI.syncWeChatProfile` SHALL create a personal-server user record on first WeChat login. On later WeChat logins it SHALL write `headimgurl` only when the server value is empty (`shouldWriteWeChatAvatar`).
+
+#### Scenario: Existing WeChat avatar on server
+- **WHEN** the server already stores a `qlogo.cn` (or any non-empty) avatar and WeChat returns a different URL
+- **THEN** sync SHALL leave the server avatar unchanged.

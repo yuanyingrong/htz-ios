@@ -39,8 +39,13 @@ The profile SHALL list notifications and mark them read.
 - **THEN** the app SHALL mark it read and show its content.
 
 ### Requirement: Settings And Profile Details
-Settings SHALL link to the about page, user agreement, and privacy policy. Profile details SHALL load and save avatar, nickname, and signature.
+Settings SHALL link to the about page, user agreement, and privacy policy. Profile details SHALL load and save avatar, nickname, and signature. The profile header avatar SHALL render through `HTZRemoteImage` / `HTZImageCache`, not `AsyncImage`.
 
 #### Scenario: Save nickname
 - **WHEN** the user saves a new nickname
 - **THEN** the profile header SHALL show the saved nickname.
+
+#### Scenario: Avatar on revisit
+- **WHEN** the profile tab appears after the avatar was already downloaded
+- **THEN** the header SHALL paint from `HTZImageCache` when the image path matches
+- **AND** SHALL NOT re-download only because a signed or WeChat query string changed.
