@@ -24,7 +24,7 @@ This project aims to refactor the "黄庭禅" (HTZ) iOS application from a legac
 - **Reactive Framework**: Combine (Native)
 - **Dependency Management**: HTZNext uses SPM (`Packages/`). The legacy `htz/` app uses CocoaPods. HTZNext does not link `htz/Pods`.
 - **Networking**: Moya + Codable
-- **Persistence**: The legacy app uses Core Data. HTZNext has no Core Data stack. 日课 records are per-account JSON in App Group `group.cn.org.htz.next2` (see the open `quick-notes` change).
+- **Persistence**: The legacy app uses Core Data. HTZNext has no Core Data stack. 日课 records are per-account JSON in App Group `group.cn.org.htz.next.HTZNext` (see the open `quick-notes` change).
 
 ## 4. Non-Negotiable Capabilities (Preservation)
 - **Audio Integrity**: Background playback, queue advance, seek/rate, and signed-URL streaming must stay reliable; do not regress offline local-file play.

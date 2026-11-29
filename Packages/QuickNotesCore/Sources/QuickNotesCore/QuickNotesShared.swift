@@ -9,7 +9,7 @@ import WidgetKit
 /// The widget cannot read the app's Keychain token, so the app copies the signed-in account id here
 /// (`setAccount`) on launch, on login and on logout.
 public enum QuickNotesShared {
-    public static let appGroupID = "group.cn.org.htz.next2"
+    public static let appGroupID = "group.cn.org.htz.next.HTZNext"
 
     private static let accountKey = "quicknotes.account"
 

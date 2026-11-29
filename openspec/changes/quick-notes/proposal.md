@@ -31,5 +31,5 @@
 
 - 新 SPM 包 `Packages/Features/QuickNotes`（依赖 `NetworkKit`、`DesignSystem`、TCA）和 `Packages/QuickNotesCore`（无依赖，App 与小组件共用）。`QuickNotesTests` 和 `QuickNotesCoreTests` 加入 CI。
 - `PlayerFeature/AppSettings` 新增 `quickNotesEnabled` 与 `checkInEnabled`。
-- 记录在 App Group `group.cn.org.htz.next2` 的 `QuickNotes/` 目录，按账号分开。没有 group container 时退回 Application Support，并把旧目录拷过去一次。换机或重装会丢；后续补导出和同步。
+- 记录在 App Group `group.cn.org.htz.next.HTZNext` 的 `QuickNotes/` 目录，按账号分开。没有 group container 时退回 Application Support，并把旧目录拷过去一次。换机或重装会丢；后续补导出和同步。
 - 小组件扩展 `HTZNext/HTZNextWidgets` 读不到 Keychain，账号由 App 写入 App Group。

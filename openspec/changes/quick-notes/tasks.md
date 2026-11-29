@@ -35,7 +35,7 @@
 ## 4b. 宽两秒 widgets
 
 - [x] 4b.1 `QuickNotesCore` (no dependencies): records, calendar, 宽两秒 model and `WaitCounter`, shared by the app and the widget extension.
-- [x] 4b.2 App Group `group.cn.org.htz.next2`: records live in the group container (old records are copied over once); the app copies the signed-in account into the group on launch, login and logout.
+- [x] 4b.2 App Group `group.cn.org.htz.next.HTZNext`: records live in the group container (old records are copied over once); the app copies the signed-in account into the group on launch, login and logout.
 - [x] 4b.3 Widget extension `HTZNextWidgets`: small home-screen widget (today's count + +1), lock-screen circular and rectangular widgets, Control Center button (iOS 18), all running `AddWaitIntent` (`.alwaysAllowed`).
 - [x] 4b.6 养气功课 widget (small, medium, lock-screen circular and rectangular): today's score, the seven 印章 lit by whether that item has points, a bar per item in the medium size. Uses `PracticeReader.today`, the same function the 日课 hub calls, so the two never show different scores. Wording only goes up (no 还差); checked in `WidgetCopyTests`.
 - [x] 4b.7 善本 widget (small, lock-screen circular and rectangular): today's count and the running total. 善本 needs typing, which a widget cannot do, so tapping opens the 善本 page. An empty day uses the same neutral line as the page. `DeedCounter` reads only `id` and `occurredAt` from `deeds.json` (read-only) and a test writes the file with the real `DeedEntry` to catch a rename on either side.
