@@ -100,6 +100,32 @@ public struct LoginView: View {
                         .disabled(store.isLoading)
                         .padding(.horizontal, 40)
 
+                        // 通过 Apple 登录（审核要求：提供第三方登录时必须同时提供）
+                        Button(action: {
+                            store.send(.appleLoginTapped)
+                        }) {
+                            HStack(spacing: HTZSpacing.sm) {
+                                Image(systemName: "apple.logo")
+                                    .font(.system(size: 18, weight: .semibold))
+                                Text("通过 Apple 登录")
+                                    .font(.htzHeadline)
+                                    .bold()
+                            }
+                            .foregroundColor(Color.htzLabel)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 56)
+                            .background(Color.htzBackground)
+                            .cornerRadius(20)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 20)
+                                    .stroke(Color.htzLabel.opacity(0.2), lineWidth: 0.5)
+                            )
+                        }
+                        .buttonStyle(PremiumButtonStyle())
+                        .disabled(store.isLoading)
+                        .padding(.horizontal, 40)
+                        .padding(.top, HTZSpacing.sm)
+
                         Button("手机号登录") {
                             store.send(.phoneLoginTapped)
                         }

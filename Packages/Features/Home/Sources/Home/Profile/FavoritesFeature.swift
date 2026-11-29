@@ -57,6 +57,7 @@ public struct FavoritesFeature {
             case let .loaded(items):
                 state.isLoading = false
                 state.items = items
+                CoverLookup.prefetch(signed: state.covers, fallbacks: items.map(\.cover))
                 let missing = Set(items.map(\.sutraId)).subtracting(state.covers.keys)
                 return .run { send in
                     await send(.coversLoaded(await CoverLookup.signed(for: missing, library: library)))
@@ -64,6 +65,7 @@ public struct FavoritesFeature {
 
             case let .coversLoaded(covers):
                 state.covers.merge(covers) { _, new in new }
+                CoverLookup.prefetch(signed: covers)
                 return .none
 
             case .failed:
@@ -157,13 +159,9 @@ struct FavoritesView: View {
                 }
             }
             .refreshable { store.send(.onAppear) }
-            .htzPage("我的收藏")
-            .toolbar {
+            .htzPage("我的收藏") {
                 if !store.items.isEmpty {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button("清空") { store.send(.clearAllTapped) }
-                            .foregroundColor(HTZColor.title)
-                    }
+                    Button("清空") { store.send(.clearAllTapped) }
                 }
             }
             .htzConfirmSheet(

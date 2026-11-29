@@ -427,6 +427,12 @@ public enum LibraryAPI {
 
     /// Phone login: the number must already belong to a WeChat account.
     /// The SMS code is checked with Aliyun, then `login/unionid` issues the token.
+    /// 注销当前账号：服务端撤销苹果授权、删除个人资料和内容。失败时抛出可展示的错误，可以稍后重试。
+    public static func deleteAccount() async throws {
+        let data = try await request(.deleteAccount)
+        try ensureSuccess(data)
+    }
+
     public static func loginWithPhone(telephone: String, code: String) async throws {
         let data = try await request(.userInfoByPhone(telephone: telephone))
         let user = objectPayload(try jsonObject(data))

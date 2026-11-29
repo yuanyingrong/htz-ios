@@ -386,7 +386,7 @@ public struct SearchView: View {
             }
             .searchable(text: $store.query, placement: .navigationBarDrawer(displayMode: .always), prompt: hint)
             .onSubmit(of: .search) { store.send(.submit) }
-            .htzPage("搜索")
+            .htzSystemPage("搜索")
             .htzToast($store.toast)
             .onAppear { store.send(.onAppear) }
             .onDisappear { store.send(.onDisappear) }

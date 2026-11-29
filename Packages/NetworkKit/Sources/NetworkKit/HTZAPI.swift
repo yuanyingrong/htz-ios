@@ -22,6 +22,8 @@ public enum HTZAPI {
     case playedCountInc(itemId: String)
     case login(code: String)
     case loginWithUnionid(parameters: [String: Any])
+    case loginWithApple(parameters: [String: Any])
+    case deleteAccount
     case addUserInfo(parameters: [String: Any])
     case sutraCoverURL(sutraId: String, expireSeconds: Int?)
     case sutraItemFileURL(sutraId: String, sutraItemId: String, expireSeconds: Int?)
@@ -51,13 +53,34 @@ public enum HTZAPI {
     case reportStudyCompleted(userId: String, itemIds: [String])
     case checkInUser(id: String)
     case checkInMonth(userId: String, monthDate: String)
+    /// 善本（sutra 主服务）：全部 POST + JSON，路径形如 `post/shanben/deed`。见 `ShanbenService`。
+    case shanben(path: String, parameters: [String: Any])
+    /// 善本图片上传：JPEG 数据，字段名 `file`。
+    case shanbenUpload(data: Data)
 }
 
 public enum APIHost {
-    public static let main = URL(string: "http://app.htzchina.org:9100/")!
-    public static let search = URL(string: "http://app.htzchina.org:9100/search/")!
-    public static let personal = URL(string: "http://app.htzchina.org:8082/htz-api-pyservice/api/v1/")!
-    public static let checkIn = URL(string: "http://app.htzchina.org:8081/")!
+    /// 主服务（sutra api-server）。Debug 构建可以用环境变量 `HTZ_API_MAIN` 指到本机的后端联调；正式包里没有这条路径。
+    public static let main: URL = {
+        #if DEBUG
+        if let override = ProcessInfo.processInfo.environment["HTZ_API_MAIN"], let url = URL(string: override) { return url }
+        #endif
+        return URL(string: "http://app.htzchina.org:9100/")!
+    }()
+    /// Debug 可用环境变量指到本机：`HTZ_API_SEARCH`、`HTZ_API_PERSONAL`、`HTZ_API_CHECKIN`。正式包固定线上地址。
+    public static let search: URL = debugOverride("HTZ_API_SEARCH")
+        ?? URL(string: "http://app.htzchina.org:9100/search/")!
+    public static let personal: URL = debugOverride("HTZ_API_PERSONAL")
+        ?? URL(string: "http://app.htzchina.org:8082/htz-api-pyservice/api/v1/")!
+    public static let checkIn: URL = debugOverride("HTZ_API_CHECKIN")
+        ?? URL(string: "http://app.htzchina.org:8081/")!
+
+    private static func debugOverride(_ key: String) -> URL? {
+        #if DEBUG
+        if let value = ProcessInfo.processInfo.environment[key], let url = URL(string: value) { return url }
+        #endif
+        return nil
+    }
     public static let legacyJSON = URL(string: "http://htzshanghai.top/resources/app_json/")!
     public static let sutraOSS = "https://htz-sutra.oss-cn-shanghai.aliyuncs.com/"
 }
@@ -66,6 +89,21 @@ public enum WebPage {
     public static let agreement = URL(string: "http://android.neixinchan.com/resources/agreement.html")!
     public static let privacy = URL(string: "http://android.neixinchan.com/resources/privacy.html")!
     public static let tenYears = URL(string: "http://app.htzchina.org/tenyears/#/tenyearsHome")!
+    /// 善本圈、纸质善本（H5，和十年持志同一个站点）。登录靠 App 往 localStorage 写的 `htz_token`。
+    /// Debug 可用 `HTZ_H5_BASE`（如 `http://10.255.160.19:8080/`）把善本圈 / 纸质善本指到本机 TenYeas-Vue。
+    public static let shanbenCircle: URL = h5Override(path: "#/shanben/circle")
+        ?? URL(string: "http://app.htzchina.org/tenyears/#/shanben/circle")!
+    public static let shanbenPaper: URL = h5Override(path: "#/shanben/paper")
+        ?? URL(string: "http://app.htzchina.org/tenyears/#/shanben/paper")!
+
+    private static func h5Override(path: String) -> URL? {
+        #if DEBUG
+        if let base = ProcessInfo.processInfo.environment["HTZ_H5_BASE"], !base.isEmpty {
+            return URL(string: base.hasSuffix("/") ? base + path : base + "/" + path)
+        }
+        #endif
+        return nil
+    }
     public static let help = URL(string: "http://android.neixinchan.com/resources/apk/help.md")!
     public static let academy = URL(string: "https://htz.org.cn/htsy/purpose/")!
 }
@@ -95,6 +133,8 @@ extension HTZAPI: TargetType {
         case .playedCountInc: return "put/sutra/item/playedcount/inc"
         case .login: return "post/login"
         case .loginWithUnionid: return "post/login/unionid"
+        case .loginWithApple: return "post/login/apple"
+        case .deleteAccount: return "post/user/delete"
         case .addUserInfo: return "userinfo/add"
         case .sutraCoverURL: return "get/sutra/cover_url"
         case .sutraItemFileURL: return "get/sutra/item/file_url"
@@ -124,6 +164,8 @@ extension HTZAPI: TargetType {
         case .reportStudyCompleted: return "study/completed/report"
         case .checkInUser: return "getById"
         case .checkInMonth: return "getReportInfoListByIdAndMonth"
+        case let .shanben(path, _): return path
+        case .shanbenUpload: return "post/shanben/photo/upload"
         }
     }
 
@@ -151,9 +193,11 @@ extension HTZAPI: TargetType {
             return json(["id": itemId])
         case let .login(code):
             return json(["code": code])
-        case let .loginWithUnionid(parameters), let .updateUserInfo(parameters), let .feedbackAdd(parameters),
-             let .addUserInfo(parameters):
+        case let .loginWithUnionid(parameters), let .loginWithApple(parameters), let .updateUserInfo(parameters),
+             let .feedbackAdd(parameters), let .addUserInfo(parameters):
             return json(parameters)
+        case .deleteAccount:
+            return .requestPlain
         case let .sutraCoverURL(sutraId, expireSeconds):
             var params: [String: Any] = ["sutra_id": sutraId]
             if let expireSeconds { params["expire_seconds"] = expireSeconds }
@@ -212,13 +256,20 @@ extension HTZAPI: TargetType {
             return query(["id": id])
         case let .checkInMonth(userId, monthDate):
             return query(["userId": userId, "monthDate": monthDate])
+        case let .shanben(_, parameters):
+            return json(parameters)
+        case let .shanbenUpload(data):
+            let file = MultipartFormData(provider: .data(data), name: "file", fileName: "photo.jpg", mimeType: "image/jpeg")
+            return .uploadMultipart([file])
         }
     }
 
     public var headers: [String: String]? {
         var headers: [String: String] = [:]
-        if case .feedbackUpload = self {
-        } else {
+        switch self {
+        case .feedbackUpload, .shanbenUpload:
+            break // multipart: Moya sets the boundary itself
+        default:
             headers["Content-Type"] = "application/json"
         }
         if let token = AuthManager.shared.token {

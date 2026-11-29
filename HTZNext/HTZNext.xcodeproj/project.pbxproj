@@ -7,14 +7,30 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		3446F987CC71521365824954 /* HTZNextWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 943E7D24AF556BA550DF9C86 /* HTZNextWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		3AF3A7F010BF8DE6DD1C1373 /* HTZNextWidgetsBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E03248C8CC796929BFE1492 /* HTZNextWidgetsBundle.swift */; };
+		5D4F4507A2ED5C7570F2C1F5 /* AddWaitIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30423E9C9B51D6C42DC0CE1E /* AddWaitIntent.swift */; };
+		673B97FE18852EB0D5AB15B6 /* DeedWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76DA17449787727E144CD650 /* DeedWidget.swift */; };
 		77DC74622FBA0B7600CDD153 /* HTZAudio in Frameworks */ = {isa = PBXBuildFile; productRef = 77DC74612FBA0B7600CDD153 /* HTZAudio */; };
 		77DC74642FBA0B7600CDD153 /* DesignSystem in Frameworks */ = {isa = PBXBuildFile; productRef = 77DC74632FBA0B7600CDD153 /* DesignSystem */; };
 		77DC74662FBA0B7600CDD153 /* Home in Frameworks */ = {isa = PBXBuildFile; productRef = 77DC74652FBA0B7600CDD153 /* Home */; };
 		77DC74682FBA0B7600CDD153 /* NetworkKit in Frameworks */ = {isa = PBXBuildFile; productRef = 77DC74672FBA0B7600CDD153 /* NetworkKit */; };
 		77DC746A2FBA0B7600CDD153 /* AuthFeature in Frameworks */ = {isa = PBXBuildFile; productRef = 77DC74692FBA0B7600CDD153 /* AuthFeature */; };
+		77DC74A22FBA0B7600CDD1A2 /* QuickNotes in Frameworks */ = {isa = PBXBuildFile; productRef = 77DC74A12FBA0B7600CDD1A1 /* QuickNotes */; };
+		8D6A0FDEF1034219C0B3B331 /* WaitControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5220EB032C3DAC58BF8A890D /* WaitControl.swift */; };
+		CCD1FF9E368E64EC62C221F7 /* WaitWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B0982EF1A18D061558A186A /* WaitWidget.swift */; };
+		D3FD1F22636F4CD7013747B7 /* PracticeWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE8CC8D1DFF3DFF805A923F2 /* PracticeWidget.swift */; };
+		DF2D277C0BD6A634EBD52948 /* QuickNotesCore in Frameworks */ = {isa = PBXBuildFile; productRef = 61558FC4A129D12D7D086487 /* QuickNotesCore */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
+		6FA0F8098A147FC881DCA9F2 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 77DCFEAD2FBA03AB00CDD153 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 0783DE89A677AF6D7CBC0232;
+			remoteInfo = HTZNextWidgets;
+		};
 		77DCFEC32FBA03AC00CDD153 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 77DCFEAD2FBA03AB00CDD153 /* Project object */;
@@ -31,10 +47,33 @@
 		};
 /* End PBXContainerItemProxy section */
 
+/* Begin PBXCopyFilesBuildPhase section */
+		58CF8CEC1F95F11070EC8049 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				3446F987CC71521365824954 /* HTZNextWidgets.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
+		1B0982EF1A18D061558A186A /* WaitWidget.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WaitWidget.swift; sourceTree = "<group>"; };
+		27F93D1ED10ABB003A1B0C22 /* HTZNextWidgets.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = HTZNextWidgets.entitlements; sourceTree = "<group>"; };
+		30423E9C9B51D6C42DC0CE1E /* AddWaitIntent.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AddWaitIntent.swift; sourceTree = "<group>"; };
+		5220EB032C3DAC58BF8A890D /* WaitControl.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WaitControl.swift; sourceTree = "<group>"; };
+		76DA17449787727E144CD650 /* DeedWidget.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DeedWidget.swift; sourceTree = "<group>"; };
 		77DCFEB52FBA03AB00CDD153 /* HTZNext.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = HTZNext.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		77DCFEC22FBA03AC00CDD153 /* HTZNextTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = HTZNextTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		77DCFECC2FBA03AC00CDD153 /* HTZNextUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = HTZNextUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		8E03248C8CC796929BFE1492 /* HTZNextWidgetsBundle.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = HTZNextWidgetsBundle.swift; sourceTree = "<group>"; };
+		943E7D24AF556BA550DF9C86 /* HTZNextWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = HTZNextWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		A301ECED8C945FC4666930C0 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		EE8CC8D1DFF3DFF805A923F2 /* PracticeWidget.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PracticeWidget.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -69,6 +108,14 @@
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		5114E857D3358F323E18D4C2 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				DF2D277C0BD6A634EBD52948 /* QuickNotesCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		77DCFEB22FBA03AB00CDD153 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -78,6 +125,7 @@
 				77DC74642FBA0B7600CDD153 /* DesignSystem in Frameworks */,
 				77DC74662FBA0B7600CDD153 /* Home in Frameworks */,
 				77DC746A2FBA0B7600CDD153 /* AuthFeature in Frameworks */,
+				77DC74A22FBA0B7600CDD1A2 /* QuickNotes in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -105,6 +153,7 @@
 				77DCFEC52FBA03AC00CDD153 /* HTZNextTests */,
 				77DCFECF2FBA03AC00CDD153 /* HTZNextUITests */,
 				77DCFEB62FBA03AB00CDD153 /* Products */,
+				862F5BDA6FE9AF74E853272A /* HTZNextWidgets */,
 			);
 			sourceTree = "<group>";
 		};
@@ -114,13 +163,49 @@
 				77DCFEB52FBA03AB00CDD153 /* HTZNext.app */,
 				77DCFEC22FBA03AC00CDD153 /* HTZNextTests.xctest */,
 				77DCFECC2FBA03AC00CDD153 /* HTZNextUITests.xctest */,
+				943E7D24AF556BA550DF9C86 /* HTZNextWidgets.appex */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		862F5BDA6FE9AF74E853272A /* HTZNextWidgets */ = {
+			isa = PBXGroup;
+			children = (
+				30423E9C9B51D6C42DC0CE1E /* AddWaitIntent.swift */,
+				76DA17449787727E144CD650 /* DeedWidget.swift */,
+				8E03248C8CC796929BFE1492 /* HTZNextWidgetsBundle.swift */,
+				EE8CC8D1DFF3DFF805A923F2 /* PracticeWidget.swift */,
+				5220EB032C3DAC58BF8A890D /* WaitControl.swift */,
+				1B0982EF1A18D061558A186A /* WaitWidget.swift */,
+				A301ECED8C945FC4666930C0 /* Info.plist */,
+				27F93D1ED10ABB003A1B0C22 /* HTZNextWidgets.entitlements */,
+			);
+			path = HTZNextWidgets;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		0783DE89A677AF6D7CBC0232 /* HTZNextWidgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B8582D87FC7BEC53259F3540 /* Build configuration list for PBXNativeTarget "HTZNextWidgets" */;
+			buildPhases = (
+				9DF0F0A75CF2B4D53789C49A /* Sources */,
+				5114E857D3358F323E18D4C2 /* Frameworks */,
+				6A289CCA7709F6599EA7B1D4 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = HTZNextWidgets;
+			packageProductDependencies = (
+				61558FC4A129D12D7D086487 /* QuickNotesCore */,
+			);
+			productName = HTZNextWidgets;
+			productReference = 943E7D24AF556BA550DF9C86 /* HTZNextWidgets.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 		77DCFEB42FBA03AB00CDD153 /* HTZNext */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 77DCFED62FBA03AC00CDD153 /* Build configuration list for PBXNativeTarget "HTZNext" */;
@@ -128,10 +213,12 @@
 				77DCFEB12FBA03AB00CDD153 /* Sources */,
 				77DCFEB22FBA03AB00CDD153 /* Frameworks */,
 				77DCFEB32FBA03AB00CDD153 /* Resources */,
+				58CF8CEC1F95F11070EC8049 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				CBC1B39ED113F21E5D8668BF /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				77DCFEB72FBA03AB00CDD153 /* HTZNext */,
@@ -143,6 +230,7 @@
 				77DC74652FBA0B7600CDD153 /* Home */,
 				77DC74672FBA0B7600CDD153 /* NetworkKit */,
 				77DC74692FBA0B7600CDD153 /* AuthFeature */,
+				77DC74A12FBA0B7600CDD1A1 /* QuickNotes */,
 			);
 			productName = HTZNext;
 			productReference = 77DCFEB52FBA03AB00CDD153 /* HTZNext.app */;
@@ -165,8 +253,6 @@
 				77DCFEC52FBA03AC00CDD153 /* HTZNextTests */,
 			);
 			name = HTZNextTests;
-			packageProductDependencies = (
-			);
 			productName = HTZNextTests;
 			productReference = 77DCFEC22FBA03AC00CDD153 /* HTZNextTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
@@ -188,8 +274,6 @@
 				77DCFECF2FBA03AC00CDD153 /* HTZNextUITests */,
 			);
 			name = HTZNextUITests;
-			packageProductDependencies = (
-			);
 			productName = HTZNextUITests;
 			productReference = 77DCFECC2FBA03AC00CDD153 /* HTZNextUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
@@ -237,11 +321,19 @@
 				77DCFEB42FBA03AB00CDD153 /* HTZNext */,
 				77DCFEC12FBA03AC00CDD153 /* HTZNextTests */,
 				77DCFECB2FBA03AC00CDD153 /* HTZNextUITests */,
+				0783DE89A677AF6D7CBC0232 /* HTZNextWidgets */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		6A289CCA7709F6599EA7B1D4 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		77DCFEB32FBA03AB00CDD153 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -287,6 +379,19 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		9DF0F0A75CF2B4D53789C49A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5D4F4507A2ED5C7570F2C1F5 /* AddWaitIntent.swift in Sources */,
+				673B97FE18852EB0D5AB15B6 /* DeedWidget.swift in Sources */,
+				3AF3A7F010BF8DE6DD1C1373 /* HTZNextWidgetsBundle.swift in Sources */,
+				D3FD1F22636F4CD7013747B7 /* PracticeWidget.swift in Sources */,
+				8D6A0FDEF1034219C0B3B331 /* WaitControl.swift in Sources */,
+				CCD1FF9E368E64EC62C221F7 /* WaitWidget.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -300,9 +405,43 @@
 			target = 77DCFEB42FBA03AB00CDD153 /* HTZNext */;
 			targetProxy = 77DCFECD2FBA03AC00CDD153 /* PBXContainerItemProxy */;
 		};
+		CBC1B39ED113F21E5D8668BF /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = HTZNextWidgets;
+			target = 0783DE89A677AF6D7CBC0232 /* HTZNextWidgets */;
+			targetProxy = 6FA0F8098A147FC881DCA9F2 /* PBXContainerItemProxy */;
+		};
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
+		7732E5C9FD0E73D898B1467D /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_ENTITLEMENTS = HTZNextWidgets/HTZNextWidgets.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 4N96M5Z4PM;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = HTZNextWidgets/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "宽两秒";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 2.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = cn.org.htz.next.HTZNext2.widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
 		77DCFED42FBA03AC00CDD153 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -437,10 +576,12 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",
-					"$(SRCROOT)/../htz/Pods/WechatOpenSDK/OpenSDK2.0.4",
+					"$(SRCROOT)/Vendor/WechatOpenSDK",
 				);
 				INFOPLIST_FILE = HTZNext/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "黄庭书院";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "用于在意见反馈中选择图片";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "调试模式下连接本机开发服务器";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -454,7 +595,7 @@
 				);
 				LIBRARY_SEARCH_PATHS = (
 					"$(inherited)",
-					"$(SRCROOT)/../htz/Pods/WechatOpenSDK/OpenSDK2.0.4",
+					"$(SRCROOT)/Vendor/WechatOpenSDK",
 				);
 				MARKETING_VERSION = 2.1.0;
 				"OTHER_LDFLAGS[sdk=iphoneos*]" = (
@@ -476,7 +617,7 @@
 					"-framework",
 					WebKit,
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = cn.org.htz.next.HTZNext;
+				PRODUCT_BUNDLE_IDENTIFIER = cn.org.htz.next.HTZNext2;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
@@ -502,10 +643,11 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",
-					"$(SRCROOT)/../htz/Pods/WechatOpenSDK/OpenSDK2.0.4",
+					"$(SRCROOT)/Vendor/WechatOpenSDK",
 				);
 				INFOPLIST_FILE = HTZNext/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "黄庭书院";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "用于在意见反馈中选择图片";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -519,7 +661,7 @@
 				);
 				LIBRARY_SEARCH_PATHS = (
 					"$(inherited)",
-					"$(SRCROOT)/../htz/Pods/WechatOpenSDK/OpenSDK2.0.4",
+					"$(SRCROOT)/Vendor/WechatOpenSDK",
 				);
 				MARKETING_VERSION = 2.1.0;
 				"OTHER_LDFLAGS[sdk=iphoneos*]" = (
@@ -541,7 +683,7 @@
 					"-framework",
 					WebKit,
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = cn.org.htz.next.HTZNext;
+				PRODUCT_BUNDLE_IDENTIFIER = cn.org.htz.next.HTZNext2;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
@@ -560,11 +702,11 @@
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = 934KKYZ9Q2;
+				DEVELOPMENT_TEAM = 4N96M5Z4PM;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				MARKETING_VERSION = 2.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = cn.org.htz.next.HTZNextTests;
+				PRODUCT_BUNDLE_IDENTIFIER = cn.org.htz.next.HTZNext2Tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
@@ -582,11 +724,11 @@
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = 934KKYZ9Q2;
+				DEVELOPMENT_TEAM = 4N96M5Z4PM;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				MARKETING_VERSION = 2.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = cn.org.htz.next.HTZNextTests;
+				PRODUCT_BUNDLE_IDENTIFIER = cn.org.htz.next.HTZNext2Tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
@@ -603,11 +745,11 @@
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = 934KKYZ9Q2;
+				DEVELOPMENT_TEAM = 4N96M5Z4PM;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				MARKETING_VERSION = 2.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = cn.org.htz.next.HTZNextUITests;
+				PRODUCT_BUNDLE_IDENTIFIER = cn.org.htz.next.HTZNext2UITests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
@@ -624,11 +766,11 @@
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = 934KKYZ9Q2;
+				DEVELOPMENT_TEAM = 4N96M5Z4PM;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				MARKETING_VERSION = 2.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = cn.org.htz.next.HTZNextUITests;
+				PRODUCT_BUNDLE_IDENTIFIER = cn.org.htz.next.HTZNext2UITests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
@@ -639,6 +781,33 @@
 				TEST_TARGET_NAME = HTZNext;
 			};
 			name = Release;
+		};
+		AB331BC5A43FEDAA458EB083 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_ENTITLEMENTS = HTZNextWidgets/HTZNextWidgets.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 4N96M5Z4PM;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = HTZNextWidgets/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "宽两秒";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 2.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = cn.org.htz.next.HTZNext2.widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
 		};
 /* End XCBuildConfiguration section */
 
@@ -679,6 +848,15 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		B8582D87FC7BEC53259F3540 /* Build configuration list for PBXNativeTarget "HTZNextWidgets" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7732E5C9FD0E73D898B1467D /* Release */,
+				AB331BC5A43FEDAA458EB083 /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
@@ -689,6 +867,10 @@
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		61558FC4A129D12D7D086487 /* QuickNotesCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = QuickNotesCore;
+		};
 		77DC74612FBA0B7600CDD153 /* HTZAudio */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = HTZAudio;
@@ -708,6 +890,10 @@
 		77DC74692FBA0B7600CDD153 /* AuthFeature */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = AuthFeature;
+		};
+		77DC74A12FBA0B7600CDD1A1 /* QuickNotes */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = QuickNotes;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

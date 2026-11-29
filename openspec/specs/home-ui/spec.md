@@ -1,5 +1,7 @@
 ## ADDED Requirements
 
+> 工作区变更 `openspec/changes/quick-notes/`（未归档，2026-11-11）已把打卡统计移出首页。实现以该变更的 `specs/home-ui/spec.md` 为准。下面「Check-in and study stats」是变更前的合同。
+
 ### Requirement: SwiftUI View Integration
 The HomeFeature SHALL provide a SwiftUI `HomeView` that is initialized with a `StoreOf<HomeFeature>`.
 

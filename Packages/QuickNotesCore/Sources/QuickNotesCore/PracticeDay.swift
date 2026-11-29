@@ -1,0 +1,111 @@
+import Foundation
+
+/// One day of 养气功课 as the student filled it in. 宽两秒 is not stored here: its count comes from
+/// the 宽两秒 records, so it is never typed twice.
+public struct PracticeDay: Codable, Equatable, Identifiable, Sendable {
+    /// `yyyy-MM-dd`, local time.
+    public var id: String
+    public var dayStart: Date
+    public var sleepAt: Date?
+    public var wakeAt: Date?
+    public var zuoFirstMinutes: Double
+    public var zuoSecondMinutes: Double
+    public var zhanFirstMinutes: Double
+    public var classicMinutes: Double
+    public var breakfast: MealFullness
+    public var lunch: MealFullness
+    public var dinner: MealFullness
+    public var noSnacks: Bool
+    public var noAdditives: Bool
+    public var moveMinutes: Double
+
+    public init(dayStart: Date) {
+        let start = NoteCalendar.startOfDay(dayStart)
+        self.id = NoteCalendar.dayKey(start)
+        self.dayStart = start
+        self.zuoFirstMinutes = 0
+        self.zuoSecondMinutes = 0
+        self.zhanFirstMinutes = 0
+        self.classicMinutes = 0
+        self.breakfast = .unset
+        self.lunch = .unset
+        self.dinner = .unset
+        self.noSnacks = false
+        self.noAdditives = false
+        self.moveMinutes = 0
+    }
+
+    public func record(kuanCount: Int, kuanGoal: Int) -> DayRecord {
+        DayRecord(
+            dayStart: dayStart,
+            sleepAt: sleepAt,
+            wakeAt: wakeAt,
+            zuoFirstMinutes: zuoFirstMinutes,
+            zuoSecondMinutes: zuoSecondMinutes,
+            zhanFirstMinutes: zhanFirstMinutes,
+            kuanCount: kuanCount,
+            kuanGoal: kuanGoal,
+            classicMinutes: classicMinutes,
+            breakfast: breakfast,
+            lunch: lunch,
+            dinner: dinner,
+            noSnacks: noSnacks,
+            noAdditives: noAdditives,
+            moveMinutes: moveMinutes
+        )
+    }
+}
+
+public enum PracticeLogic {
+    /// The 宽两秒 count and goal that belong to a day.
+    ///
+    /// Today uses the stage the student is on now (the same goal the 宽两秒 page shows). An earlier
+    /// day uses the stage of its last tap, so changing stage later does not rewrite old scores.
+    public static func wait(
+        for day: Date,
+        entries: [WaitEntry],
+        currentStage: WaitStage,
+        now: Date = Date()
+    ) -> (count: Int, goal: Int) {
+        let that = entries.filter { NoteCalendar.isSameDay($0.occurredAt, day) }
+        let goal: Int
+        if NoteCalendar.isSameDay(day, now) {
+            goal = currentStage.dailyGoal
+        } else if let last = that.max(by: { $0.occurredAt < $1.occurredAt }) {
+            goal = last.stage.dailyGoal
+        } else {
+            goal = currentStage.dailyGoal
+        }
+        return (that.count, goal)
+    }
+
+    public static func record(
+        _ practice: PracticeDay?,
+        on day: Date,
+        waitEntries: [WaitEntry],
+        currentStage: WaitStage,
+        now: Date = Date()
+    ) -> DayRecord {
+        let wait = Self.wait(for: day, entries: waitEntries, currentStage: currentStage, now: now)
+        return (practice ?? PracticeDay(dayStart: day)).record(kuanCount: wait.count, kuanGoal: wait.goal)
+    }
+
+    /// Month figures as the original app counts them: total of the days' scores, the days that have
+    /// gone by (a finished month counts all its days, this month up to today), average over those days
+    /// (a day not recorded counts as 0).
+    public static func monthStats(
+        scores: [Int],
+        elapsedDays: Int
+    ) -> (total: Int, days: Int, average: Double) {
+        let total = scores.reduce(0, +)
+        return (total, elapsedDays, elapsedDays == 0 ? 0 : Double(total) / Double(elapsedDays))
+    }
+
+    public static func elapsedDays(inMonthOf month: Date, now: Date = Date(), calendar: Calendar = NoteCalendar.calendar) -> Int {
+        guard let interval = calendar.dateInterval(of: .month, for: month) else { return 0 }
+        let today = calendar.startOfDay(for: now)
+        if today < interval.start { return 0 }
+        if today >= interval.end { return calendar.dateComponents([.day], from: interval.start, to: interval.end).day ?? 0 }
+        return calendar.component(.day, from: today)
+    }
+}

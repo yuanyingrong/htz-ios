@@ -4,6 +4,7 @@ import Moya
 
 public protocol AuthClientProtocol {
     func login(code: String) -> AnyPublisher<APIResponse<LoginModel>, NetworkError>
+    func loginWithApple(identityToken: String, authorizationCode: String?, fullName: String?) -> AnyPublisher<APIResponse<LoginModel>, NetworkError>
     func syncUserInfo(loginModel: LoginModel) -> AnyPublisher<APIResponse<String>, NetworkError>
 }
 
@@ -18,6 +19,13 @@ public class AuthClient: AuthClientProtocol {
         return networkManager.request(.login(code: code))
     }
     
+    public func loginWithApple(identityToken: String, authorizationCode: String?, fullName: String?) -> AnyPublisher<APIResponse<LoginModel>, NetworkError> {
+        var body: [String: Any] = ["identity_token": identityToken]
+        if let authorizationCode, !authorizationCode.isEmpty { body["authorization_code"] = authorizationCode }
+        if let fullName, !fullName.isEmpty { body["full_name"] = fullName }
+        return networkManager.request(.loginWithApple(parameters: body))
+    }
+
     public func syncUserInfo(loginModel: LoginModel) -> AnyPublisher<APIResponse<String>, NetworkError> {
         // Prefer the WeChat payload; fall back to the profile fields of the login response itself.
         let wx = loginModel.wxLoginResp ?? WeChatLoginResponse(

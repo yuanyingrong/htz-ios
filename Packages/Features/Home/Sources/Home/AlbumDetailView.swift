@@ -42,11 +42,10 @@ public struct AlbumDetailView: View {
             .safeAreaInset(edge: .bottom) {
                 if store.isSelecting { selectionBar }
             }
-            .htzPage(store.album.name)
+            .htzPage(store.album.name) { trailingItems }
             // Keep chrome tint stable; system default flashes toolbar icons gray while
             // onAppear fans out items/purchase/favorites/downloads updates.
             .tint(HTZColor.title)
-            .toolbar { toolbar }
             .navigationDestination(isPresented: $showSearch) {
                 SearchView(albumName: store.album.name)
             }
@@ -103,24 +102,20 @@ public struct AlbumDetailView: View {
 
     private static func visitedKey(_ host: String) -> String { "third_party_purchase_visited_\(host)" }
 
-    @ToolbarContentBuilder
-    private var toolbar: some ToolbarContent {
-        // Separate ToolbarItems — a single HStack of NavigationLink/ShareLink re-lays out
-        // the principal title on every store update and briefly paints the icons gray.
+    @ViewBuilder
+    private var trailingItems: some View {
         if store.isSelecting {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("取消") { store.send(.cancelSelecting) }
-            }
+            Button("取消") { store.send(.cancelSelecting) }
         } else {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { showSearch = true } label: {
-                    Image(systemName: "magnifyingglass")
-                }
+            Button { showSearch = true } label: {
+                Image(systemName: "magnifyingglass")
+                    .frame(width: 32, height: 44)
+                    .contentShape(Rectangle())
             }
-            ToolbarItem(placement: .topBarTrailing) {
-                ShareLink(item: shareText) {
-                    Image(systemName: "square.and.arrow.up")
-                }
+            ShareLink(item: shareText) {
+                Image(systemName: "square.and.arrow.up")
+                    .frame(width: 32, height: 44)
+                    .contentShape(Rectangle())
             }
         }
     }

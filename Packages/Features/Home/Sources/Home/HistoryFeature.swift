@@ -117,6 +117,12 @@ public struct HistoryFeature {
                 return .none
 
             case .onAppear:
+                // Show the list from the last visit at once; the server list replaces it when it arrives.
+                if state.records.isEmpty {
+                    let cached = library.cachedHistories()
+                    state.records = cached
+                    CoverLookup.prefetch(fallbacks: cached.map(\.cover))
+                }
                 state.isLoading = state.records.isEmpty
                 return .merge(
                     reload(),
@@ -135,6 +141,7 @@ public struct HistoryFeature {
             case let .loaded(items):
                 state.isLoading = false
                 state.records = items
+                CoverLookup.prefetch(signed: state.covers, fallbacks: items.map(\.cover))
                 let missing = Set(items.map(\.sutraId)).subtracting(state.covers.keys)
                 return .run { send in
                     await send(.coversLoaded(await CoverLookup.signed(for: missing, library: library)))
@@ -142,6 +149,7 @@ public struct HistoryFeature {
 
             case let .coversLoaded(covers):
                 state.covers.merge(covers) { _, new in new }
+                CoverLookup.prefetch(signed: covers)
                 return .none
 
             case .failed:
@@ -235,13 +243,9 @@ public struct HistoryView: View {
                 }
             }
             .refreshable { store.send(.onAppear) }
-            .htzPage("播放历史")
-            .toolbar {
+            .htzPage("播放历史") {
                 if !store.items.isEmpty {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button("清空") { store.send(.clearAllTapped) }
-                            .foregroundColor(HTZColor.title)
-                    }
+                    Button("清空") { store.send(.clearAllTapped) }
                 }
             }
             .htzConfirmSheet(
@@ -276,6 +280,12 @@ enum CoverLookup {
     static func url(_ signed: String?, fallback: String) -> URL? {
         if let signed, let url = URL(string: signed) { return url }
         return MediaTime.ossURL(fallback)
+    }
+
+    static func prefetch(signed: [String: String] = [:], fallbacks: [String] = []) {
+        var urls: [URL] = signed.values.compactMap(URL.init(string:))
+        urls.append(contentsOf: fallbacks.compactMap { MediaTime.ossURL($0) })
+        HTZImageCache.prefetch(urls)
     }
 }
 

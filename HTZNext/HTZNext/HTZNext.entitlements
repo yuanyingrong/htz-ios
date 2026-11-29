@@ -2,6 +2,15 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<!-- 通过 Apple 登录（需要在开发者后台给 App ID 开启 Sign in with Apple） -->
+	<key>com.apple.developer.applesignin</key>
+	<array>
+		<string>Default</string>
+	</array>
 	<!-- Temporary bypass: Personal Team does not support Associated Domains capability -->
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.cn.org.htz.next2</string>
+	</array>
 </dict>
 </plist>

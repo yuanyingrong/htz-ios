@@ -5,6 +5,8 @@ import Home
 import NetworkKit
 import AuthFeature
 import PlayerFeature
+import QuickNotes
+import UserNotifications
 
 #if !targetEnvironment(simulator)
 /// Sends an episode link card through the WeChat SDK (chat / moments / favourites), like Android's `WXShareUtil`.
@@ -48,11 +50,55 @@ enum WeChatSharing {
 }
 #endif
 
-class AppDelegate: NSObject, UIApplicationDelegate {
+class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     func application(
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey : Any]? = nil
     ) -> Bool {
+        // Alarms ring through the app while it is open; the system banner is not shown for them.
+        UNUserNotificationCenter.current().delegate = self
+
+        // 闹钟关联了专辑音频时，由 App 壳拉取该专辑曲目并交给播放器播放。
+        AlarmRinger.shared.onPlayAudio = { audio in
+            Task {
+                do {
+                    let items = try await LibraryAPI.items(sutraId: audio.albumId)
+                    let cover = await LibraryAPI.coverURL(sutraId: audio.albumId).flatMap(URL.init(string:))
+                    let tracks = items.map { item in
+                        QueueTrack(
+                            id: item.id,
+                            sutraId: audio.albumId,
+                            title: item.title ?? audio.itemTitle,
+                            artist: audio.albumTitle.isEmpty ? nil : audio.albumTitle,
+                            imageUrl: cover,
+                            duration: item.duration
+                        )
+                    }
+                    let startIndex = tracks.firstIndex(where: { $0.id == audio.itemId }) ?? 0
+                    if !tracks.isEmpty {
+                        PlayerRelay.shared.play(tracks: tracks, startIndex: startIndex, presentPlayer: true)
+                    } else {
+                        let fallback = QueueTrack(
+                            id: audio.itemId,
+                            sutraId: audio.albumId,
+                            title: audio.itemTitle,
+                            artist: audio.albumTitle.isEmpty ? nil : audio.albumTitle,
+                            imageUrl: cover
+                        )
+                        PlayerRelay.shared.play(tracks: [fallback], startIndex: 0, presentPlayer: true)
+                    }
+                } catch {
+                    let fallback = QueueTrack(
+                        id: audio.itemId,
+                        sutraId: audio.albumId,
+                        title: audio.itemTitle,
+                        artist: audio.albumTitle.isEmpty ? nil : audio.albumTitle
+                    )
+                    PlayerRelay.shared.play(tracks: [fallback], startIndex: 0, presentPlayer: true)
+                }
+            }
+        }
+
         // Register WeChat SDK
         #if !targetEnvironment(simulator)
         WXApi.registerApp("wx411fef9024bd3b5b", universalLink: "https://app.neixinchan.com:9500/")
@@ -76,6 +122,10 @@ class AppDelegate: NSObject, UIApplicationDelegate {
         #endif
         
         prepareDependencies {
+            // 日课 does not know about the player: tell it how long the student listened today.
+            $0.listenTime = ListenTimeClient(todayMinutes: {
+                (StudyTimeTracker.shared.totals()[NoteCalendar.dayKey(Date())] ?? 0) / 60_000
+            })
             #if !targetEnvironment(simulator)
             $0.weChatClient = WeChatClient(
                 isInstalled: { WXApi.isWXAppInstalled() },
@@ -105,6 +155,29 @@ class AppDelegate: NSObject, UIApplicationDelegate {
         }
         
         return true
+    }
+
+    // MARK: Notifications
+
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification
+    ) async -> UNNotificationPresentationOptions {
+        // Read-only dictionary of plain values; it is only handed to the main actor once.
+        nonisolated(unsafe) let userInfo = notification.request.content.userInfo
+        await MainActor.run { QuickNotesApp.handleForegroundNotification(userInfo: userInfo) }
+        // One alarm just went off, so there is room for another: top the schedule up.
+        await QuickNotesApp.rescheduleAlarms()
+        return []
+    }
+
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse
+    ) async {
+        nonisolated(unsafe) let userInfo = response.notification.request.content.userInfo
+        await MainActor.run { QuickNotesApp.handleNotificationTap(userInfo: userInfo) }
+        await QuickNotesApp.rescheduleAlarms()
     }
 
     func application(
@@ -176,6 +249,8 @@ struct HTZApp: App {
         WindowGroup {
             RootView()
                 .onOpenURL { url in
+                    // 小组件的链接由 RootView 处理，不交给微信 SDK。
+                    guard QuickNotesLink(url: url) == nil else { return }
                     #if !targetEnvironment(simulator)
                     _ = WXApi.handleOpen(url, delegate: appDelegate)
                     #endif

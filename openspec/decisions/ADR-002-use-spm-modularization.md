@@ -17,5 +17,5 @@ Use **Swift Package Manager (SPM)** to create internal modules for business logi
 
 ## Consequences
 - Requires maintaining a root `Package.swift`.
-- Coexistence with CocoaPods for legacy external SDKs (JPush, JShare) is necessary during the transition.
+- The legacy `htz/` app still uses CocoaPods (including JPush). HTZNext does not: its WeChat SDK is the vendored `HTZNext/Vendor/WechatOpenSDK`.
 - Need to manage visibility (`public` vs `internal`) across module boundaries.

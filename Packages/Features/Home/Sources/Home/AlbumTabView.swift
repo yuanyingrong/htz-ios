@@ -19,7 +19,7 @@ public struct AlbumTabView: View {
                     LibrarySearchBar { store.send(.historyTapped) }
                     ScrollView {
                         VStack(alignment: .leading, spacing: 12) {
-                            HTZSectionHeader("所有专辑", actionTitle: "播放历史") { store.send(.historyTapped) }
+                            HTZSectionHeader("所有专辑")
 
                             if let recent = store.recent, let album = store.recentAlbum {
                                 RecentListenCard(album: album, itemTitle: recent.title) {
@@ -58,7 +58,7 @@ public struct AlbumTabView: View {
                     }
                     .refreshable { store.send(.refresh) }
                 }
-                .background(HTZColor.page.ignoresSafeArea())
+                .htzTabRoot()
                 .toolbar(.hidden, for: .navigationBar)
                 .onAppear { store.send(.onAppear) }
             } destination: { store in

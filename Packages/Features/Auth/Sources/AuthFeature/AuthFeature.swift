@@ -68,6 +68,8 @@ public struct AuthFeature {
     public enum Action: Equatable {
         case wechatLoginTapped
         case appleLoginTapped
+        case appleLoginFailed(String)
+        case appleLoginCancelled
         case phoneLoginTapped
         case phoneLogin(PresentationAction<PhoneLoginFeature.Action>)
         case receiveAuthCode(String)
@@ -79,6 +81,7 @@ public struct AuthFeature {
     
     @Dependency(\.weChatClient) var weChatClient
     @Dependency(\.authClient) var authClient
+    @Dependency(\.appleSignIn) var appleSignIn
     
     public init() {}
     
@@ -101,7 +104,17 @@ public struct AuthFeature {
                 return .none
 
             case .appleLoginTapped:
-                state.errorMessage = "通过 Apple 登录即将开放，请先使用微信登录。"
+                state.isLoading = true
+                state.errorMessage = nil
+                return handleAppleLogin()
+
+            case let .appleLoginFailed(message):
+                state.isLoading = false
+                state.errorMessage = "通过 Apple 登录失败：\(message)"
+                return .none
+
+            case .appleLoginCancelled:
+                state.isLoading = false
                 return .none
 
             case let .receiveAuthCode(code):
@@ -164,6 +177,32 @@ public struct AuthFeature {
         }
     }
     
+    private func handleAppleLogin() -> Effect<Action> {
+        .run { send in
+            do {
+                let apple = try await appleSignIn.signIn()
+                let response = try await authClient.loginWithApple(
+                    identityToken: apple.identityToken,
+                    authorizationCode: apple.authorizationCode,
+                    fullName: apple.fullName
+                )
+                .eraseToAnyPublisher()
+                .async()
+
+                guard response.code == 200, let loginModel = response.data else {
+                    await send(.appleLoginFailed(response.msg ?? "服务暂不可用，请稍后再试"))
+                    return
+                }
+                AuthManager.shared.appleUserId = apple.userID
+                await send(.tokenResponse(Swift.Result<LoginModel, NetworkError>.success(loginModel)))
+            } catch AppleSignInError.cancelled {
+                await send(.appleLoginCancelled)
+            } catch {
+                await send(.appleLoginFailed(error.localizedDescription))
+            }
+        }
+    }
+
     private func handleReceiveAuthCode(state: inout State, code: String) -> Effect<Action> {
         state.isLoading = true
         state.errorMessage = nil

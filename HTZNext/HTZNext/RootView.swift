@@ -5,6 +5,29 @@ import Home
 import DesignSystem
 import PlayerFeature
 import AuthFeature
+import QuickNotes
+
+/// 悬浮播放条只在首页、专辑两个 Tab 的根页面显示，其余（我的、任何子页面）都不显示。
+/// It owns the `HTZChrome` subscription so a page appearing only re-evaluates this overlay.
+private struct MiniPlayerOverlay: View {
+    let store: StoreOf<PlayerFeature>
+    let pathOpen: Bool
+    let hidesChrome: Bool
+    let selectedTab: Int
+    @ObservedObject private var chrome = HTZChrome.shared
+
+    var body: some View {
+        WithPerceptionTracking {
+            let inSubpage = chrome.isInSubpage || pathOpen
+            if store.currentItem != nil, !inSubpage, !hidesChrome, selectedTab == 0 || selectedTab == 1 {
+                NowPlayingBarView(store: store)
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 64)
+                    .transaction { $0.animation = nil }
+            }
+        }
+    }
+}
 
 struct RootView: View {
     private let authStore = Store(initialState: AuthFeature.State()) {
@@ -19,38 +42,68 @@ struct RootView: View {
     private let profileStore = Store(initialState: ProfileFeature.State()) {
         ProfileFeature()
     }
+    private let quickNotesStore = Store(initialState: QuickNotesFeature.State()) {
+        QuickNotesFeature()
+    }
     private let playerStore = Store(initialState: PlayerFeature.State()) {
         PlayerFeature()
     }
 
     @State private var selectedTab = 0
+    @Environment(\.scenePhase) private var scenePhase
     @Shared(.hidesBottomChrome) private var hidesChrome
-    @ObservedObject private var chrome = HTZChrome.shared
+    @Shared(.quickNotesEnabled) private var quickNotesEnabled
+    @Shared(.checkInEnabled) private var checkInEnabled
 
-    private let tabs = [
-        TabConfig(id: 0, title: "首页", icon: "house.fill"),
-        TabConfig(id: 1, title: "专辑", icon: "square.stack.fill"),
-        TabConfig(id: 2, title: "我的", icon: "person.fill"),
-    ]
+    private static let quickNotesTab = 3
+
+    /// 日课 holds both the private notes and 每日打卡, so either switch brings the tab.
+    private var showsQuickNotesTab: Bool { quickNotesEnabled || checkInEnabled }
+
+    /// 日课 sits before 我的; its id stays 3 so the other tabs keep theirs.
+    private var tabs: [TabConfig] {
+        var tabs = [
+            TabConfig(id: 0, title: "首页", icon: "house.fill"),
+            TabConfig(id: 1, title: "专辑", icon: "square.stack.fill"),
+        ]
+        if showsQuickNotesTab {
+            tabs.append(TabConfig(id: Self.quickNotesTab, title: "日课", icon: "sun.max.fill"))
+        }
+        tabs.append(TabConfig(id: 2, title: "我的", icon: "person.fill"))
+        return tabs
+    }
+
+    /// 小组件的链接：切到日课，再打开对应页面。日课 Tab 没打开（系统设置里的「日课」开关）时就只是
+    /// 打开 App，不替学员改设置。不认识的链接（包括微信的回调）一律不处理。
+    private func openQuickNotesLink(_ url: URL) {
+        guard let link = QuickNotesLink(url: url), showsQuickNotesTab else { return }
+        selectedTab = Self.quickNotesTab
+        quickNotesStore.send(.open(link))
+    }
+
+    private func syncQuickNotesFlags() {
+        quickNotesStore.send(.flagsChanged(notes: quickNotesEnabled, checkIn: checkInEnabled))
+        if !showsQuickNotesTab, selectedTab == Self.quickNotesTab { selectedTab = 0 }
+    }
 
     var body: some View {
         WithPerceptionTracking {
             @ComposableArchitecture.Bindable var authStore = authStore
             @ComposableArchitecture.Bindable var playerStore = playerStore
 
-            // 进入任何子功能（压栈页面）时收起底部 Tab 栏，和安卓一致；
-            // 页面自己要独占底部（批量编辑栏等）时再额外收起迷你播放条。
-            let inSubpage = chrome.isInSubpage || !homeStore.path.isEmpty || !albumStore.path.isEmpty || !profileStore.path.isEmpty
-            let showsTabBar = !inSubpage && !hidesChrome
+            // 底栏画在每个 Tab 的根页面上，子页面盖住它。迷你播放条仍只在根页面显示。
+            // `HTZChrome` (pages pushed outside a TCA path) is observed by `MiniPlayerOverlay`, not here:
+            // observing it in this body re-ran the whole shell ~0.4s after every push, right as the
+            // push animation ended, and the nav title row visibly hitched.
+            let pathOpen = !homeStore.path.isEmpty || !albumStore.path.isEmpty || !profileStore.path.isEmpty || !quickNotesStore.path.isEmpty
 
             Group {
                 if authStore.isLoggedIn {
                     CustomTabView(
                         selection: $selectedTab,
                         tabs: tabs,
-                        tabBarHeight: 58,
-                        selectedColor: HTZColor.title,
-                        showsTabBar: showsTabBar
+                        tabBarHeight: HTZMetric.tabBarHeight,
+                        selectedColor: HTZColor.title
                     ) { id in
                         WithPerceptionTracking {
                             switch id {
@@ -58,6 +111,8 @@ struct RootView: View {
                                 HomeView(store: homeStore, onShowAlbums: { selectedTab = 1 })
                             case 1:
                                 AlbumTabView(store: albumStore)
+                            case Self.quickNotesTab:
+                                QuickNotesView(store: quickNotesStore)
                             case 2:
                                 ProfileView(store: profileStore) {
                                     authStore.send(.logout)
@@ -68,14 +123,16 @@ struct RootView: View {
                         }
                     }
                     .overlay(alignment: .bottom) {
-                        // 悬浮播放条只在首页、专辑两个 Tab 的根页面显示，其余（我的、任何子页面）都不显示。
-                        if playerStore.currentItem != nil, showsTabBar, selectedTab == 0 || selectedTab == 1 {
-                            NowPlayingBarView(store: playerStore)
-                                .padding(.horizontal, 10)
-                                .padding(.bottom, 64)
-                                .transaction { $0.animation = nil }
-                        }
+                        MiniPlayerOverlay(
+                            store: playerStore,
+                            pathOpen: pathOpen,
+                            hidesChrome: hidesChrome,
+                            selectedTab: selectedTab
+                        )
                     }
+                    .onAppear { syncQuickNotesFlags() }
+                    .onChange(of: quickNotesEnabled) { _ in syncQuickNotesFlags() }
+                    .onChange(of: checkInEnabled) { _ in syncQuickNotesFlags() }
                     .modifier(StudyStatsRefresh(selectedTab: selectedTab, isPlaying: playerStore.isPlaying, homeStore: homeStore))
                     .fullScreenCover(isPresented: $playerStore.showFullPlayer.sending(\.showFullPlayer)) {
                         FullPlayerView(store: playerStore)
@@ -103,6 +160,25 @@ struct RootView: View {
             }
             // Light-only app; blocks system Dark Mode from flashing white back chevrons.
             .preferredColorScheme(.light)
+            // 善本 / 养气功课小组件点一下，用 htznext://quicknotes/… 打开对应的页面。
+            .onOpenURL { openQuickNotesLink($0) }
+            // The 宽两秒 widget cannot read the Keychain, so tell it who is signed in.
+            .onAppear {
+                QuickNotesApp.syncAccount()
+                Task { await QuickNotesApp.rescheduleAlarms() }
+            }
+            .onChange(of: authStore.isLoggedIn) { _ in
+                QuickNotesApp.syncAccount()
+                // Alarms belong to the account: load the new account's, drop the old one's.
+                Task { await QuickNotesApp.rescheduleAlarms() }
+            }
+            .onChange(of: scenePhase) { phase in
+                guard phase == .active else { return }
+                QuickNotesApp.syncAccount()
+                Task { await QuickNotesApp.rescheduleAlarms() }
+            }
+            // 闹钟响的时候，顶部出现「关闭」。
+            .overlay(alignment: .top) { AlarmRingingOverlay() }
         }
     }
 }

@@ -9,8 +9,11 @@ public struct SettingsFeature {
     @ObservableState
     public struct State: Equatable {
         @Shared(.checkInEnabled) public var isCheckInEnabled = false
+        @Shared(.quickNotesEnabled) public var isQuickNotesEnabled = false
         public var isRestoreConfirmPresented = false
         public var isLogoutConfirmPresented = false
+        public var isDeleteAccountConfirmPresented = false
+        public var isDeletingAccount = false
         public var helpHTML: String?
         public var toast: String?
 
@@ -24,6 +27,9 @@ public struct SettingsFeature {
         case helpFailed
         case restoreConfirmed
         case logoutConfirmed
+        case deleteAccountConfirmed
+        case deleteAccountSucceeded
+        case deleteAccountFailed(String)
         case delegate(Delegate)
 
         public enum Delegate: Equatable {
@@ -67,8 +73,38 @@ public struct SettingsFeature {
 
             case .logoutConfirmed:
                 return .send(.delegate(.logout))
+
+            case .deleteAccountConfirmed:
+                state.isDeleteAccountConfirmPresented = false
+                state.isDeletingAccount = true
+                return .run { send in
+                    do {
+                        try await LibraryAPI.deleteAccount()
+                        await send(.deleteAccountSucceeded)
+                    } catch {
+                        await send(.deleteAccountFailed(Self.deleteErrorMessage(error)))
+                    }
+                }
+
+            case .deleteAccountSucceeded:
+                state.isDeletingAccount = false
+                return .send(.delegate(.logout))
+
+            case let .deleteAccountFailed(message):
+                state.isDeletingAccount = false
+                state.toast = message
+                return .none
             }
         }
+    }
+}
+
+extension SettingsFeature {
+    static func deleteErrorMessage(_ error: Error) -> String {
+        if case let NetworkError.apiError(message) = error, !message.isEmpty {
+            return message
+        }
+        return "注销失败，请检查网络后重试"
     }
 }
 
@@ -80,7 +116,9 @@ struct SettingsView: View {
             ScrollView {
                 VStack(spacing: 12) {
                     group {
-                        HTZSwitchRow("每日打卡", subtitle: "在首页和我的页面显示打卡入口", isOn: $store.isCheckInEnabled)
+                        HTZSwitchRow("每日打卡", subtitle: "在日课里显示打卡圈入口和打卡统计", isOn: $store.isCheckInEnabled)
+                        HTZDivider()
+                        HTZSwitchRow("日课", subtitle: "在底部显示日课：善本、宽两秒、观察表、闹钟，记录只有自己看得到", isOn: $store.isQuickNotesEnabled)
                     }
                     group {
                         HTZMenuRow(title: "版本号", value: "\(AppInfo.version)（\(AppInfo.build)）", showsChevron: false)
@@ -102,6 +140,18 @@ struct SettingsView: View {
                         HTZDivider()
                         NavigationLink { AboutAcademyView() } label: { HTZMenuRow(title: "关于黄庭书院") }
                             .buttonStyle(.plain)
+                    }
+                    group {
+                        Button { store.send(.binding(.set(\.isDeleteAccountConfirmPresented, true))) } label: {
+                            Text("注销账号")
+                                .font(.system(size: 15))
+                                .foregroundColor(HTZColor.danger)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 52)
+                                .background(HTZColor.card)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(store.isDeletingAccount)
                     }
                     group {
                         Button { store.send(.binding(.set(\.isLogoutConfirmPresented, true))) } label: {
@@ -136,6 +186,11 @@ struct SettingsView: View {
                 isPresented: $store.isLogoutConfirmPresented,
                 message: "确定要退出登录吗？登录后功能使用更精彩"
             ) { store.send(.logoutConfirmed) }
+            .htzConfirmSheet(
+                isPresented: $store.isDeleteAccountConfirmPresented,
+                title: "注销账号",
+                message: "注销后将删除你的账号、个人资料、收藏、收听记录和善本内容，且无法恢复。确定要注销吗？"
+            ) { store.send(.deleteAccountConfirmed) }
         }
     }
 
