@@ -22,6 +22,7 @@ public struct SettingsFeature {
 
     public enum Action: BindableAction, Equatable {
         case binding(BindingAction<State>)
+        case quickNotesToggled(Bool)
         case helpTapped
         case helpLoaded(String)
         case helpFailed
@@ -47,6 +48,11 @@ public struct SettingsFeature {
         Reduce { state, action in
             switch action {
             case .binding, .delegate:
+                return .none
+
+            case let .quickNotesToggled(enabled):
+                state.$isQuickNotesEnabled.withLock { $0 = enabled }
+                state.$isCheckInEnabled.withLock { $0 = enabled }
                 return .none
 
             case .helpTapped:
@@ -116,9 +122,14 @@ struct SettingsView: View {
             ScrollView {
                 VStack(spacing: 12) {
                     group {
-                        HTZSwitchRow("每日打卡", subtitle: "在日课里显示打卡圈入口和打卡统计", isOn: $store.isCheckInEnabled)
-                        HTZDivider()
-                        HTZSwitchRow("日课", subtitle: "在底部显示日课：善本、宽两秒、观察表、闹钟，记录只有自己看得到", isOn: $store.isQuickNotesEnabled)
+                        HTZSwitchRow(
+                            "日课",
+                            subtitle: "在底部显示日课：养气功课、善本、宽两秒、观察表、闹钟与每日打卡",
+                            isOn: Binding(
+                                get: { store.isQuickNotesEnabled || store.isCheckInEnabled },
+                                set: { store.send(.quickNotesToggled($0)) }
+                            )
+                        )
                     }
                     group {
                         HTZMenuRow(title: "版本号", value: "\(AppInfo.version)（\(AppInfo.build)）", showsChevron: false)
