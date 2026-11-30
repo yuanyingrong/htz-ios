@@ -416,6 +416,31 @@ public enum LibraryAPI {
         _ = try? await request(.putUserMobile(mobile: telephone))
     }
 
+    /// 登录后绑定手机号并统一账号：若该手机号已属于老账号，服务端会把当前登录身份挂到老账号并返回老账号信息。
+    public static func bindMobileUnified(telephone: String, code: String) async throws -> LoginModel {
+        try await AliyunSms.check(phone: telephone, code: code, fetchKeys: fetchAliyunKeys)
+        let existingUnionID = try? await unionid(forTelephone: telephone)
+        let response: APIResponse<LoginModel> = try await NetworkManager<HTZAPI>()
+            .request(.bindMobileUnified(mobile: telephone, existingUnionID: existingUnionID))
+            .eraseToAnyPublisher()
+            .async()
+        guard response.code == 200, let model = response.data else {
+            throw NetworkError.apiError(response.msg ?? "绑定失败，请稍后重试")
+        }
+        if let token = model.token, !token.isEmpty {
+            AuthManager.shared.token = token
+        }
+        if let uid = model.unionId, !uid.isEmpty {
+            AuthManager.shared.unionid = uid
+            if var record = (try? await request(.userInfo(unionid: uid))).flatMap({ try? jsonObject($0) }).map(objectPayload) {
+                record["telephone"] = telephone
+                if record["unionid"] == nil { record["unionid"] = uid }
+                _ = try? await request(.updateUserInfo(parameters: record))
+            }
+        }
+        return model
+    }
+
     private static func fetchAliyunKeys() async throws -> (String, String) {
         let data = try await request(.secureKey(appName: "htz-oss"))
         let payload = objectPayload(try jsonObject(data))

@@ -73,12 +73,19 @@ public struct PendingDeletion: Equatable {
 // MARK: - Auth Feature Reducer
 @Reducer
 public struct AuthFeature {
+    public enum LoginOrigin: Equatable {
+        case wechat
+        case apple
+    }
+
     @ObservableState
     public struct State: Equatable {
         public var isLoading: Bool = false
         public var errorMessage: String?
         public var isLoggedIn: Bool = false
+        public var loginOrigin: LoginOrigin = .wechat
         @Presents public var phoneLogin: PhoneLoginFeature.State?
+        @Presents public var bindMobile: BindMobileAfterLoginFeature.State?
         public var pendingDeletion: PendingDeletion?
         
         public init() {
@@ -93,6 +100,7 @@ public struct AuthFeature {
         case appleLoginCancelled
         case phoneLoginTapped
         case phoneLogin(PresentationAction<PhoneLoginFeature.Action>)
+        case bindMobile(PresentationAction<BindMobileAfterLoginFeature.Action>)
         case receiveAuthCode(String)
         case tokenResponse(Swift.Result<LoginModel, NetworkError>)
         case syncResponse(Swift.Result<Bool, NetworkError>)
@@ -114,6 +122,7 @@ public struct AuthFeature {
         Reduce { state, action in
             switch action {
             case .wechatLoginTapped:
+                state.loginOrigin = .wechat
                 return handleWechatLoginTapped(state: &state)
 
             case .phoneLoginTapped:
@@ -134,7 +143,34 @@ public struct AuthFeature {
             case .phoneLogin:
                 return .none
 
+            case let .bindMobile(.presented(.delegate(.bound(unifiedModel)))):
+                state.bindMobile = nil
+                return beginSession(loginModel: unifiedModel)
+
+            case let .bindMobile(.presented(.delegate(.skipped(loginModel)))):
+                state.bindMobile = nil
+                return beginSession(loginModel: loginModel)
+
+            case .bindMobile(.presented(.delegate(.cancelled))):
+                state.bindMobile = nil
+                AuthManager.shared.logout()
+                return .none
+
+            case .bindMobile(.dismiss):
+                // Apple 登录允许下滑关闭（等同跳过）；微信登录禁止交互关闭。
+                if let pending = state.bindMobile, pending.allowSkip {
+                    state.bindMobile = nil
+                    return beginSession(loginModel: pending.loginModel)
+                }
+                state.bindMobile = nil
+                AuthManager.shared.logout()
+                return .none
+
+            case .bindMobile:
+                return .none
+
             case .appleLoginTapped:
+                state.loginOrigin = .apple
                 state.isLoading = true
                 state.errorMessage = nil
                 return handleAppleLogin()
@@ -195,6 +231,9 @@ public struct AuthFeature {
         }
         .ifLet(\.$phoneLogin, action: \.phoneLogin) {
             PhoneLoginFeature()
+        }
+        .ifLet(\.$bindMobile, action: \.bindMobile) {
+            BindMobileAfterLoginFeature()
         }
     }
     
@@ -309,6 +348,17 @@ public struct AuthFeature {
                 state.isLoading = false
                 state.errorMessage = nil
                 state.pendingDeletion = PendingDeletion(dueAt: dueAt, continuation: .login(loginModel))
+                return .none
+            }
+            // 未绑定手机号：微信强制绑定；Apple 引导绑定（可跳过）以把微信 / Apple / 手机统一成 1 个账号。
+            if (loginModel.mobile ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                AuthManager.shared.token = loginModel.token
+                AuthManager.shared.unionid = loginModel.unionId ?? loginModel.wxLoginResp?.unionid
+                state.isLoading = false
+                state.bindMobile = BindMobileAfterLoginFeature.State(
+                    loginModel: loginModel,
+                    allowSkip: state.loginOrigin == .apple
+                )
                 return .none
             }
             return beginSession(loginModel: loginModel)

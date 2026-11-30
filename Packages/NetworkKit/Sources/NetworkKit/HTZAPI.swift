@@ -46,6 +46,7 @@ public enum HTZAPI {
     case secureKey(appName: String)
     case bindTelephone(telephone: String, code: String, unionid: String)
     case putUserMobile(mobile: String)
+    case bindMobileUnified(mobile: String, existingUnionID: String?)
     case feedbackAdd(parameters: [String: Any])
     case feedbackUpload(attachment: FeedbackAttachment, filename: String)
     case studyDuration(userId: String)
@@ -162,6 +163,7 @@ extension HTZAPI: TargetType {
         case .secureKey: return "getaksk"
         case .bindTelephone: return "api/telephone/bindTelephone"
         case .putUserMobile: return "put/user/mobile"
+        case .bindMobileUnified: return "post/user/bind-mobile"
         case .feedbackAdd: return "feedback/add"
         case .feedbackUpload: return "feedback/upload"
         case .studyDuration: return "study/duration"
@@ -245,6 +247,12 @@ extension HTZAPI: TargetType {
             return query(["telephone": telephone, "code": code, "unionid": unionid])
         case let .putUserMobile(mobile):
             return json(["mobile": mobile])
+        case let .bindMobileUnified(mobile, existingUnionID):
+            var params: [String: Any] = ["mobile": mobile]
+            if let existingUnionID, !existingUnionID.isEmpty {
+                params["existing_union_id"] = existingUnionID
+            }
+            return json(params)
         case let .feedbackUpload(attachment, filename):
             let file: MultipartFormData
             switch attachment {

@@ -190,6 +190,9 @@ public struct LoginView: View {
             .sheet(item: $store.scope(state: \.phoneLogin, action: \.phoneLogin)) { store in
                 PhoneLoginView(store: store)
             }
+            .sheet(item: $store.scope(state: \.bindMobile, action: \.bindMobile)) { store in
+                BindMobileAfterLoginView(store: store)
+            }
             .sheet(item: $legalPage) { page in
                 NavigationStack {
                     HTZWebPage(title: page.title, url: page.url)
