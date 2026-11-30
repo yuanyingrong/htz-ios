@@ -155,6 +155,7 @@ public struct LoginView: View {
                     .padding(.horizontal, 24)
                     .padding(.bottom, HTZSpacing.lg)
                 }
+                .htzReadableWidth(480)
             }
             .alert(
                 "提示",

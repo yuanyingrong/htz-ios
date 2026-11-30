@@ -197,13 +197,40 @@ public struct QuickNotesFeature {
                 return .none
 
             case let .open(link):
+                // 如果已经在目标页面（且就在日课根的下一层），保留现有页面并刷新数据；
+                // 避免同一帧 removeAll + append 同类型 destination 时 SwiftUI NavigationStack 复用视图、
+                // 不再触发 onAppear，导致页面显示成全新的空 State。
+                if state.path.count == 1, let id = state.path.ids.first {
+                    switch (link, state.path[id: id]) {
+                    case (.deed, .deed):
+                        return .send(.path(.element(id: id, action: .deed(.onAppear))))
+                    case (.practice, .practice):
+                        return .send(.path(.element(id: id, action: .practice(.onAppear))))
+                    case (.wait, .wait):
+                        return .send(.path(.element(id: id, action: .wait(.onAppear))))
+                    default:
+                        break
+                    }
+                }
                 // Start from the 日课 root so the back button always lands somewhere familiar,
                 // wherever the student was when they tapped the widget.
                 state.path.removeAll()
                 switch link {
-                case .deed: state.path.append(.deed(DeedFeature.State()))
-                case .practice: state.path.append(.practice(PracticeFeature.State()))
-                case .wait: state.path.append(.wait(WaitFeature.State()))
+                case .deed:
+                    state.path.append(.deed(DeedFeature.State()))
+                    if let id = state.path.ids.last {
+                        return .send(.path(.element(id: id, action: .deed(.onAppear))))
+                    }
+                case .practice:
+                    state.path.append(.practice(PracticeFeature.State()))
+                    if let id = state.path.ids.last {
+                        return .send(.path(.element(id: id, action: .practice(.onAppear))))
+                    }
+                case .wait:
+                    state.path.append(.wait(WaitFeature.State()))
+                    if let id = state.path.ids.last {
+                        return .send(.path(.element(id: id, action: .wait(.onAppear))))
+                    }
                 }
                 return .none
 
@@ -262,6 +289,7 @@ public struct QuickNotesView: View {
                     }
                     .padding(.horizontal, 16)
                     .padding(.bottom, 120)
+                    .htzReadableWidth(720)
                 }
                 .refreshable { await store.send(.onAppear).finish() }
                 .htzTabRoot()

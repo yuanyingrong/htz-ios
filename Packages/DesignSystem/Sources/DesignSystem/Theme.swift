@@ -476,6 +476,26 @@ public extension View {
         navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
     }
+
+    /// iPad（regular 宽度）下限制内容最大宽度并水平居中；iPhone 或窄分屏下保持满宽不变。
+    func htzReadableWidth(_ maxWidth: CGFloat = 720) -> some View {
+        modifier(HTZReadableWidthModifier(maxWidth: maxWidth))
+    }
+}
+
+private struct HTZReadableWidthModifier: ViewModifier {
+    let maxWidth: CGFloat
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    func body(content: Content) -> some View {
+        if horizontalSizeClass == .regular {
+            content
+                .frame(maxWidth: maxWidth)
+                .frame(maxWidth: .infinity)
+        } else {
+            content
+        }
+    }
 }
 
 private struct HTZPageModifier<Trailing: View>: ViewModifier {
@@ -487,6 +507,7 @@ private struct HTZPageModifier<Trailing: View>: ViewModifier {
         VStack(spacing: 0) {
             HTZPageBar(title: title, trailing: trailing) { dismiss() }
             content
+                .htzReadableWidth(720)
         }
         .background(HTZColor.page.ignoresSafeArea())
         .background(HTZSwipeBackEnabler())

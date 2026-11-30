@@ -65,6 +65,57 @@ final class WidgetSupportTests: XCTestCase {
         guard case .deed = store.state.path.first else { return XCTFail("应该是善本页") }
     }
 
+    /// 第一次点桌面小组件进入，退回桌面后第二次再点：必须保留并刷新数据，不能落成空的初始 State。
+    func testReopeningSameWidgetLinkKeepsDataLoaded() async {
+        let practice = PracticeStoreClient.testValue
+        var day = PracticeDay(dayStart: noon)
+        day.zhanFirstMinutes = 60
+        practice.upsert(day)
+
+        let deed = DeedStoreClient.testValue
+        deed.add(DeedEntry(
+            id: UUID(),
+            content: "礼让行人",
+            kind: .fearless,
+            occurredAt: noon,
+            createdAt: noon,
+            updatedAt: noon
+        ))
+
+        let store = TestStore(initialState: QuickNotesFeature.State()) {
+            QuickNotesFeature()
+        } withDependencies: {
+            $0.practiceStore = practice
+            $0.deedStore = deed
+            $0.date.now = noon
+        }
+        store.exhaustivity = .off
+
+        // 第一次点养气功课小组件
+        await store.send(.open(.practice))
+        await store.skipReceivedActions()
+        guard case let .practice(first) = store.state.path.first else { return XCTFail("应该是养气功课页") }
+        XCTAssertEqual(first.breakdown.total, 12)
+
+        // 第二次再点养气功课小组件（模拟退回桌面后再次点击）
+        await store.send(.open(.practice))
+        await store.skipReceivedActions()
+        XCTAssertEqual(store.state.path.count, 1)
+        guard case let .practice(second) = store.state.path.first else { return XCTFail("应该是养气功课页") }
+        XCTAssertEqual(second.breakdown.total, 12)
+
+        // 切换到善本小组件，再点一次善本小组件
+        await store.send(.open(.deed))
+        await store.skipReceivedActions()
+        guard case let .deed(firstDeed) = store.state.path.first else { return XCTFail("应该是善本页") }
+        XCTAssertEqual(firstDeed.stats.today, 1)
+
+        await store.send(.open(.deed))
+        await store.skipReceivedActions()
+        guard case let .deed(secondDeed) = store.state.path.first else { return XCTFail("应该是善本页") }
+        XCTAssertEqual(secondDeed.stats.today, 1)
+    }
+
     // MARK: 养气功课页的分和小组件的分来自同一个函数
 
     func testTheHubScoreIsTheWidgetScore() async {

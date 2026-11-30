@@ -1,4 +1,5 @@
 import ComposableArchitecture
+import NetworkKit
 import XCTest
 @testable import QuickNotes
 
@@ -80,7 +81,7 @@ final class PracticeFeatureTests: XCTestCase {
         await store.send(.onAppear)
         await store.receive(\.loaded)
         await store.send(.minutesChanged(.zuoFirst, 90))
-        await store.send(.minutesChanged(.zhan, 30))
+        await store.send(.minutesChanged(.zhanFirst, 30))
         await store.send(.mealChanged(.breakfast, .seven))
         await store.send(.snacksToggled)
 
@@ -147,7 +148,8 @@ final class PracticeFeatureTests: XCTestCase {
         await store.send(.sleepFilled)
         await store.send(.wakeFilled)
         await store.send(.minutesChanged(.zuoFirst, 120))
-        await store.send(.minutesChanged(.zhan, 60))
+        await store.send(.minutesChanged(.zhanFirst, 30))
+        await store.send(.minutesChanged(.zhanSecond, 30))
         await store.send(.minutesChanged(.classic, 60))
         await store.send(.minutesChanged(.move, 30))
         for meal in [PracticeFeature.Meal.breakfast, .lunch, .dinner] { await store.send(.mealChanged(meal, .seven)) }
@@ -155,6 +157,100 @@ final class PracticeFeatureTests: XCTestCase {
         await store.send(.additivesToggled)
         XCTAssertEqual(store.state.breakdown.displayTotal, 100)
         XCTAssertEqual(ScoreCopy.phrase(for: store.state.breakdown.displayTotal), "满面春风")
+    }
+
+    func testClassicCombinesReadAndAutoListenMinutes() async {
+        let practice = PracticeStoreClient.testValue
+        let store = store(practice: practice, listen: 40)
+        await store.send(.onAppear)
+        await store.receive(\.loaded)
+        XCTAssertEqual(store.state.day.classicStudyMinutes, 40)
+        await store.send(.minutesChanged(.classic, 20))
+        XCTAssertEqual(store.state.breakdown.points(for: .classic), 12, accuracy: 0.01)
+    }
+
+    func testCheckInPayloadMapsAllFieldsAndKeepsExisting() {
+        var day = PracticeDay(dayStart: date(11))
+        day.sleepAt = date(11, 21, 20)
+        day.wakeAt = date(11, 5, 25)
+        day.zuoFirstMinutes = 90
+        day.zuoSecondMinutes = 60
+        day.zhanFirstMinutes = 30
+        day.zhanSecondMinutes = 30
+        day.classicMinutes = 20
+        day.classicStudyMinutes = 40
+        day.moveMinutes = 30
+
+        let context = LibraryAPI.CheckInSyncContext(
+            templateId: "tpl_1",
+            titles: ["静坐", "站桩", "诵读经典", "经典学习", "宽两秒", "早睡", "早起", "运动", "自定义项"],
+            existing: ["share": "今天很安宁", "note": "备注", "value9": "已完成"]
+        )
+        let fields = PracticeCheckInSync.buildPayload(
+            userId: "u_1",
+            day: day,
+            waitCount: 25,
+            stage: .chengRen,
+            context: context,
+            now: date(11, 20, 0)
+        )
+        XCTAssertEqual(fields["userId"], "u_1")
+        XCTAssertEqual(fields["templateId"], "tpl_1")
+        XCTAssertEqual(fields["date"], "2026-11-11")
+        XCTAssertEqual(fields["value1"], "90+60")
+        XCTAssertEqual(fields["value2"], "30+30")
+        XCTAssertEqual(fields["value3"], "20")
+        XCTAssertEqual(fields["value4"], "40")
+        XCTAssertEqual(fields["value5"], "25")
+        XCTAssertEqual(fields["value6"], "1")
+        XCTAssertEqual(fields["value7"], "1")
+        XCTAssertEqual(fields["value8"], "30")
+        XCTAssertEqual(fields["value9"], "已完成")
+        XCTAssertEqual(fields["kuanLiangMiao"], "成人成己")
+        XCTAssertEqual(fields["zaoShuiTime"], "21:20")
+        XCTAssertEqual(fields["zaoQiTime"], "05:25")
+        XCTAssertEqual(fields["share"], "今天很安宁")
+        XCTAssertEqual(fields["note"], "备注")
+    }
+
+    func testAutoSyncSwitchTriggersSyncOnToggleAndEdit() async {
+        let syncCount = LockIsolated(0)
+        let enabled = LockIsolated(false)
+        let store = TestStore(initialState: PracticeFeature.State()) {
+            PracticeFeature()
+        } withDependencies: {
+            $0.practiceStore = .testValue
+            $0.waitStore = .testValue
+            $0.listenTime = ListenTimeClient(todayMinutes: { nil })
+            $0.date.now = date(11)
+            $0.practiceCheckIn = PracticeCheckInClient(
+                isAutoSyncEnabled: { enabled.value },
+                setAutoSyncEnabled: { enabled.setValue($0) },
+                sync: { _, _, _, _ in syncCount.withValue { $0 += 1 } }
+            )
+        }
+        store.exhaustivity = .off
+
+        await store.send(.onAppear)
+        await store.receive(\.loaded)
+        XCTAssertFalse(store.state.isAutoSyncEnabled)
+
+        // 打开开关立即同步一次
+        await store.send(.autoSyncToggled(true))
+        await store.receive(\.syncCheckInSucceeded)
+        XCTAssertTrue(enabled.value)
+        XCTAssertEqual(syncCount.value, 1)
+        XCTAssertEqual(store.state.syncStatusText, "已同步到十年持志")
+
+        // 修改站桩时长自动触发同步
+        await store.send(.minutesChanged(.zhanFirst, 30))
+        await store.receive(\.syncCheckInSucceeded)
+        XCTAssertEqual(syncCount.value, 2)
+
+        // 关闭开关后不再同步
+        await store.send(.autoSyncToggled(false))
+        await store.send(.minutesChanged(.zhanSecond, 30))
+        XCTAssertEqual(syncCount.value, 2)
     }
 
     // MARK: month

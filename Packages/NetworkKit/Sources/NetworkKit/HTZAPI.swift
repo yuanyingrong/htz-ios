@@ -54,6 +54,10 @@ public enum HTZAPI {
     case reportStudyCompleted(userId: String, itemIds: [String])
     case checkInUser(id: String)
     case checkInMonth(userId: String, monthDate: String)
+    case checkInTemplate(id: String)
+    case checkInDefaultTemplate
+    case checkInReportByDate(userId: String, date: String)
+    case saveCheckInReport(fields: [String: String])
     /// 善本（sutra 主服务）：全部 POST + JSON，路径形如 `post/shanben/deed`。见 `ShanbenService`。
     case shanben(path: String, parameters: [String: Any])
     /// 善本图片上传：JPEG 数据，字段名 `file`。
@@ -118,7 +122,7 @@ extension HTZAPI: TargetType {
              .markNotificationsRead, .feedbackAdd, .feedbackUpload, .studyDuration, .studyCompleted,
              .reportUsage, .reportStudyCompleted:
             return APIHost.personal
-        case .checkInUser, .checkInMonth:
+        case .checkInUser, .checkInMonth, .checkInTemplate, .checkInDefaultTemplate, .checkInReportByDate, .saveCheckInReport:
             return APIHost.checkIn
         default:
             return APIHost.main
@@ -166,6 +170,10 @@ extension HTZAPI: TargetType {
         case .reportStudyCompleted: return "study/completed/report"
         case .checkInUser: return "getById"
         case .checkInMonth: return "getReportInfoListByIdAndMonth"
+        case .checkInTemplate: return "getReportTemplateById"
+        case .checkInDefaultTemplate: return "getAllDefaultTemplate2"
+        case .checkInReportByDate: return "getReportInfoByUserIdAndDate"
+        case .saveCheckInReport: return "saveReportInfo"
         case let .shanben(path, _): return path
         case .shanbenUpload: return "post/shanben/photo/upload"
         }
@@ -174,7 +182,8 @@ extension HTZAPI: TargetType {
     public var method: Moya.Method {
         switch self {
         case .userInfo, .userInfoByPhone, .sendSms, .secureKey, .bindTelephone,
-             .studyDuration, .studyCompleted, .checkInUser, .checkInMonth:
+             .studyDuration, .studyCompleted, .checkInUser, .checkInMonth,
+             .checkInTemplate, .checkInDefaultTemplate, .checkInReportByDate:
             return .get
         case .playedCountInc:
             return .put
@@ -258,6 +267,14 @@ extension HTZAPI: TargetType {
             return query(["id": id])
         case let .checkInMonth(userId, monthDate):
             return query(["userId": userId, "monthDate": monthDate])
+        case let .checkInTemplate(id):
+            return query(["id": id])
+        case .checkInDefaultTemplate:
+            return .requestPlain
+        case let .checkInReportByDate(userId, date):
+            return query(["userId": userId, "date": date])
+        case let .saveCheckInReport(fields):
+            return .requestParameters(parameters: fields, encoding: URLEncoding.httpBody)
         case let .shanben(_, parameters):
             return json(parameters)
         case let .shanbenUpload(data):
@@ -271,6 +288,8 @@ extension HTZAPI: TargetType {
         switch self {
         case .feedbackUpload, .shanbenUpload:
             break // multipart: Moya sets the boundary itself
+        case .saveCheckInReport:
+            headers["Content-Type"] = "application/x-www-form-urlencoded"
         default:
             headers["Content-Type"] = "application/json"
         }

@@ -11,7 +11,11 @@ public struct PracticeDay: Codable, Equatable, Identifiable, Sendable {
     public var zuoFirstMinutes: Double
     public var zuoSecondMinutes: Double
     public var zhanFirstMinutes: Double
+    public var zhanSecondMinutes: Double
+    /// 经典 · 读（手输分钟数）。
     public var classicMinutes: Double
+    /// 经典 · 学习（自动获取今日收听专辑分钟数）。
+    public var classicStudyMinutes: Double
     public var breakfast: MealFullness
     public var lunch: MealFullness
     public var dinner: MealFullness
@@ -26,13 +30,35 @@ public struct PracticeDay: Codable, Equatable, Identifiable, Sendable {
         self.zuoFirstMinutes = 0
         self.zuoSecondMinutes = 0
         self.zhanFirstMinutes = 0
+        self.zhanSecondMinutes = 0
         self.classicMinutes = 0
+        self.classicStudyMinutes = 0
         self.breakfast = .unset
         self.lunch = .unset
         self.dinner = .unset
         self.noSnacks = false
         self.noAdditives = false
         self.moveMinutes = 0
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        dayStart = try c.decode(Date.self, forKey: .dayStart)
+        sleepAt = try c.decodeIfPresent(Date.self, forKey: .sleepAt)
+        wakeAt = try c.decodeIfPresent(Date.self, forKey: .wakeAt)
+        zuoFirstMinutes = try c.decodeIfPresent(Double.self, forKey: .zuoFirstMinutes) ?? 0
+        zuoSecondMinutes = try c.decodeIfPresent(Double.self, forKey: .zuoSecondMinutes) ?? 0
+        zhanFirstMinutes = try c.decodeIfPresent(Double.self, forKey: .zhanFirstMinutes) ?? 0
+        zhanSecondMinutes = try c.decodeIfPresent(Double.self, forKey: .zhanSecondMinutes) ?? 0
+        classicMinutes = try c.decodeIfPresent(Double.self, forKey: .classicMinutes) ?? 0
+        classicStudyMinutes = try c.decodeIfPresent(Double.self, forKey: .classicStudyMinutes) ?? 0
+        breakfast = try c.decodeIfPresent(MealFullness.self, forKey: .breakfast) ?? .unset
+        lunch = try c.decodeIfPresent(MealFullness.self, forKey: .lunch) ?? .unset
+        dinner = try c.decodeIfPresent(MealFullness.self, forKey: .dinner) ?? .unset
+        noSnacks = try c.decodeIfPresent(Bool.self, forKey: .noSnacks) ?? false
+        noAdditives = try c.decodeIfPresent(Bool.self, forKey: .noAdditives) ?? false
+        moveMinutes = try c.decodeIfPresent(Double.self, forKey: .moveMinutes) ?? 0
     }
 
     public func record(kuanCount: Int, kuanGoal: Int) -> DayRecord {
@@ -43,9 +69,11 @@ public struct PracticeDay: Codable, Equatable, Identifiable, Sendable {
             zuoFirstMinutes: zuoFirstMinutes,
             zuoSecondMinutes: zuoSecondMinutes,
             zhanFirstMinutes: zhanFirstMinutes,
+            zhanSecondMinutes: zhanSecondMinutes,
             kuanCount: kuanCount,
             kuanGoal: kuanGoal,
             classicMinutes: classicMinutes,
+            classicStudyMinutes: classicStudyMinutes,
             breakfast: breakfast,
             lunch: lunch,
             dinner: dinner,

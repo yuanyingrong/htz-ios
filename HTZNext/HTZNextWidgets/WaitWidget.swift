@@ -3,31 +3,43 @@ import SwiftUI
 import WidgetKit
 import AppIntents
 
+struct WaitWidgetConfigIntent: WidgetConfigurationIntent {
+    static var title: LocalizedStringResource = "宽两秒小组件"
+    static var description = IntentDescription("可自定义小组件顶部标题；留空时自动显示当前阶段（宽两秒 / 成人成己 / 大小先后）。")
+
+    @Parameter(title: "自定义标题", default: "")
+    var customTitle: String
+}
+
 struct WaitEntryValue: TimelineEntry {
     let date: Date
+    let title: String
     /// `nil` when nobody is signed in.
     let progress: WaitProgress?
     let total: Int
 }
 
-struct WaitProvider: TimelineProvider {
+struct WaitProvider: AppIntentTimelineProvider {
     func placeholder(in context: Context) -> WaitEntryValue {
-        WaitEntryValue(date: Date(), progress: WaitProgress(today: 7, goal: 20), total: 120)
+        WaitEntryValue(date: Date(), title: WaitStage.wide.title, progress: WaitProgress(today: 7, goal: 20), total: 120)
     }
 
-    func getSnapshot(in context: Context, completion: @escaping (WaitEntryValue) -> Void) {
-        completion(context.isPreview ? placeholder(in: context) : current())
+    func snapshot(for configuration: WaitWidgetConfigIntent, in context: Context) async -> WaitEntryValue {
+        context.isPreview ? placeholder(in: context) : current(for: configuration)
     }
 
-    func getTimeline(in context: Context, completion: @escaping (Timeline<WaitEntryValue>) -> Void) {
+    func timeline(for configuration: WaitWidgetConfigIntent, in context: Context) async -> Timeline<WaitEntryValue> {
         // Today's count starts again at midnight, so ask for a new entry then.
         let midnight = NoteCalendar.endOfDay(Date())
-        completion(Timeline(entries: [current()], policy: .after(midnight)))
+        return Timeline(entries: [current(for: configuration)], policy: .after(midnight))
     }
 
-    private func current() -> WaitEntryValue {
-        WaitEntryValue(
+    private func current(for configuration: WaitWidgetConfigIntent) -> WaitEntryValue {
+        let custom = configuration.customTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let stage = QuickNotesShared.stage(for: QuickNotesShared.account) ?? .wide
+        return WaitEntryValue(
             date: Date(),
+            title: custom.isEmpty ? stage.title : custom,
             progress: WaitCounter.progress(),
             total: WaitCounter.stats()?.total ?? 0
         )
@@ -55,9 +67,11 @@ struct WaitWidgetView: View {
 
     private var small: some View {
         VStack(spacing: 6) {
-            Text("宽两秒")
+            Text(entry.title)
                 .font(.system(size: 13))
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
             if let progress = entry.progress {
                 HStack(alignment: .firstTextBaseline, spacing: 3) {
                     Text("\(progress.today)")
@@ -115,8 +129,10 @@ struct WaitWidgetView: View {
     private var rectangular: some View {
         HStack {
             VStack(alignment: .leading, spacing: 3) {
-                Text("宽两秒")
+                Text(entry.title)
                     .font(.system(size: 14, weight: .semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                     .widgetAccentable()
                 if let progress = entry.progress {
                     Text("今日 \(progress.today) / \(progress.goal) 次")
@@ -148,7 +164,7 @@ struct WaitWidget: Widget {
     static let kind = "cn.org.htz.next.wait"
 
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: Self.kind, provider: WaitProvider()) { entry in
+        AppIntentConfiguration(kind: Self.kind, intent: WaitWidgetConfigIntent.self, provider: WaitProvider()) { entry in
             WaitWidgetView(entry: entry)
         }
         .configurationDisplayName("宽两秒")

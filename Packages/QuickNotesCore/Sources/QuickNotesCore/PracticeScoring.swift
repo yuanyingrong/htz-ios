@@ -21,7 +21,7 @@ public enum PracticeKind: String, Codable, CaseIterable, Identifiable, Sendable 
         case .zuo: return "打坐"
         case .zhan: return "站桩"
         case .emotion: return "宽两秒"
-        case .classic: return "读经典"
+        case .classic: return "经典"
         case .diet: return "饮食"
         case .move: return "运动"
         }
@@ -88,11 +88,15 @@ public struct DayRecord: Codable, Hashable, Sendable {
     public var zuoFirstMinutes: Double
     public var zuoSecondMinutes: Double
     public var zhanFirstMinutes: Double
+    public var zhanSecondMinutes: Double
     /// 宽两秒今天做了几次（来自宽两秒，不手填）。
     public var kuanCount: Int
     /// 宽两秒满分要做几次：当前阶段的每日目标。
     public var kuanGoal: Int
+    /// 经典 · 读（手输分钟数）。
     public var classicMinutes: Double
+    /// 经典 · 学习（自动获取今日收听专辑分钟数）。
+    public var classicStudyMinutes: Double
     public var breakfast: MealFullness
     public var lunch: MealFullness
     public var dinner: MealFullness
@@ -107,9 +111,11 @@ public struct DayRecord: Codable, Hashable, Sendable {
         zuoFirstMinutes: Double = 0,
         zuoSecondMinutes: Double = 0,
         zhanFirstMinutes: Double = 0,
+        zhanSecondMinutes: Double = 0,
         kuanCount: Int = 0,
         kuanGoal: Int = 40,
         classicMinutes: Double = 0,
+        classicStudyMinutes: Double = 0,
         breakfast: MealFullness = .unset,
         lunch: MealFullness = .unset,
         dinner: MealFullness = .unset,
@@ -123,9 +129,11 @@ public struct DayRecord: Codable, Hashable, Sendable {
         self.zuoFirstMinutes = zuoFirstMinutes
         self.zuoSecondMinutes = zuoSecondMinutes
         self.zhanFirstMinutes = zhanFirstMinutes
+        self.zhanSecondMinutes = zhanSecondMinutes
         self.kuanCount = kuanCount
         self.kuanGoal = kuanGoal
         self.classicMinutes = classicMinutes
+        self.classicStudyMinutes = classicStudyMinutes
         self.breakfast = breakfast
         self.lunch = lunch
         self.dinner = dinner
@@ -204,8 +212,9 @@ public enum ScoreEngine {
         return min(20, base + better)
     }
 
-    public static func zhanPoints(firstMinutes: Double) -> Double {
-        min(12, max(0, firstMinutes) / 60 * 12)
+    public static func zhanPoints(firstMinutes: Double, secondMinutes: Double = 0) -> Double {
+        let total = max(0, firstMinutes) + max(0, secondMinutes)
+        return min(12, total / 60 * 12)
     }
 
     /// 宽两秒：做到当天的目标次数得满分 16，线性。
@@ -235,9 +244,9 @@ public enum ScoreEngine {
     public static func breakdown(_ day: DayRecord) -> ScoreBreakdown {
         let rest = sleepPoints(day.sleepAt) + wakePoints(day.wakeAt)
         let zuo = zuoPoints(firstMinutes: day.zuoFirstMinutes, secondMinutes: day.zuoSecondMinutes)
-        let zhan = zhanPoints(firstMinutes: day.zhanFirstMinutes)
+        let zhan = zhanPoints(firstMinutes: day.zhanFirstMinutes, secondMinutes: day.zhanSecondMinutes)
         let emotion = emotionPoints(count: day.kuanCount, goal: day.kuanGoal)
-        let classic = classicPoints(minutes: day.classicMinutes)
+        let classic = classicPoints(minutes: day.classicMinutes + day.classicStudyMinutes)
         let diet = dietPoints(
             breakfast: day.breakfast,
             lunch: day.lunch,

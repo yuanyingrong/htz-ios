@@ -5,12 +5,18 @@ import NetworkKit
 
 public struct AlbumTabView: View {
     @Perception.Bindable var store: StoreOf<AlbumsFeature>
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     public init(store: StoreOf<AlbumsFeature>) {
         self.store = store
     }
 
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 12), count: 3)
+    private var columns: [GridItem] {
+        if horizontalSizeClass == .regular {
+            return [GridItem(.adaptive(minimum: 150, maximum: 200), spacing: 16)]
+        }
+        return Array(repeating: GridItem(.flexible(), spacing: 12), count: 3)
+    }
 
     public var body: some View {
         WithPerceptionTracking {

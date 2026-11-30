@@ -8,7 +8,7 @@ import UIKit
 @Reducer
 public struct PracticeFeature {
     public enum MinutesField: Equatable, Sendable {
-        case zuoFirst, zuoSecond, zhan, classic, move
+        case zuoFirst, zuoSecond, zhanFirst, zhanSecond, classic, move
     }
 
     public enum Meal: Equatable, Sendable {
@@ -20,8 +20,12 @@ public struct PracticeFeature {
         public var day = PracticeDay(dayStart: Date())
         public var waitCount = 0
         public var waitGoal = WaitStage.wide.dailyGoal
-        /// Minutes listened in the app today (a hint for 读经典); nil when unknown.
+        public var waitStage: WaitStage = .wide
+        /// Minutes listened in the app today (a hint for 经典 · 学习); nil when unknown.
         public var listenMinutes: Int?
+        public var isAutoSyncEnabled = false
+        public var isSyncingCheckIn = false
+        public var syncStatusText: String?
         public var reminder = ReminderSettingsFeature.State(module: .practice)
 
         public init() {}
@@ -32,7 +36,7 @@ public struct PracticeFeature {
 
     public enum Action: Equatable {
         case onAppear
-        case loaded(day: PracticeDay, waitCount: Int, waitGoal: Int, listenMinutes: Int?)
+        case loaded(day: PracticeDay, waitCount: Int, waitGoal: Int, waitStage: WaitStage, listenMinutes: Int?, autoSync: Bool)
         case sleepFilled
         case sleepPicked(Date)
         case sleepCleared
@@ -44,6 +48,9 @@ public struct PracticeFeature {
         case snacksToggled
         case additivesToggled
         case fillListenTapped
+        case autoSyncToggled(Bool)
+        case syncCheckInSucceeded
+        case syncCheckInFailed
         case monthTapped
         case reminder(ReminderSettingsFeature.Action)
         case delegate(Delegate)
@@ -53,9 +60,12 @@ public struct PracticeFeature {
         }
     }
 
+    private enum CancelID { case syncCheckIn }
+
     @Dependency(\.practiceStore) var store
     @Dependency(\.waitStore) var waitStore
     @Dependency(\.listenTime) var listenTime
+    @Dependency(\.practiceCheckIn) var checkIn
     @Dependency(\.date.now) var now
 
     public init() {}
@@ -69,20 +79,36 @@ public struct PracticeFeature {
 
             case .onAppear:
                 let key = NoteCalendar.dayKey(now)
-                let day = store.all().first { $0.id == key } ?? PracticeDay(dayStart: now)
+                var day = store.all().first { $0.id == key } ?? PracticeDay(dayStart: now)
+                let listened = listenTime.todayMinutes()
+                if let listened, listened > 0, Double(listened) != day.classicStudyMinutes {
+                    day.classicStudyMinutes = Double(listened)
+                    store.upsert(day)
+                }
+                let stage = waitStore.stage() ?? .wide
                 let wait = PracticeLogic.wait(
                     for: now,
                     entries: waitStore.all(),
-                    currentStage: waitStore.stage() ?? .wide,
+                    currentStage: stage,
                     now: now
                 )
-                return .send(.loaded(day: day, waitCount: wait.count, waitGoal: wait.goal, listenMinutes: listenTime.todayMinutes()))
+                let autoSync = checkIn.isAutoSyncEnabled()
+                return .send(.loaded(
+                    day: day,
+                    waitCount: wait.count,
+                    waitGoal: wait.goal,
+                    waitStage: stage,
+                    listenMinutes: listened,
+                    autoSync: autoSync
+                ))
 
-            case let .loaded(day, waitCount, waitGoal, listenMinutes):
+            case let .loaded(day, waitCount, waitGoal, waitStage, listenMinutes, autoSync):
                 state.day = day
                 state.waitCount = waitCount
                 state.waitGoal = waitGoal
+                state.waitStage = waitStage
                 state.listenMinutes = listenMinutes
+                state.isAutoSyncEnabled = autoSync
                 return .none
 
             case .sleepFilled:
@@ -104,7 +130,8 @@ public struct PracticeFeature {
                     switch field {
                     case .zuoFirst: $0.zuoFirstMinutes = minutes
                     case .zuoSecond: $0.zuoSecondMinutes = minutes
-                    case .zhan: $0.zhanFirstMinutes = minutes
+                    case .zhanFirst: $0.zhanFirstMinutes = minutes
+                    case .zhanSecond: $0.zhanSecondMinutes = minutes
                     case .classic: $0.classicMinutes = minutes
                     case .move: $0.moveMinutes = minutes
                     }
@@ -128,6 +155,27 @@ public struct PracticeFeature {
                 guard let minutes = state.listenMinutes, minutes > 0 else { return .none }
                 return change(&state) { $0.classicMinutes = max($0.classicMinutes, Double(minutes)) }
 
+            case let .autoSyncToggled(enabled):
+                state.isAutoSyncEnabled = enabled
+                checkIn.setAutoSyncEnabled(enabled)
+                if enabled {
+                    return syncNow(&state)
+                } else {
+                    state.isSyncingCheckIn = false
+                    state.syncStatusText = nil
+                    return .cancel(id: CancelID.syncCheckIn)
+                }
+
+            case .syncCheckInSucceeded:
+                state.isSyncingCheckIn = false
+                state.syncStatusText = "已同步到十年持志"
+                return .none
+
+            case .syncCheckInFailed:
+                state.isSyncingCheckIn = false
+                state.syncStatusText = "同步失败，请稍后重试"
+                return .none
+
             case .monthTapped:
                 return .send(.delegate(.openMonth))
             }
@@ -138,7 +186,26 @@ public struct PracticeFeature {
     private func change(_ state: inout State, _ edit: (inout PracticeDay) -> Void) -> Effect<Action> {
         edit(&state.day)
         store.upsert(state.day)
-        return .none
+        guard state.isAutoSyncEnabled else { return .none }
+        return syncNow(&state)
+    }
+
+    private func syncNow(_ state: inout State) -> Effect<Action> {
+        state.isSyncingCheckIn = true
+        state.syncStatusText = "正在同步到十年持志…"
+        let day = state.day
+        let waitCount = state.waitCount
+        let stage = state.waitStage
+        let now = now
+        return .run { send in
+            do {
+                try await checkIn.sync(day, waitCount, stage, now)
+                await send(.syncCheckInSucceeded)
+            } catch {
+                await send(.syncCheckInFailed)
+            }
+        }
+        .cancellable(id: CancelID.syncCheckIn, cancelInFlight: true)
     }
 }
 
@@ -157,6 +224,7 @@ public struct PracticeView: View {
                     ForEach(PracticeKind.allCases) { kind in
                         card(kind)
                     }
+                    autoSyncCard
                     ReminderSettingsView(store: store.scope(state: \.reminder, action: \.reminder))
                         .clipShape(RoundedRectangle(cornerRadius: HTZRadius.md, style: .continuous))
                     Button { store.send(.monthTapped) } label: {
@@ -264,8 +332,9 @@ public struct PracticeView: View {
             }
         case .zhan:
             VStack(alignment: .leading, spacing: 10) {
-                caption("60 分钟满分")
-                minutesRow("今日", .zhan, store.day.zhanFirstMinutes)
+                caption("两段累计 60 分钟满分")
+                minutesRow("第一段", .zhanFirst, store.day.zhanFirstMinutes)
+                minutesRow("第二段", .zhanSecond, store.day.zhanSecondMinutes)
             }
         case .emotion:
             VStack(alignment: .leading, spacing: 6) {
@@ -277,16 +346,20 @@ public struct PracticeView: View {
             }
         case .classic:
             VStack(alignment: .leading, spacing: 10) {
-                caption("60 分钟满分")
-                minutesRow("今日", .classic, store.day.classicMinutes)
-                if let listened = store.listenMinutes, listened > 0 {
-                    Button { store.send(.fillListenTapped) } label: {
-                        Text("今天在 App 里收听了 \(listened) 分钟，填入")
-                            .font(.system(size: 13))
-                            .foregroundColor(HTZColor.statsAccent)
-                    }
-                    .buttonStyle(.plain)
+                caption("读与学习合计 60 分钟满分")
+                minutesRow("读", .classic, store.day.classicMinutes)
+                HStack(spacing: 10) {
+                    Text("学习")
+                        .font(.system(size: 15))
+                        .foregroundColor(HTZColor.title)
+                        .frame(width: 52, alignment: .leading)
+                    Spacer(minLength: 0)
+                    Text("\(Int(store.day.classicStudyMinutes.rounded())) 分钟")
+                        .font(.system(size: 15))
+                        .foregroundColor(HTZColor.secondary)
+                        .monospacedDigit()
                 }
+                caption("学习时长自动获取今日收听专辑的时间")
             }
         case .diet: dietContent
         case .move:
@@ -295,6 +368,28 @@ public struct PracticeView: View {
                 minutesRow("今日", .move, store.day.moveMinutes)
             }
         }
+    }
+
+    private var autoSyncCard: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HTZSwitchRow(
+                "自动同步到十年持志",
+                subtitle: "开启后，今日养气功课将自动同步到十年持志打卡，并保留当天已填的其他内容",
+                isOn: Binding(
+                    get: { store.isAutoSyncEnabled },
+                    set: { store.send(.autoSyncToggled($0)) }
+                )
+            )
+            if let status = store.syncStatusText {
+                Text(status)
+                    .font(.system(size: 12))
+                    .foregroundColor(HTZColor.hint)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 10)
+            }
+        }
+        .background(HTZColor.card)
+        .clipShape(RoundedRectangle(cornerRadius: HTZRadius.md, style: .continuous))
     }
 
     private func caption(_ text: String) -> some View {
