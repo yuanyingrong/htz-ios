@@ -107,7 +107,7 @@ public struct PhoneLoginFeature {
                         try await library.loginWithPhone(phone, code)
                         await send(.loginFinished)
                     } catch PhoneLoginError.notRegistered {
-                        await send(.failed("该手机号尚未绑定账号，请先使用微信登录，并在「我的 - 个人信息」中绑定手机号"))
+                        await send(.failed("该手机号尚未绑定账号，请先使用微信或苹果账号登录，并在「我的 - 个人信息」中绑定手机号"))
                     } catch let PhoneLoginError.accountPendingDeletion(pending) {
                         await send(.pendingDeletion(pending))
                     } catch let NetworkError.apiError(message) {
