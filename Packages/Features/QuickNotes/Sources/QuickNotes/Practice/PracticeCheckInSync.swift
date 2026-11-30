@@ -22,9 +22,10 @@ public enum PracticeCheckInSync {
         let titles = context.titles.isEmpty ? fallbackTitles : context.titles
         var fields: [String: String] = [:]
 
-        // 先保留已有记录里的非空基础字段（分享、备注、经书名、宽两秒累计等）
-        for key in ["state", "note", "share", "sutraRead", "sutraStudy", "kuanLiangMiaoCount"] {
-            fields[key] = context.existing[key] ?? ""
+        // 后端 `saveReportInfo` 是整条覆盖保存：没提交的字段会被清空。所以先把当天已有的全部字段原样带上，
+        // 再只覆盖养气功课对应的那几项（包括超出模板项数的 value21… 等）。
+        for (key, value) in context.existing {
+            fields[key] = value
         }
         fields["userId"] = userId
         fields["templateId"] = context.templateId

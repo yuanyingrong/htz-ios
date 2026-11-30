@@ -213,6 +213,22 @@ final class PracticeFeatureTests: XCTestCase {
         XCTAssertEqual(fields["note"], "备注")
     }
 
+    func testCheckInPayloadKeepsEveryExistingFieldTheBackendWouldOverwrite() {
+        let day = PracticeDay(dayStart: date(11))
+        let context = LibraryAPI.CheckInSyncContext(
+            templateId: "tpl_1",
+            titles: ["静坐"],
+            existing: ["value15": "保留", "value2": "旧站桩", "share": "分享", "extraField": "x"]
+        )
+        let fields = PracticeCheckInSync.buildPayload(
+            userId: "u_1", day: day, waitCount: 0, stage: .wide, context: context, now: date(11, 20, 0)
+        )
+        XCTAssertEqual(fields["value15"], "保留")
+        XCTAssertEqual(fields["extraField"], "x")
+        XCTAssertEqual(fields["share"], "分享")
+        XCTAssertEqual(fields["value2"], "旧站桩", "模板外的旧值不能被清空")
+    }
+
     func testAutoSyncSwitchTriggersSyncOnToggleAndEdit() async {
         let syncCount = LockIsolated(0)
         let enabled = LockIsolated(false)
