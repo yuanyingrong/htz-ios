@@ -157,13 +157,11 @@ public struct AuthFeature {
                 return .none
 
             case .bindMobile(.dismiss):
-                // Apple 登录允许下滑关闭（等同跳过）；微信登录禁止交互关闭。
-                if let pending = state.bindMobile, pending.allowSkip {
+                // 下滑关闭等同跳过，进入主界面；绑定页本身可跳过。
+                if let pending = state.bindMobile {
                     state.bindMobile = nil
                     return beginSession(loginModel: pending.loginModel)
                 }
-                state.bindMobile = nil
-                AuthManager.shared.logout()
                 return .none
 
             case .bindMobile:
@@ -350,14 +348,14 @@ public struct AuthFeature {
                 state.pendingDeletion = PendingDeletion(dueAt: dueAt, continuation: .login(loginModel))
                 return .none
             }
-            // 未绑定手机号：微信强制绑定；Apple 引导绑定（可跳过）以把微信 / Apple / 手机统一成 1 个账号。
+            // 未绑定手机号：微信 / Apple 都引导绑定（可跳过），绑定后把微信 / Apple / 手机统一成 1 个账号。
             if (loginModel.mobile ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 AuthManager.shared.token = loginModel.token
                 AuthManager.shared.unionid = loginModel.unionId ?? loginModel.wxLoginResp?.unionid
                 state.isLoading = false
                 state.bindMobile = BindMobileAfterLoginFeature.State(
                     loginModel: loginModel,
-                    allowSkip: state.loginOrigin == .apple
+                    allowSkip: true
                 )
                 return .none
             }

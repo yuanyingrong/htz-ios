@@ -4,8 +4,7 @@ import NetworkKit
 import SwiftUI
 
 /// 微信 / Apple 登录后未绑定手机号时的引导页：
-/// - 微信登录：`allowSkip = false`（强制绑定手机号，取消则退回登录页）
-/// - Apple 登录：`allowSkip = true`（引导绑定以统一账号，同时提供「跳过」满足 App Store 4.8）
+/// 引导绑定以统一账号，同时提供「跳过」（Apple 侧也满足 App Store 4.8）。
 @Reducer
 public struct BindMobileAfterLoginFeature {
     @ObservableState
