@@ -175,6 +175,17 @@ public struct LoginView: View {
                     Text(store.errorMessage ?? "")
                 }
             )
+            .overlay {
+                if let pending = store.pendingDeletion {
+                    DeletionPendingCard(
+                        dueAt: pending.dueAt,
+                        isLoading: store.isLoading,
+                        errorMessage: store.errorMessage,
+                        onCancelDeletion: { store.send(.cancelDeletionAndLogin) },
+                        onKeep: { store.send(.keepDeletionPending) }
+                    )
+                }
+            }
             .sheet(item: $store.scope(state: \.phoneLogin, action: \.phoneLogin)) { store in
                 PhoneLoginView(store: store)
             }
@@ -201,6 +212,81 @@ public struct LoginView: View {
                     }
                 }
             }
+        }
+    }
+}
+
+// MARK: - DeletionPendingCard
+
+/// 账号已申请注销时的提示：让学员决定撤销注销并登录，还是暂不撤销（回到登录页，期限到后删除）。
+private struct DeletionPendingCard: View {
+    let dueAt: Int64
+    let isLoading: Bool
+    let errorMessage: String?
+    let onCancelDeletion: () -> Void
+    let onKeep: () -> Void
+
+    private static let dateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "yyyy年M月d日"
+        return formatter
+    }()
+
+    private var dueText: String {
+        Self.dateFormatter.string(from: Date(timeIntervalSince1970: TimeInterval(dueAt)))
+    }
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.35)
+                .ignoresSafeArea()
+
+            VStack(spacing: HTZSpacing.md) {
+                Text("账号已申请注销")
+                    .font(.htzHeadline)
+                    .bold()
+                    .foregroundStyle(Color.htzLabel)
+
+                Text("该账号将于 \(dueText) 删除，删除后无法恢复。撤销注销后即可继续使用。")
+                    .font(.htzSubheadline)
+                    .foregroundStyle(Color.secondary)
+                    .multilineTextAlignment(.center)
+
+                if let errorMessage, !errorMessage.isEmpty {
+                    Text(errorMessage)
+                        .font(.system(size: 13))
+                        .foregroundStyle(.red)
+                        .multilineTextAlignment(.center)
+                }
+
+                Button(action: onCancelDeletion) {
+                    HStack(spacing: HTZSpacing.sm) {
+                        if isLoading {
+                            ProgressView().tint(Color.htzBackground)
+                        }
+                        Text("撤销注销并登录")
+                            .font(.htzHeadline)
+                            .bold()
+                    }
+                    .foregroundColor(Color.htzBackground)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 50)
+                    .background(Color.htzLabel)
+                    .cornerRadius(20)
+                }
+                .buttonStyle(PremiumButtonStyle())
+                .disabled(isLoading)
+
+                Button("暂不撤销", action: onKeep)
+                    .font(.htzSubheadline)
+                    .foregroundStyle(Color.secondary)
+                    .disabled(isLoading)
+            }
+            .padding(HTZSpacing.lg)
+            .frame(maxWidth: 320)
+            .background(Color.htzBackground, in: RoundedRectangle(cornerRadius: HTZRadius.md))
+            .padding(.horizontal, 32)
         }
     }
 }

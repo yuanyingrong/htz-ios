@@ -9,7 +9,7 @@
 	</array>
 	<key>com.apple.developer.associated-domains</key>
 	<array>
-		<string>applinks:app.neixinchan.com</string>
+		<string>applinks:app.neixinchan.com:9500</string>
 	</array>
 	<key>com.apple.security.application-groups</key>
 	<array>

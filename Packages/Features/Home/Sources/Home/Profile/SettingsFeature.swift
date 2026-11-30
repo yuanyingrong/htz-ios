@@ -140,18 +140,9 @@ struct SettingsView: View {
                         HTZDivider()
                         NavigationLink { AboutAcademyView() } label: { HTZMenuRow(title: "关于黄庭书院") }
                             .buttonStyle(.plain)
-                    }
-                    group {
-                        Button { store.send(.binding(.set(\.isDeleteAccountConfirmPresented, true))) } label: {
-                            Text("注销账号")
-                                .font(.system(size: 15))
-                                .foregroundColor(HTZColor.danger)
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 52)
-                                .background(HTZColor.card)
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(store.isDeletingAccount)
+                        HTZDivider()
+                        NavigationLink { AccountSecurityView(store: store) } label: { HTZMenuRow(title: "账号与安全") }
+                            .buttonStyle(.plain)
                     }
                     group {
                         Button { store.send(.binding(.set(\.isLogoutConfirmPresented, true))) } label: {
@@ -186,17 +177,46 @@ struct SettingsView: View {
                 isPresented: $store.isLogoutConfirmPresented,
                 message: "确定要退出登录吗？登录后功能使用更精彩"
             ) { store.send(.logoutConfirmed) }
-            .htzConfirmSheet(
-                isPresented: $store.isDeleteAccountConfirmPresented,
-                title: "注销账号",
-                message: "注销后将删除你的账号、个人资料、收藏、收听记录和善本内容，且无法恢复。确定要注销吗？"
-            ) { store.send(.deleteAccountConfirmed) }
         }
     }
 
     private func group<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         VStack(spacing: 0, content: content)
             .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+private struct AccountSecurityView: View {
+    @Perception.Bindable var store: StoreOf<SettingsFeature>
+
+    var body: some View {
+        WithPerceptionTracking {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    VStack(spacing: 0) {
+                        Button { store.send(.binding(.set(\.isDeleteAccountConfirmPresented, true))) } label: {
+                            HTZMenuRow(title: "注销账号")
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(store.isDeletingAccount)
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+
+                    Text("申请注销后，账号将在 7 天后永久删除。期间重新登录即可撤销注销。")
+                        .font(.system(size: 13))
+                        .foregroundColor(HTZColor.hint)
+                        .padding(.horizontal, 4)
+                }
+                .padding(12)
+            }
+            .htzPage("账号与安全")
+            .htzToast($store.toast)
+            .htzConfirmSheet(
+                isPresented: $store.isDeleteAccountConfirmPresented,
+                title: "注销账号",
+                message: "申请注销后，账号将在 7 天后删除。期间重新登录即可撤销注销。到期后将删除你的账号、个人资料、收藏、收听记录和善本内容，且无法恢复。确定要申请注销吗？"
+            ) { store.send(.deleteAccountConfirmed) }
+        }
     }
 }
 

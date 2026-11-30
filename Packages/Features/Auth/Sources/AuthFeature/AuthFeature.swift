@@ -50,6 +50,26 @@ extension DependencyValues {
     }
 }
 
+/// 账号已申请注销（7 天等待期内）。学员选「撤销注销并登录」后，按 `continuation` 继续原来的登录收尾。
+public struct PendingDeletion: Equatable {
+    public enum Continuation: Equatable {
+        /// 微信 / Apple 登录：继续走 `beginSession`（同步用户信息）。
+        case login(LoginModel)
+        /// 手机号登录：token 还没写入本机，撤销后再写入。
+        case phone(PendingPhoneLogin)
+    }
+
+    public let dueAt: Int64
+    public let continuation: Continuation
+
+    var token: String {
+        switch continuation {
+        case let .login(model): return model.token ?? ""
+        case let .phone(phone): return phone.token
+        }
+    }
+}
+
 // MARK: - Auth Feature Reducer
 @Reducer
 public struct AuthFeature {
@@ -59,6 +79,7 @@ public struct AuthFeature {
         public var errorMessage: String?
         public var isLoggedIn: Bool = false
         @Presents public var phoneLogin: PhoneLoginFeature.State?
+        public var pendingDeletion: PendingDeletion?
         
         public init() {
             self.isLoggedIn = AuthManager.shared.isLoggedIn
@@ -77,6 +98,10 @@ public struct AuthFeature {
         case syncResponse(Swift.Result<Bool, NetworkError>)
         case logout
         case clearError
+        case cancelDeletionAndLogin
+        case keepDeletionPending
+        case deletionCancelled
+        case deletionCancelFailed(String)
     }
     
     @Dependency(\.weChatClient) var weChatClient
@@ -98,6 +123,12 @@ public struct AuthFeature {
             case .phoneLogin(.presented(.delegate(.loggedIn))):
                 state.phoneLogin = nil
                 state.isLoggedIn = true
+                return .none
+
+            case let .phoneLogin(.presented(.delegate(.pendingDeletion(pending)))):
+                state.phoneLogin = nil
+                state.isLoading = false
+                state.pendingDeletion = PendingDeletion(dueAt: pending.dueAt, continuation: .phone(pending))
                 return .none
 
             case .phoneLogin:
@@ -131,6 +162,35 @@ public struct AuthFeature {
                 
             case .clearError:
                 return handleClearError(state: &state)
+
+            case .cancelDeletionAndLogin:
+                return handleCancelDeletion(state: &state)
+
+            case .deletionCancelled:
+                guard let pending = state.pendingDeletion else { return .none }
+                state.pendingDeletion = nil
+                state.isLoading = false
+                switch pending.continuation {
+                case let .login(loginModel):
+                    return beginSession(loginModel: loginModel)
+                case let .phone(phone):
+                    LibraryAPI.completePendingPhoneLogin(phone)
+                    state.isLoggedIn = true
+                    return .none
+                }
+
+            case let .deletionCancelFailed(message):
+                state.isLoading = false
+                state.errorMessage = message
+                return .none
+
+            case .keepDeletionPending:
+                // 暂不撤销：回到登录页，账号仍会在期限到后删除。
+                state.pendingDeletion = nil
+                state.isLoading = false
+                state.errorMessage = nil
+                AuthManager.shared.logout()
+                return .none
             }
         }
         .ifLet(\.$phoneLogin, action: \.phoneLogin) {
@@ -224,28 +284,35 @@ public struct AuthFeature {
         }
     }
     
+    private func handleCancelDeletion(state: inout State) -> Effect<Action> {
+        guard let pending = state.pendingDeletion else { return .none }
+        state.isLoading = true
+        state.errorMessage = nil
+        let token = pending.token
+        return .run { send in
+            do {
+                // 撤销注销接口按 token 识别账号；这时 token 还没有正式写入本机。
+                try await authClient.cancelDeleteAccount(token: token)
+                await send(.deletionCancelled)
+            } catch {
+                AuthManager.shared.token = nil
+                await send(.deletionCancelFailed("撤销注销失败，请稍后再试"))
+            }
+        }
+    }
+
     private func handleTokenResponse(state: inout State, result: Swift.Result<LoginModel, NetworkError>) -> Effect<Action> {
         switch result {
         case let .success(loginModel):
-            AuthManager.shared.token = loginModel.token
-            AuthManager.shared.unionid = loginModel.unionId ?? loginModel.wxLoginResp?.unionid
-            
-            return .run { send in
-                do {
-                    let response = try await authClient.syncUserInfo(loginModel: loginModel)
-                        .eraseToAnyPublisher()
-                        .async()
-                    
-                    if response.code == 200 || response.code == 0 {
-                        await send(.syncResponse(Swift.Result<Bool, NetworkError>.success(true)))
-                    } else {
-                        await send(.syncResponse(Swift.Result<Bool, NetworkError>.failure(.apiError(response.msg ?? "同步用户信息失败"))))
-                    }
-                } catch {
-                    await send(.syncResponse(Swift.Result<Bool, NetworkError>.success(true)))
-                }
+            // 账号已申请注销：先问学员是否撤销，撤销前不写入 token，也不进入主界面。
+            if let dueAt = loginModel.deletionDueAt, dueAt > 0 {
+                state.isLoading = false
+                state.errorMessage = nil
+                state.pendingDeletion = PendingDeletion(dueAt: dueAt, continuation: .login(loginModel))
+                return .none
             }
-            
+            return beginSession(loginModel: loginModel)
+
         case let .failure(error):
             state.isLoading = false
             state.errorMessage = "微信登录失败: \(error.localizedDescription)"
@@ -253,7 +320,28 @@ public struct AuthFeature {
             return .none
         }
     }
-    
+
+    private func beginSession(loginModel: LoginModel) -> Effect<Action> {
+        AuthManager.shared.token = loginModel.token
+        AuthManager.shared.unionid = loginModel.unionId ?? loginModel.wxLoginResp?.unionid
+
+        return .run { send in
+            do {
+                let response = try await authClient.syncUserInfo(loginModel: loginModel)
+                    .eraseToAnyPublisher()
+                    .async()
+
+                if response.code == 200 || response.code == 0 {
+                    await send(.syncResponse(Swift.Result<Bool, NetworkError>.success(true)))
+                } else {
+                    await send(.syncResponse(Swift.Result<Bool, NetworkError>.failure(.apiError(response.msg ?? "同步用户信息失败"))))
+                }
+            } catch {
+                await send(.syncResponse(Swift.Result<Bool, NetworkError>.success(true)))
+            }
+        }
+    }
+
     private func handleSyncResponse(state: inout State) -> Effect<Action> {
         state.isLoading = false
         state.isLoggedIn = true

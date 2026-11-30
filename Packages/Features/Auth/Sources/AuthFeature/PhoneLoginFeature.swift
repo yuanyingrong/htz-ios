@@ -32,12 +32,15 @@ public struct PhoneLoginFeature {
         case tick
         case submitTapped
         case loginFinished
+        case pendingDeletion(PendingPhoneLogin)
         case failed(String)
         case closeTapped
         case delegate(Delegate)
 
         public enum Delegate: Equatable {
             case loggedIn
+            /// 账号已申请注销：由 AuthFeature 询问学员是否撤销注销。
+            case pendingDeletion(PendingPhoneLogin)
         }
     }
 
@@ -101,6 +104,8 @@ public struct PhoneLoginFeature {
                         await send(.loginFinished)
                     } catch PhoneLoginError.notRegistered {
                         await send(.failed("该手机号尚未绑定账号，请先使用微信登录，并在「我的 - 个人信息」中绑定手机号"))
+                    } catch let PhoneLoginError.accountPendingDeletion(pending) {
+                        await send(.pendingDeletion(pending))
                     } catch let NetworkError.apiError(message) {
                         await send(.failed(message.isEmpty ? "登录失败" : message))
                     } catch {
@@ -111,6 +116,10 @@ public struct PhoneLoginFeature {
             case .loginFinished:
                 state.isSubmitting = false
                 return .merge(.cancel(id: CountdownID()), .send(.delegate(.loggedIn)))
+
+            case let .pendingDeletion(pending):
+                state.isSubmitting = false
+                return .merge(.cancel(id: CountdownID()), .send(.delegate(.pendingDeletion(pending))))
 
             case let .failed(message):
                 state.isSending = false

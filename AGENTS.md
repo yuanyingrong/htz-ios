@@ -30,11 +30,14 @@
 - OpenSpec：`openspec/`；提交：`<Type>: <imperative>`。密钥走 xcconfig，模拟器样例凭据包在 `#if targetEnvironment(simulator)`。
 - 播放：点上一集/下一集**始终按列表顺序**；随机模式只在**播完自动切歌**时生效；切歌失败须恢复上一集。
 
-## Current status (2026-11-25)
-- 分支 `feature/rf-zhihao` @ `4a0bb04`（已推远程；远端同提交）。本机没有 `master` 分支。工作区仍有大量未提交改动（日课整包、底栏、封面缓存等）；头像同步已在 `4a0bb04` 提交。
-- 进行中、未归档：`openspec/changes/quick-notes/`。代码在 `Packages/Features/QuickNotes/`、`Packages/QuickNotesCore/`、`HTZNext/HTZNextWidgets/`；微信 SDK 在未跟踪的 `HTZNext/Vendor/`。归档前，打卡入口和底栏以该变更为准。`openspec/specs/` 里的首页打卡、三个 Tab、从「我的」进入十年持志，是这次变更之前的合同。
+## Current status (2026-11-29)
+- 分支 `feature/rf-zhihao` @ `59b31a3`，已同步推送到 GitHub（`origin`）和 Gitee（`gitee`）；工作区干净。本机没有 `master` 分支。日课整包、底栏、封面缓存等改动已在本地 WIP 提交 `0255fbd` 中，其后另有签名与上线准备提交（`ea4adc8`、`59b31a3`）。
+- 签名与发布：Bundle `cn.org.htz.next.HTZNext`（小组件 `.widgets`）、团队 `QCGC77U855`、App Group `group.cn.org.htz.next.HTZNext`；已加 `PrivacyInfo.xcprivacy`、`ITSAppUsesNonExemptEncryption=false`、Associated Domains `applinks:app.neixinchan.com:9500`（与旧版、微信 SDK 注册的 universal link 端口一致）。⚠ 生产 `cert-server/apple-app-site-association` 的 `appID` 仍是 `cn.org.htz`，需要加上 `QCGC77U855.cn.org.htz.next.HTZNext`，否则新版 universal link 校验会失败（待确认）。Release 未签名编译通过（2026-11-29）；签名后 entitlements、TestFlight 上传与外部测试审核仍待验证。
+- Apple 登录与注销：iOS 端 `Packages/Features/Auth/Sources/AuthFeature/AppleSignInClient.swift`，服务端走 sutra `POST /post/login/apple`（分支 `feature/shanben` @ `f3924e5`，已推 Gitee）。本机联调登录与注销通过；**生产 `api-server` 尚未部署、`HTZ_APPLE_*` 未配置**，部署手册在 `~/Desktop/htz-apple-deploy/`（不在仓库内）。
+- 闹钟真机测试通过（2026-11-29）。iPhone 17 在公司团队的设备注册处于 Processing，Apple 称需 24–72 小时生效，之前签名会报设备已存在。
+- 进行中、未归档：`openspec/changes/quick-notes/`。代码在 `Packages/Features/QuickNotes/`、`Packages/QuickNotesCore/`、`HTZNext/HTZNextWidgets/`；微信 SDK 已随仓库提交在 `HTZNext/Vendor/`。归档前，打卡入口和底栏以该变更为准。`openspec/specs/` 里的首页打卡、三个 Tab、从「我的」进入十年持志，是这次变更之前的合同。
 - 该变更仍开着的项：善本微信卡片分享与四施文案复核、小组件真机验收、Siri 短语、安卓打卡入口是否跟进、社区 / 导出 / 换号提醒。见该变更的 `tasks.md`。
-- 底栏、封面缓存、头像「以服务器为准」、养气功课「作息」印章字「睡」已在工作区落地；真机/手测还没确认底栏返回与列表出图。
+- 底栏、封面缓存、头像「以服务器为准」、养气功课「作息」印章字「睡」已提交在分支上；真机/手测还没确认底栏返回与列表出图。
 - 主机：`http://app.htzchina.org:9100`。本机若开 fake-IP 代理导致 9100 超时，需直连该域名。
 - 2026-11-11 真机验收过：手机号发码并登录；反馈 `image_urls` 按 JSON 数组字符串入库；微信分享；登录 `token` 写入 Keychain，杀进程后重新打开仍为已登录。日课小组件还没有真机验收。
 - `audio-engine-v2` 已归档；播放器以 `openspec/specs/player/spec.md` 为准（`@MainActor` + `AVPlayer`）。任务 4.5–4.7（播放条 UI 测试、后台播放手测、回滚彩排）延期，不是下一步。ADR-004（用 Actor 包 FreeStreamer）已废弃。

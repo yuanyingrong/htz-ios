@@ -25,6 +25,8 @@ private struct MockAuthClient: AuthClientProtocol {
             .setFailureType(to: NetworkError.self)
             .eraseToAnyPublisher()
     }
+
+    func cancelDeleteAccount(token: String) async throws {}
 }
 
 @MainActor
@@ -212,4 +214,5 @@ private struct MockAuthClientEmpty: AuthClientProtocol {
     func syncUserInfo(loginModel: LoginModel) -> AnyPublisher<APIResponse<String>, NetworkError> {
         Empty().eraseToAnyPublisher()
     }
+    func cancelDeleteAccount(token: String) async throws {}
 }

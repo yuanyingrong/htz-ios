@@ -12,6 +12,8 @@ public struct LoginModel: Codable, Equatable {
     public let birthdayYear: String?
     public let wxLoginResp: WeChatLoginResponse?
     public let appleUserId: String?
+    /// 账号已申请注销时的删除时间（unix 秒）。有值说明要先让学员决定是否撤销注销，见 `AuthFeature`。
+    public let deletionDueAt: Int64?
 
     public init(
         token: String?,
@@ -24,7 +26,8 @@ public struct LoginModel: Codable, Equatable {
         avatar: String?,
         birthdayYear: String?,
         wxLoginResp: WeChatLoginResponse?,
-        appleUserId: String? = nil
+        appleUserId: String? = nil,
+        deletionDueAt: Int64? = nil
     ) {
         self.token = token
         self.name = name
@@ -37,6 +40,7 @@ public struct LoginModel: Codable, Equatable {
         self.birthdayYear = birthdayYear
         self.wxLoginResp = wxLoginResp
         self.appleUserId = appleUserId
+        self.deletionDueAt = deletionDueAt
     }
     
     /// `NetworkManager` decodes with `.convertFromSnakeCase`, which rewrites `union_id` to `unionId`
@@ -64,6 +68,7 @@ public struct LoginModel: Codable, Equatable {
         birthdayYear = value(String.self, "birthday_year", "birthdayYear")
         wxLoginResp = value(WeChatLoginResponse.self, "wx_login_resp", "wxLoginResp")
         appleUserId = value(String.self, "apple_user_id", "appleUserId")
+        deletionDueAt = value(Int64.self, "deletion_due_at", "deletionDueAt")
     }
 
     private struct FlexibleKey: CodingKey {
@@ -85,6 +90,7 @@ public struct LoginModel: Codable, Equatable {
         case birthdayYear = "birthday_year"
         case wxLoginResp = "wx_login_resp"
         case appleUserId = "apple_user_id"
+        case deletionDueAt = "deletion_due_at"
     }
 }
 

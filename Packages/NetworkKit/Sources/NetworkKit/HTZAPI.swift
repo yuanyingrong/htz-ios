@@ -24,6 +24,7 @@ public enum HTZAPI {
     case loginWithUnionid(parameters: [String: Any])
     case loginWithApple(parameters: [String: Any])
     case deleteAccount
+    case cancelDeleteAccount
     case addUserInfo(parameters: [String: Any])
     case sutraCoverURL(sutraId: String, expireSeconds: Int?)
     case sutraItemFileURL(sutraId: String, sutraItemId: String, expireSeconds: Int?)
@@ -135,6 +136,7 @@ extension HTZAPI: TargetType {
         case .loginWithUnionid: return "post/login/unionid"
         case .loginWithApple: return "post/login/apple"
         case .deleteAccount: return "post/user/delete"
+        case .cancelDeleteAccount: return "post/user/delete/cancel"
         case .addUserInfo: return "userinfo/add"
         case .sutraCoverURL: return "get/sutra/cover_url"
         case .sutraItemFileURL: return "get/sutra/item/file_url"
@@ -196,7 +198,7 @@ extension HTZAPI: TargetType {
         case let .loginWithUnionid(parameters), let .loginWithApple(parameters), let .updateUserInfo(parameters),
              let .feedbackAdd(parameters), let .addUserInfo(parameters):
             return json(parameters)
-        case .deleteAccount:
+        case .deleteAccount, .cancelDeleteAccount:
             return .requestPlain
         case let .sutraCoverURL(sutraId, expireSeconds):
             var params: [String: Any] = ["sutra_id": sutraId]

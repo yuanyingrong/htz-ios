@@ -433,6 +433,19 @@ public enum LibraryAPI {
         try ensureSuccess(data)
     }
 
+    /// 学员在待注销的手机号登录里选择「撤销注销」后，把登录态写回本机（与正常手机号登录的收尾一致）。
+    public static func completePendingPhoneLogin(_ pending: PendingPhoneLogin) {
+        AuthManager.shared.unionid = pending.unionid
+        AuthManager.shared.token = pending.token
+        WeChatProfileCache.save(nickname: pending.nickname, avatar: pending.avatar)
+    }
+
+    /// 撤销注销申请（7 天等待期内）。调用前 `AuthManager.shared.token` 需为该账号的 token。
+    public static func cancelDeleteAccount() async throws {
+        let data = try await request(.cancelDeleteAccount)
+        try ensureSuccess(data)
+    }
+
     public static func loginWithPhone(telephone: String, code: String) async throws {
         let data = try await request(.userInfoByPhone(telephone: telephone))
         let user = objectPayload(try jsonObject(data))
@@ -452,8 +465,20 @@ public enum LibraryAPI {
             "privilege": [String]()
         ]
         let loginData = try await request(.loginWithUnionid(parameters: body))
-        let token = string(objectPayload(try jsonObject(loginData)), "token")
+        let loggedIn = objectPayload(try jsonObject(loginData))
+        let token = string(loggedIn, "token")
         guard !token.isEmpty else { throw NetworkError.apiError("登录失败，请稍后重试") }
+        // 账号已申请注销：先不写入 token，交给登录页让学员决定是否撤销注销（见 AuthFeature）。
+        let dueAt = Int64(intValue(loggedIn, "deletion_due_at"))
+        if dueAt > 0 {
+            throw PhoneLoginError.accountPendingDeletion(PendingPhoneLogin(
+                token: token,
+                unionid: unionid,
+                dueAt: dueAt,
+                nickname: string(user, "nickname"),
+                avatar: string(user, "headimgurl")
+            ))
+        }
         AuthManager.shared.unionid = unionid
         AuthManager.shared.token = token
         WeChatProfileCache.save(nickname: string(user, "nickname"), avatar: string(user, "headimgurl"))
@@ -704,8 +729,26 @@ public enum LibraryAPI {
     }
 }
 
+/// 手机号登录时账号已申请注销：带着还没写入本机的 token 交给上层决定。
+public struct PendingPhoneLogin: Equatable, Sendable {
+    public let token: String
+    public let unionid: String
+    public let dueAt: Int64
+    public let nickname: String
+    public let avatar: String
+
+    public init(token: String, unionid: String, dueAt: Int64, nickname: String, avatar: String) {
+        self.token = token
+        self.unionid = unionid
+        self.dueAt = dueAt
+        self.nickname = nickname
+        self.avatar = avatar
+    }
+}
+
 public enum PhoneLoginError: Error, Equatable {
     case notRegistered
+    case accountPendingDeletion(PendingPhoneLogin)
 }
 
 public enum AppInfo {

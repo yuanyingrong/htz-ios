@@ -6,6 +6,8 @@ public protocol AuthClientProtocol {
     func login(code: String) -> AnyPublisher<APIResponse<LoginModel>, NetworkError>
     func loginWithApple(identityToken: String, authorizationCode: String?, fullName: String?) -> AnyPublisher<APIResponse<LoginModel>, NetworkError>
     func syncUserInfo(loginModel: LoginModel) -> AnyPublisher<APIResponse<String>, NetworkError>
+    /// 撤销注销申请。`token` 是待撤销账号的 token（此时可能还没写入本机）。
+    func cancelDeleteAccount(token: String) async throws
 }
 
 public class AuthClient: AuthClientProtocol {
@@ -24,6 +26,11 @@ public class AuthClient: AuthClientProtocol {
         if let authorizationCode, !authorizationCode.isEmpty { body["authorization_code"] = authorizationCode }
         if let fullName, !fullName.isEmpty { body["full_name"] = fullName }
         return networkManager.request(.loginWithApple(parameters: body))
+    }
+
+    public func cancelDeleteAccount(token: String) async throws {
+        AuthManager.shared.token = token
+        try await LibraryAPI.cancelDeleteAccount()
     }
 
     public func syncUserInfo(loginModel: LoginModel) -> AnyPublisher<APIResponse<String>, NetworkError> {
