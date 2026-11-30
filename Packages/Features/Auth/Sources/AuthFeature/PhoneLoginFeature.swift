@@ -74,7 +74,11 @@ public struct PhoneLoginFeature {
                     } catch let NetworkError.apiError(message) {
                         await send(.failed("验证码发送失败：\(message)"))
                     } catch {
+                        #if DEBUG
+                        await send(.failed("验证码发送失败：\(error.localizedDescription)"))
+                        #else
                         await send(.failed("验证码发送失败，请检查网络"))
+                        #endif
                     }
                 }
 

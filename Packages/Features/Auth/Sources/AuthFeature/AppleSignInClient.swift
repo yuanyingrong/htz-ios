@@ -18,10 +18,21 @@ public struct AppleSignInResult: Equatable, Sendable {
     }
 }
 
-public enum AppleSignInError: Error, Equatable {
+public enum AppleSignInError: Error, LocalizedError, Equatable {
     case cancelled
     case invalidCredential
     case failed(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .cancelled:
+            return "已取消登录"
+        case .invalidCredential:
+            return "未获取到有效的 Apple 登录凭据"
+        case let .failed(message):
+            return message
+        }
+    }
 }
 
 public struct AppleSignInClient: Sendable {
