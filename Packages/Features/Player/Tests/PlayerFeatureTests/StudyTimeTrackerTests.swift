@@ -54,4 +54,17 @@ final class StudyTimeTrackerTests: XCTestCase {
         _ = tracker.tick(isPlaying: true)
         XCTAssertTrue(tracker.totals().isEmpty)
     }
+
+    func testRecordsUniqueAlbumNamesInOrder() {
+        let clock = Clock()
+        let tracker = makeTracker(clock: clock)
+        _ = tracker.tick(isPlaying: true, albumName: "黄庭经")
+        clock.time += 1
+        _ = tracker.tick(isPlaying: true, albumName: "黄庭经")
+        clock.time += 1
+        _ = tracker.tick(isPlaying: true, albumName: "道德经")
+        clock.time += 1
+        _ = tracker.tick(isPlaying: true, albumName: "  ")
+        XCTAssertEqual(tracker.albumNames(), ["黄庭经", "道德经"])
+    }
 }

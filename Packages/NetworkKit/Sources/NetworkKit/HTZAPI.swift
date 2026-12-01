@@ -67,19 +67,31 @@ public enum HTZAPI {
 
 public enum APIHost {
     /// 主服务（sutra api-server）。Debug 构建可以用环境变量 `HTZ_API_MAIN` 指到本机的后端联调；正式包里没有这条路径。
-    public static let main: URL = {
-        #if DEBUG
-        if let override = ProcessInfo.processInfo.environment["HTZ_API_MAIN"], let url = URL(string: override) { return url }
-        #endif
-        return URL(string: "http://app.htzchina.org:9100/")!
-    }()
+    /// 用计算属性而不是 `static let`，避免包初始化时机早于环境变量注入时读到空值。
+    public static var main: URL {
+        debugOverride("HTZ_API_MAIN")
+            ?? URL(string: "http://app.htzchina.org:9100/")!
+    }
     /// Debug 可用环境变量指到本机：`HTZ_API_SEARCH`、`HTZ_API_PERSONAL`、`HTZ_API_CHECKIN`。正式包固定线上地址。
-    public static let search: URL = debugOverride("HTZ_API_SEARCH")
-        ?? URL(string: "http://app.htzchina.org:9100/search/")!
-    public static let personal: URL = debugOverride("HTZ_API_PERSONAL")
-        ?? URL(string: "http://app.htzchina.org:8082/htz-api-pyservice/api/v1/")!
-    public static let checkIn: URL = debugOverride("HTZ_API_CHECKIN")
-        ?? URL(string: "http://app.htzchina.org:8081/")!
+    public static var search: URL {
+        debugOverride("HTZ_API_SEARCH")
+            ?? URL(string: "http://app.htzchina.org:9100/search/")!
+    }
+    public static var personal: URL {
+        debugOverride("HTZ_API_PERSONAL")
+            ?? URL(string: "http://app.htzchina.org:8082/htz-api-pyservice/api/v1/")!
+    }
+    /// 十年持志 API（8081）。Debug 优先 `HTZ_API_CHECKIN`；未设时若 `HTZ_API_MAIN` 已指到局域网主机，则自动用同一主机的 8081。
+    public static var checkIn: URL {
+        if let explicit = debugOverride("HTZ_API_CHECKIN") { return explicit }
+        #if DEBUG
+        if let main = debugOverride("HTZ_API_MAIN"), let host = main.host, !host.isEmpty {
+            let local = host == "127.0.0.1" || host == "localhost" || host.hasPrefix("10.") || host.hasPrefix("192.168.") || host.hasPrefix("172.")
+            if local, let url = URL(string: "http://\(host):8081/") { return url }
+        }
+        #endif
+        return URL(string: "http://app.htzchina.org:8081/")!
+    }
 
     private static func debugOverride(_ key: String) -> URL? {
         #if DEBUG
@@ -94,13 +106,21 @@ public enum APIHost {
 public enum WebPage {
     public static let agreement = URL(string: "http://android.neixinchan.com/resources/agreement.html")!
     public static let privacy = URL(string: "http://android.neixinchan.com/resources/privacy.html")!
-    public static let tenYears = URL(string: "http://app.htzchina.org/tenyears/#/tenyearsHome")!
+    /// 十年持志打卡 H5。Debug 可用 `HTZ_H5_BASE`（如 `http://10.255.160.19:8080/`）指到本机 TenYeas-Vue。
+    public static var tenYears: URL {
+        h5Override(path: "#/tenyearsHome")
+            ?? URL(string: "http://app.htzchina.org/tenyears/#/tenyearsHome")!
+    }
     /// 善本圈、纸质善本（H5，和十年持志同一个站点）。登录靠 App 往 localStorage 写的 `htz_token`。
     /// Debug 可用 `HTZ_H5_BASE`（如 `http://10.255.160.19:8080/`）把善本圈 / 纸质善本指到本机 TenYeas-Vue。
-    public static let shanbenCircle: URL = h5Override(path: "#/shanben/circle")
-        ?? URL(string: "http://app.htzchina.org/tenyears/#/shanben/circle")!
-    public static let shanbenPaper: URL = h5Override(path: "#/shanben/paper")
-        ?? URL(string: "http://app.htzchina.org/tenyears/#/shanben/paper")!
+    public static var shanbenCircle: URL {
+        h5Override(path: "#/shanben/circle")
+            ?? URL(string: "http://app.htzchina.org/tenyears/#/shanben/circle")!
+    }
+    public static var shanbenPaper: URL {
+        h5Override(path: "#/shanben/paper")
+            ?? URL(string: "http://app.htzchina.org/tenyears/#/shanben/paper")!
+    }
 
     private static func h5Override(path: String) -> URL? {
         #if DEBUG

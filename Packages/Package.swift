@@ -58,6 +58,7 @@ let package = Package(
                 "DesignSystem",
                 "HTZAudio",
                 "PlayerFeature", // Add PlayerFeature dependency
+                "QuickNotesCore", // 系统设置里的「同步到十年持志」开关存在 App Group（小组件也读）
                 .product(name: "ComposableArchitecture", package: "swift-composable-architecture"),
             ],
             path: "Features/Home/Sources/Home"

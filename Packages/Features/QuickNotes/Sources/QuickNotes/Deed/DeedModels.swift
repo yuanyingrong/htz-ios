@@ -244,6 +244,8 @@ extension DeedStoreClient: DependencyKey {
         didChange: {
             QuickNotesShared.reloadWidgets()
             DeedSyncCenter.shared.kick()
+            // 十年持志里的「善本」条数跟着变。
+            CheckInSyncCenter.shared.kick()
         },
         didSettle: { QuickNotesShared.reloadWidgets() }
     )

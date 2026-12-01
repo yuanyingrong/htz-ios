@@ -13,7 +13,7 @@ public struct PracticeStoreClient: Sendable {
         self.upsert = upsert
     }
 
-    /// `didChange` runs after every write; the live store uses it to refresh the 养气功课 widget.
+    /// `didChange` runs after every write; the live store uses it to refresh the 养气功课 widget and sync 十年持志.
     static func make(_ store: RecordStore<PracticeDay>, didChange: @escaping @Sendable () -> Void = {}) -> PracticeStoreClient {
         PracticeStoreClient(
             all: { store.all() },
@@ -32,7 +32,10 @@ public struct PracticeStoreClient: Sendable {
 extension PracticeStoreClient: DependencyKey {
     public static let liveValue = make(
         RecordStore<PracticeDay>(name: "practice", account: { AuthManager.shared.unionid }),
-        didChange: { QuickNotesShared.reloadWidgets() }
+        didChange: {
+            QuickNotesShared.reloadWidgets()
+            CheckInSyncCenter.shared.kick()
+        }
     )
 
     /// A fresh in-memory store per test.
@@ -41,19 +44,24 @@ extension PracticeStoreClient: DependencyKey {
     }
 }
 
-/// How many minutes the student listened in the app today. 日课 does not know about the player, so the
-/// app shell fills this in; without it there is simply no hint.
+/// How long / which albums the student listened to in the app today. 日课 does not know about the
+/// player, so the app shell fills this in; without it there is simply no hint.
 public struct ListenTimeClient: Sendable {
     public var todayMinutes: @Sendable () -> Int?
+    public var todayAlbumNames: @Sendable () -> [String]
 
-    public init(todayMinutes: @escaping @Sendable () -> Int?) {
+    public init(
+        todayMinutes: @escaping @Sendable () -> Int?,
+        todayAlbumNames: @escaping @Sendable () -> [String] = { [] }
+    ) {
         self.todayMinutes = todayMinutes
+        self.todayAlbumNames = todayAlbumNames
     }
 }
 
 extension ListenTimeClient: DependencyKey {
-    public static let liveValue = ListenTimeClient(todayMinutes: { nil })
-    public static let testValue = ListenTimeClient(todayMinutes: { nil })
+    public static let liveValue = ListenTimeClient(todayMinutes: { nil }, todayAlbumNames: { [] })
+    public static let testValue = ListenTimeClient(todayMinutes: { nil }, todayAlbumNames: { [] })
 }
 
 extension DependencyValues {

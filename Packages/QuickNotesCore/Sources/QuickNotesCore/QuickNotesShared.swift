@@ -36,6 +36,22 @@ public enum QuickNotesShared {
         reloadWidgets()
     }
 
+    // MARK: 十年持志地址
+
+    private static let checkInBaseKey = "quicknotes.checkin.base"
+    private static let productionCheckInBase = URL(string: "http://app.htzchina.org:8081/")!
+
+    /// 十年持志（8081）的地址。App 启动时把自己用的写进来（Debug 可能指到本机），小组件扩展读这个，
+    /// 这样两边永远连同一个后端。没写过就是线上地址。
+    public static var checkInBaseURL: URL {
+        defaults.string(forKey: checkInBaseKey).flatMap(URL.init(string:)) ?? productionCheckInBase
+    }
+
+    public static func setCheckInBaseURL(_ url: URL) {
+        guard defaults.string(forKey: checkInBaseKey) != url.absoluteString else { return }
+        defaults.set(url.absoluteString, forKey: checkInBaseKey)
+    }
+
     // MARK: Stage (宽两秒)
 
     public static func stage(for account: String?) -> WaitStage? {

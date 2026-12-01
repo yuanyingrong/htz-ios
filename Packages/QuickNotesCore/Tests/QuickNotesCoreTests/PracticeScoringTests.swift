@@ -64,6 +64,21 @@ final class PracticeScoringTests: XCTestCase {
         XCTAssertEqual(calendar.component(.minute, from: wake), 15)
     }
 
+    func testEarlySleepAndWakeForCheckIn() {
+        XCTAssertTrue(RestClock.didEarlySleep(date(6, 21, 59)))
+        XCTAssertTrue(RestClock.didEarlySleep(date(6, 22, 0)), "整 22:00 也算做到")
+        XCTAssertFalse(RestClock.didEarlySleep(date(6, 22, 1)))
+        XCTAssertFalse(RestClock.didEarlySleep(date(6, 23, 10)))
+        XCTAssertFalse(RestClock.didEarlySleep(date(7, 0, 30)), "过零点算晚睡")
+        XCTAssertFalse(RestClock.didEarlySleep(nil))
+
+        XCTAssertTrue(RestClock.didEarlyWake(date(7, 5, 59)))
+        XCTAssertTrue(RestClock.didEarlyWake(date(7, 6, 0)), "整 6:00 也算做到")
+        XCTAssertFalse(RestClock.didEarlyWake(date(7, 6, 1)))
+        XCTAssertFalse(RestClock.didEarlyWake(date(7, 7, 0)))
+        XCTAssertFalse(RestClock.didEarlyWake(nil))
+    }
+
     // MARK: 宽两秒 now follows the stage goal
 
     func testEmotionPointsFollowTheGoal() {

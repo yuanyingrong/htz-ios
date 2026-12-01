@@ -65,37 +65,55 @@ public struct WaitStoreClient: Sendable {
     /// `nil` until the student has picked a stage.
     public var stage: @Sendable () -> WaitStage?
     public var saveStage: @Sendable (WaitStage) -> Void
+    /// 某一天的心得体会（没写过是空串）。
+    public var note: @Sendable (Date) -> String
+    public var saveNote: @Sendable (_ text: String, _ day: Date) -> Void
 
     public init(
         all: @escaping @Sendable () -> [WaitEntry],
         add: @escaping @Sendable (WaitEntry) -> Void,
         remove: @escaping @Sendable (UUID) -> Void,
         stage: @escaping @Sendable () -> WaitStage?,
-        saveStage: @escaping @Sendable (WaitStage) -> Void
+        saveStage: @escaping @Sendable (WaitStage) -> Void,
+        note: @escaping @Sendable (Date) -> String = { _ in "" },
+        saveNote: @escaping @Sendable (_ text: String, _ day: Date) -> Void = { _, _ in }
     ) {
         self.all = all
         self.add = add
         self.remove = remove
         self.stage = stage
         self.saveStage = saveStage
+        self.note = note
+        self.saveNote = saveNote
     }
 }
 
 extension WaitStoreClient: DependencyKey {
     public static let liveValue: WaitStoreClient = {
         let store = RecordStore<WaitEntry>(name: "wait", account: { AuthManager.shared.unionid })
+        let noteStore = RecordStore<WaitNote>(name: WaitNotes.storeName, account: { AuthManager.shared.unionid })
         return WaitStoreClient(
             all: { store.all() },
             add: {
                 store.add($0)
                 QuickNotesShared.reloadWidgets()
+                CheckInSyncCenter.shared.kick()
             },
             remove: {
                 store.remove(id: $0)
                 QuickNotesShared.reloadWidgets()
+                CheckInSyncCenter.shared.kick()
             },
             stage: { QuickNotesShared.stage(for: AuthManager.shared.unionid) },
-            saveStage: { QuickNotesShared.setStage($0, for: AuthManager.shared.unionid) }
+            saveStage: {
+                QuickNotesShared.setStage($0, for: AuthManager.shared.unionid)
+                CheckInSyncCenter.shared.kick()
+            },
+            note: { WaitNotes.text(on: $0, in: noteStore) ?? "" },
+            saveNote: { text, day in
+                WaitNotes.save(text, on: day, in: noteStore)
+                CheckInSyncCenter.shared.kick()
+            }
         )
     }()
 
@@ -103,12 +121,15 @@ extension WaitStoreClient: DependencyKey {
     public static var testValue: WaitStoreClient {
         let store = RecordStore<WaitEntry>(name: "wait", directory: nil, account: { "test" })
         let stage = LockIsolated<WaitStage?>(nil)
+        let noteStore = RecordStore<WaitNote>(name: WaitNotes.storeName, directory: nil, account: { "test" })
         return WaitStoreClient(
             all: { store.all() },
             add: { store.add($0) },
             remove: { store.remove(id: $0) },
             stage: { stage.value },
-            saveStage: { stage.setValue($0) }
+            saveStage: { stage.setValue($0) },
+            note: { WaitNotes.text(on: $0, in: noteStore) ?? "" },
+            saveNote: { text, day in WaitNotes.save(text, on: day, in: noteStore) }
         )
     }
 }

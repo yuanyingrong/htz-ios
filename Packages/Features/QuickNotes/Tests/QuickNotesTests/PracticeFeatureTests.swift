@@ -179,12 +179,13 @@ final class PracticeFeatureTests: XCTestCase {
         day.zhanSecondMinutes = 30
         day.classicMinutes = 20
         day.classicStudyMinutes = 40
+        day.classicStudyAlbumNames = ["黄庭经", "道德经"]
         day.moveMinutes = 30
 
-        let context = LibraryAPI.CheckInSyncContext(
+        let context = CheckInContext(
             templateId: "tpl_1",
             titles: ["静坐", "站桩", "诵读经典", "经典学习", "宽两秒", "早睡", "早起", "运动", "自定义项"],
-            existing: ["share": "今天很安宁", "note": "备注", "value9": "已完成"]
+            existing: ["share": "今天很安宁", "note": "备注", "value9": "已完成", "sutraStudy": "旧名字"]
         )
         let fields = PracticeCheckInSync.buildPayload(
             userId: "u_1",
@@ -211,11 +212,71 @@ final class PracticeFeatureTests: XCTestCase {
         XCTAssertEqual(fields["zaoQiTime"], "05:25")
         XCTAssertEqual(fields["share"], "今天很安宁")
         XCTAssertEqual(fields["note"], "备注")
+        XCTAssertEqual(fields["sutraStudy"], "黄庭经、道德经")
+    }
+
+    func testCheckInPayloadMarksLateSleepAndWakeAsNotDone() {
+        var day = PracticeDay(dayStart: date(11))
+        day.sleepAt = date(10, 22, 5)
+        day.wakeAt = date(11, 6, 1)
+
+        let context = CheckInContext(
+            templateId: "tpl_1",
+            titles: ["早睡", "早起"],
+            existing: [:]
+        )
+        let fields = PracticeCheckInSync.buildPayload(
+            userId: "u_1", day: day, waitCount: 0, stage: .wide, context: context, now: date(11, 20, 0)
+        )
+        XCTAssertEqual(fields["value1"], "0", "22:00 后睡未做到")
+        XCTAssertEqual(fields["value2"], "0", "6:00 后起未做到")
+        XCTAssertEqual(fields["zaoShuiTime"], "22:05")
+        XCTAssertEqual(fields["zaoQiTime"], "06:01")
+    }
+
+    func testCheckInPayloadMapsDietSevenFullMeals() {
+        var day = PracticeDay(dayStart: date(11))
+        day.breakfast = .seven
+        day.lunch = .eight
+        day.dinner = .ninePlus
+
+        let mapped = PracticeCheckInSync.buildPayload(
+            userId: "u_1",
+            day: day,
+            waitCount: 0,
+            stage: .wide,
+            context: .init(templateId: "1", titles: ["七分饱"], existing: ["value1": "旧"]),
+            now: date(11, 20, 0)
+        )
+        XCTAssertEqual(mapped["value1"], "789")
+
+        var partial = PracticeDay(dayStart: date(11))
+        partial.breakfast = .seven
+        partial.dinner = .ninePlus
+        let withUnset = PracticeCheckInSync.buildPayload(
+            userId: "u_1",
+            day: partial,
+            waitCount: 0,
+            stage: .wide,
+            context: .init(templateId: "1", titles: ["七分饱"], existing: [:]),
+            now: date(11, 20, 0)
+        )
+        XCTAssertEqual(withUnset["value1"], "709", "未记的午写成 0")
+
+        let unset = PracticeCheckInSync.buildPayload(
+            userId: "u_1",
+            day: PracticeDay(dayStart: date(11)),
+            waitCount: 0,
+            stage: .wide,
+            context: .init(templateId: "1", titles: ["七分饱"], existing: ["value1": "保留"]),
+            now: date(11, 20, 0)
+        )
+        XCTAssertEqual(unset["value1"], "0", "三餐都未记时写 0")
     }
 
     func testCheckInPayloadKeepsEveryExistingFieldTheBackendWouldOverwrite() {
         let day = PracticeDay(dayStart: date(11))
-        let context = LibraryAPI.CheckInSyncContext(
+        let context = CheckInContext(
             templateId: "tpl_1",
             titles: ["静坐"],
             existing: ["value15": "保留", "value2": "旧站桩", "share": "分享", "extraField": "x"]
@@ -229,13 +290,15 @@ final class PracticeFeatureTests: XCTestCase {
         XCTAssertEqual(fields["value2"], "旧站桩", "模板外的旧值不能被清空")
     }
 
-    func testAutoSyncSwitchTriggersSyncOnToggleAndEdit() async {
+    /// 开关在系统设置里：页面只在开着时才随编辑同步，关着什么都不发；目标（反省总结）一边写一边存。
+    func testEditsSyncOnlyWhileTheSettingsSwitchIsOn() async {
         let syncCount = LockIsolated(0)
         let enabled = LockIsolated(false)
+        let practice = PracticeStoreClient.testValue
         let store = TestStore(initialState: PracticeFeature.State()) {
             PracticeFeature()
         } withDependencies: {
-            $0.practiceStore = .testValue
+            $0.practiceStore = practice
             $0.waitStore = .testValue
             $0.listenTime = ListenTimeClient(todayMinutes: { nil })
             $0.date.now = date(11)
@@ -247,26 +310,31 @@ final class PracticeFeatureTests: XCTestCase {
         }
         store.exhaustivity = .off
 
+        // 开关没开：改什么都不同步
         await store.send(.onAppear)
         await store.receive(\.loaded)
         XCTAssertFalse(store.state.isAutoSyncEnabled)
-
-        // 打开开关立即同步一次
-        await store.send(.autoSyncToggled(true))
-        await store.receive(\.syncCheckInSucceeded)
-        XCTAssertTrue(enabled.value)
-        XCTAssertEqual(syncCount.value, 1)
-        XCTAssertEqual(store.state.syncStatusText, "已同步到十年持志")
-
-        // 修改站桩时长自动触发同步
         await store.send(.minutesChanged(.zhanFirst, 30))
-        await store.receive(\.syncCheckInSucceeded)
-        XCTAssertEqual(syncCount.value, 2)
+        XCTAssertEqual(syncCount.value, 0)
 
-        // 关闭开关后不再同步
-        await store.send(.autoSyncToggled(false))
+        // 在系统设置里打开后，再进页面：修改立即同步
+        enabled.setValue(true)
+        await store.send(.onAppear)
+        await store.receive(\.loaded)
+        XCTAssertTrue(store.state.isAutoSyncEnabled)
         await store.send(.minutesChanged(.zhanSecond, 30))
-        XCTAssertEqual(syncCount.value, 2)
+        await store.receive(\.syncCheckInSucceeded)
+        XCTAssertEqual(syncCount.value, 1)
+        XCTAssertTrue(
+            store.state.syncStatusText?.hasPrefix("已同步到十年持志") == true,
+            "got \(String(describing: store.state.syncStatusText))"
+        )
+
+        // 目标一边写一边存，限 15 个字，不在每个字上都发一次
+        await store.send(.reflectionChanged("今天少说一句多听一句，心里慢下来再回应对方"))
+        XCTAssertEqual(store.state.day.reflection?.count, PracticeDay.reflectionLimit)
+        XCTAssertEqual(practice.all().first?.reflection?.count, PracticeDay.reflectionLimit)
+        XCTAssertEqual(syncCount.value, 1)
     }
 
     // MARK: month

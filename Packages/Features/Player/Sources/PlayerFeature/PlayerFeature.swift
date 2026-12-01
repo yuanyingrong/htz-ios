@@ -267,7 +267,8 @@ public struct PlayerFeature {
                 state.error = newState.error
 
                 var effects: [Effect<Action>] = []
-                if studyTracker.tick(isPlaying: newState.isPlaying) == .due {
+                let albumName = newState.currentItem?.artist ?? state.currentItem?.artist
+                if studyTracker.tick(isPlaying: newState.isPlaying, albumName: albumName) == .due {
                     effects.append(reportStudyDuration())
                 }
                 // A saved position within the last 15s is a leftover of a cut-off stream (Android does the same):

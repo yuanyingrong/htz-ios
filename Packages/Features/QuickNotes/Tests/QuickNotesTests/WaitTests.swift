@@ -83,6 +83,30 @@ final class WaitTests: XCTestCase {
         XCTAssertFalse(store.state.canUndo)
     }
 
+    func testNoteIsSavedPerDayAndComesBack() async {
+        let seeded = WaitStoreClient.testValue
+        let store = TestStore(initialState: WaitFeature.State()) {
+            WaitFeature()
+        } withDependencies: {
+            $0.date.now = noon
+            $0.waitStore = seeded
+        }
+        store.exhaustivity = .off
+        await store.send(.noteChanged("今天停了一下，心宽了")) { $0.note = "今天停了一下，心宽了" }
+        XCTAssertEqual(seeded.note(noon), "今天停了一下，心宽了")
+        XCTAssertEqual(seeded.note(noon.addingTimeInterval(-86_400)), "")
+
+        let reopened = TestStore(initialState: WaitFeature.State()) {
+            WaitFeature()
+        } withDependencies: {
+            $0.date.now = noon
+            $0.waitStore = seeded
+        }
+        reopened.exhaustivity = .off
+        await reopened.send(.onAppear)
+        XCTAssertEqual(reopened.state.note, "今天停了一下，心宽了")
+    }
+
     func testUndoNeverTouchesEarlierDays() async {
         let seeded = WaitStoreClient.testValue
         seeded.add(entry(1, at: noon.addingTimeInterval(-86_400)))

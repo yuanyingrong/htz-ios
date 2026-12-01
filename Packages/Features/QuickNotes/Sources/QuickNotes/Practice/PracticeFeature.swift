@@ -1,5 +1,6 @@
 import ComposableArchitecture
 import DesignSystem
+import NetworkKit
 import QuickNotesCore
 import SwiftUI
 import UIKit
@@ -48,9 +49,9 @@ public struct PracticeFeature {
         case snacksToggled
         case additivesToggled
         case fillListenTapped
-        case autoSyncToggled(Bool)
+        case reflectionChanged(String)
         case syncCheckInSucceeded
-        case syncCheckInFailed
+        case syncCheckInFailed(String)
         case monthTapped
         case reminder(ReminderSettingsFeature.Action)
         case delegate(Delegate)
@@ -81,8 +82,17 @@ public struct PracticeFeature {
                 let key = NoteCalendar.dayKey(now)
                 var day = store.all().first { $0.id == key } ?? PracticeDay(dayStart: now)
                 let listened = listenTime.todayMinutes()
+                let albums = listenTime.todayAlbumNames()
+                var changed = false
                 if let listened, listened > 0, Double(listened) != day.classicStudyMinutes {
                     day.classicStudyMinutes = Double(listened)
+                    changed = true
+                }
+                if albums != day.classicStudyAlbumNames {
+                    day.classicStudyAlbumNames = albums
+                    changed = true
+                }
+                if changed {
                     store.upsert(day)
                 }
                 let stage = waitStore.stage() ?? .wide
@@ -155,25 +165,27 @@ public struct PracticeFeature {
                 guard let minutes = state.listenMinutes, minutes > 0 else { return .none }
                 return change(&state) { $0.classicMinutes = max($0.classicMinutes, Double(minutes)) }
 
-            case let .autoSyncToggled(enabled):
-                state.isAutoSyncEnabled = enabled
-                checkIn.setAutoSyncEnabled(enabled)
-                if enabled {
-                    return syncNow(&state)
-                } else {
-                    state.isSyncingCheckIn = false
-                    state.syncStatusText = nil
-                    return .cancel(id: CancelID.syncCheckIn)
-                }
+            case let .reflectionChanged(text):
+                // 一边打字一边存；同步由存储的变化统一排队（1 秒合并），不在每个字上都发一次。
+                state.day.reflection = String(text.prefix(PracticeDay.reflectionLimit))
+                store.upsert(state.day)
+                return .none
 
             case .syncCheckInSucceeded:
                 state.isSyncingCheckIn = false
-                state.syncStatusText = "已同步到十年持志"
+                let diet = PracticeCheckInSync.debugDietDigits(state.day)
+                state.syncStatusText = "已同步到十年持志 · 七分饱 \(diet)"
+                #if DEBUG
+                state.syncStatusText? += "（\(APIHost.checkIn.host ?? "?")）"
+                #endif
                 return .none
 
-            case .syncCheckInFailed:
+            case let .syncCheckInFailed(message):
                 state.isSyncingCheckIn = false
-                state.syncStatusText = "同步失败，请稍后重试"
+                state.syncStatusText = "同步失败：\(message)"
+                #if DEBUG
+                state.syncStatusText? += "（\(APIHost.checkIn.host ?? "?")）"
+                #endif
                 return .none
 
             case .monthTapped:
@@ -202,7 +214,9 @@ public struct PracticeFeature {
                 try await checkIn.sync(day, waitCount, stage, now)
                 await send(.syncCheckInSucceeded)
             } catch {
-                await send(.syncCheckInFailed)
+                let message = (error as? LocalizedError)?.errorDescription
+                    ?? error.localizedDescription
+                await send(.syncCheckInFailed(message.isEmpty ? "请稍后重试" : message))
             }
         }
         .cancellable(id: CancelID.syncCheckIn, cancelInFlight: true)
@@ -224,6 +238,7 @@ public struct PracticeView: View {
                     ForEach(PracticeKind.allCases) { kind in
                         card(kind)
                     }
+                    reflectionCard
                     autoSyncCard
                     ReminderSettingsView(store: store.scope(state: \.reminder, action: \.reminder))
                         .clipShape(RoundedRectangle(cornerRadius: HTZRadius.md, style: .continuous))
@@ -359,7 +374,13 @@ public struct PracticeView: View {
                         .foregroundColor(HTZColor.secondary)
                         .monospacedDigit()
                 }
-                caption("学习时长自动获取今日收听专辑的时间")
+                if !store.day.classicStudyAlbumNames.isEmpty {
+                    Text(store.day.classicStudyAlbumNames.joined(separator: "、"))
+                        .font(.system(size: 13))
+                        .foregroundColor(HTZColor.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                caption("学习时长与专辑名自动取自今日收听")
             }
         case .diet: dietContent
         case .move:
@@ -370,24 +391,55 @@ public struct PracticeView: View {
         }
     }
 
+    /// 目标：同步到十年持志的备注栏（H5 里叫「每日反省总结」，最多 15 个字；打卡圈上显示成「……朝着目标：xxx」）。
+    /// 「精气神长养」不用选，按得分自动定。
+    private var reflectionCard: some View {
+        let total = store.breakdown.displayTotal
+        let reached = total >= CheckInPayload.growthScore
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("目标")
+                .font(.system(size: 16, weight: .medium))
+                .foregroundColor(HTZColor.title)
+            TextField("今天的目标", text: Binding(
+                get: { store.day.reflection ?? "" },
+                set: { store.send(.reflectionChanged($0)) }
+            ))
+            .font(.system(size: 15))
+            .padding(.horizontal, 12)
+            .frame(height: 42)
+            .background(HTZColor.page, in: RoundedRectangle(cornerRadius: HTZRadius.sm, style: .continuous))
+            HStack {
+                caption(reached
+                    ? "今天已到 \(CheckInPayload.growthScore) 分，十年持志里会选「精气神得到长养」"
+                    : "到 \(CheckInPayload.growthScore) 分会自动选「精气神得到长养」；一天过去了仍没到，则选「没有长养」")
+                Text("\((store.day.reflection ?? "").count)/\(PracticeDay.reflectionLimit)")
+                    .font(.system(size: 12))
+                    .foregroundColor(HTZColor.hint)
+                    .monospacedDigit()
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(HTZColor.card)
+        .clipShape(RoundedRectangle(cornerRadius: HTZRadius.md, style: .continuous))
+    }
+
+    /// 同步状态。开关在「系统设置 → 同步到十年持志」，这里只告诉学员现在的情况。
     private var autoSyncCard: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HTZSwitchRow(
-                "自动同步到十年持志",
-                subtitle: "开启后，今日养气功课将自动同步到十年持志打卡，并保留当天已填的其他内容",
-                isOn: Binding(
-                    get: { store.isAutoSyncEnabled },
-                    set: { store.send(.autoSyncToggled($0)) }
-                )
-            )
-            if let status = store.syncStatusText {
+            Text(store.isAutoSyncEnabled
+                ? "已开启同步：宽两秒、养气功课、善本一有记录就同步到十年持志"
+                : "同步到十年持志已关闭，可在「系统设置」里打开；打开前这些记录只存在本机")
+                .font(.system(size: 13))
+                .foregroundColor(HTZColor.secondary)
+            if store.isAutoSyncEnabled, let status = store.syncStatusText {
                 Text(status)
                     .font(.system(size: 12))
                     .foregroundColor(HTZColor.hint)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 10)
             }
         }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(HTZColor.card)
         .clipShape(RoundedRectangle(cornerRadius: HTZRadius.md, style: .continuous))
     }
@@ -402,11 +454,12 @@ public struct PracticeView: View {
 
     private var restContent: some View {
         VStack(alignment: .leading, spacing: 10) {
-            caption("晚上 21:30 前入睡、早上 5:30 前起床满分")
+            caption("计分满分：21:30 前睡、5:30 前起；同步「做到」：最晚 22:00 睡、6:00 起")
             restRow(
                 "入睡",
                 stored: store.day.sleepAt,
                 placeholder: RestClock.defaultSleep(for: store.day.dayStart),
+                doneLabel: store.day.sleepAt.map { RestClock.didEarlySleep($0) ? "做到" : "未做到" },
                 fill: { store.send(.sleepFilled) },
                 pick: { store.send(.sleepPicked($0)) },
                 clear: { store.send(.sleepCleared) }
@@ -415,6 +468,7 @@ public struct PracticeView: View {
                 "起床",
                 stored: store.day.wakeAt,
                 placeholder: RestClock.defaultWake(for: store.day.dayStart),
+                doneLabel: store.day.wakeAt.map { RestClock.didEarlyWake($0) ? "做到" : "未做到" },
                 fill: { store.send(.wakeFilled) },
                 pick: { store.send(.wakePicked($0)) },
                 clear: { store.send(.wakeCleared) }
@@ -426,6 +480,7 @@ public struct PracticeView: View {
         _ title: String,
         stored: Date?,
         placeholder: Date,
+        doneLabel: String? = nil,
         fill: @escaping () -> Void,
         pick: @escaping (Date) -> Void,
         clear: @escaping () -> Void
@@ -437,6 +492,11 @@ public struct PracticeView: View {
                 .frame(width: 40, alignment: .leading)
             Spacer(minLength: 0)
             if let stored {
+                if let doneLabel {
+                    Text(doneLabel)
+                        .font(.system(size: 12))
+                        .foregroundColor(doneLabel == "做到" ? HTZColor.secondary : HTZColor.hint)
+                }
                 DatePicker(
                     "",
                     selection: Binding(get: { stored }, set: pick),
@@ -507,6 +567,7 @@ public struct PracticeView: View {
                 chip("无零食", isOn: store.day.noSnacks) { store.send(.snacksToggled) }
                 chip("饮食洁净", isOn: store.day.noAdditives) { store.send(.additivesToggled) }
             }
+            caption("同步到十年持志「七分饱」：\(PracticeCheckInSync.debugDietDigits(store.day))")
         }
     }
 
@@ -518,7 +579,8 @@ public struct PracticeView: View {
                 .frame(width: 22, alignment: .leading)
             ForEach(MealFullness.allCases.filter { $0 != .unset }) { fullness in
                 chip(fullness.label, isOn: current == fullness) {
-                    store.send(.mealChanged(meal, fullness))
+                    // 再点一次同一档可取消，避免误选后没法清掉。
+                    store.send(.mealChanged(meal, current == fullness ? .unset : fullness))
                 }
             }
         }

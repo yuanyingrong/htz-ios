@@ -16,12 +16,19 @@ public struct PracticeDay: Codable, Equatable, Identifiable, Sendable {
     public var classicMinutes: Double
     /// 经典 · 学习（自动获取今日收听专辑分钟数）。
     public var classicStudyMinutes: Double
+    /// 今日听过的专辑名（有序去重），同步到十年持志「经典学习」的 `sutraStudy`。
+    public var classicStudyAlbumNames: [String]
     public var breakfast: MealFullness
     public var lunch: MealFullness
     public var dinner: MealFullness
     public var noSnacks: Bool
     public var noAdditives: Bool
     public var moveMinutes: Double
+    /// 目标（十年持志的「备注」，H5 里叫「每日反省总结」，最多 15 个字，和 H5 一样）。`nil` = 在 App 里没写过，
+    /// 同步时保留十年持志里已有的；写过再清空是 `""`，同步时也会清掉。
+    public var reflection: String?
+
+    public static let reflectionLimit = 15
 
     public init(dayStart: Date) {
         let start = NoteCalendar.startOfDay(dayStart)
@@ -33,12 +40,14 @@ public struct PracticeDay: Codable, Equatable, Identifiable, Sendable {
         self.zhanSecondMinutes = 0
         self.classicMinutes = 0
         self.classicStudyMinutes = 0
+        self.classicStudyAlbumNames = []
         self.breakfast = .unset
         self.lunch = .unset
         self.dinner = .unset
         self.noSnacks = false
         self.noAdditives = false
         self.moveMinutes = 0
+        self.reflection = nil
     }
 
     public init(from decoder: Decoder) throws {
@@ -53,12 +62,14 @@ public struct PracticeDay: Codable, Equatable, Identifiable, Sendable {
         zhanSecondMinutes = try c.decodeIfPresent(Double.self, forKey: .zhanSecondMinutes) ?? 0
         classicMinutes = try c.decodeIfPresent(Double.self, forKey: .classicMinutes) ?? 0
         classicStudyMinutes = try c.decodeIfPresent(Double.self, forKey: .classicStudyMinutes) ?? 0
+        classicStudyAlbumNames = try c.decodeIfPresent([String].self, forKey: .classicStudyAlbumNames) ?? []
         breakfast = try c.decodeIfPresent(MealFullness.self, forKey: .breakfast) ?? .unset
         lunch = try c.decodeIfPresent(MealFullness.self, forKey: .lunch) ?? .unset
         dinner = try c.decodeIfPresent(MealFullness.self, forKey: .dinner) ?? .unset
         noSnacks = try c.decodeIfPresent(Bool.self, forKey: .noSnacks) ?? false
         noAdditives = try c.decodeIfPresent(Bool.self, forKey: .noAdditives) ?? false
         moveMinutes = try c.decodeIfPresent(Double.self, forKey: .moveMinutes) ?? 0
+        reflection = try c.decodeIfPresent(String.self, forKey: .reflection)
     }
 
     public func record(kuanCount: Int, kuanGoal: Int) -> DayRecord {

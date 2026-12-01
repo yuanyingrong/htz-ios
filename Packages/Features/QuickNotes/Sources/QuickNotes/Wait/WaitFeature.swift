@@ -15,6 +15,8 @@ public struct WaitFeature {
         public var isStagePickerPresented = false
         public var stats = NoteStats()
         public var canUndo = false
+        /// 今天的心得体会，同步到十年持志的「心得体会」。
+        public var note = ""
 
         /// Today's count against the goal of the current stage.
         public var progress: WaitProgress { WaitProgress(today: stats.today, goal: stage.dailyGoal) }
@@ -34,6 +36,7 @@ public struct WaitFeature {
         case stageSelected(WaitStage)
         case pickerDismissed
         case plusTapped
+        case noteChanged(String)
         case undoTapped
         case historyTapped
         case reminder(ReminderSettingsFeature.Action)
@@ -59,6 +62,7 @@ public struct WaitFeature {
                 return .none
 
             case .onAppear:
+                state.note = store.note(now)
                 return .merge(
                     .send(.stageLoaded(store.stage())),
                     .send(.loaded(store.all()))
@@ -103,6 +107,11 @@ public struct WaitFeature {
                 store.add(WaitEntry(id: uuid(), occurredAt: now, stage: state.stage))
                 return .send(.loaded(store.all()))
 
+            case let .noteChanged(text):
+                state.note = text
+                store.saveNote(text, now)
+                return .none
+
             case .undoTapped:
                 guard let latest = WaitLogic.latestToday(store.all(), now: now) else { return .none }
                 store.remove(latest.id)
@@ -130,6 +139,7 @@ public struct WaitView: View {
                     stageRow
                     counter
                     plusButton
+                    noteCard
                     guide
                     ReminderSettingsView(store: store.scope(state: \.reminder, action: \.reminder))
                         .clipShape(RoundedRectangle(cornerRadius: HTZRadius.md, style: .continuous))
@@ -142,6 +152,14 @@ public struct WaitView: View {
             .scrollDismissesKeyboard(.interactively)
             .htzPage("宽两秒")
             .htzToast($store.toast)
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("完成") {
+                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                    }
+                }
+            }
             .onAppear { store.send(.onAppear) }
             .sheet(isPresented: $store.isStagePickerPresented, onDismiss: { store.send(.pickerDismissed) }) {
                 WaitStagePicker(current: store.stage, isFirstTime: !store.hasChosenStage) {
@@ -227,6 +245,37 @@ public struct WaitView: View {
                 .disabled(!store.canUndo)
         }
         .frame(maxWidth: .infinity)
+    }
+
+    private var noteCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("心得体会")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundColor(HTZColor.navTitle)
+            ZStack(alignment: .topLeading) {
+                TextEditor(text: Binding(
+                    get: { store.note },
+                    set: { store.send(.noteChanged($0)) }
+                ))
+                .font(.system(size: 15))
+                .frame(minHeight: 96)
+                .scrollContentBackground(.hidden)
+                .padding(6)
+                .background(HTZColor.page, in: RoundedRectangle(cornerRadius: HTZRadius.sm, style: .continuous))
+                if store.note.isEmpty {
+                    Text("今天宽两秒的体会")
+                        .font(.system(size: 15))
+                        .foregroundColor(HTZColor.hint)
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 14)
+                        .allowsHitTesting(false)
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(HTZColor.card)
+        .clipShape(RoundedRectangle(cornerRadius: HTZRadius.md, style: .continuous))
     }
 
     private var guide: some View {

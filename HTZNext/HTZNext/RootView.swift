@@ -3,6 +3,7 @@ import SwiftUI
 import ComposableArchitecture
 import Home
 import DesignSystem
+import NetworkKit
 import PlayerFeature
 import AuthFeature
 import QuickNotes
@@ -158,6 +159,11 @@ struct RootView: View {
                     LoginView(store: authStore)
                 }
             }
+            #if DEBUG
+            .safeAreaInset(edge: .top, spacing: 0) {
+                DebugHostBanner()
+            }
+            #endif
             // Light-only app; blocks system Dark Mode from flashing white back chevrons.
             .preferredColorScheme(.light)
             // 善本 / 养气功课小组件点一下，用 htznext://quicknotes/… 打开对应的页面。

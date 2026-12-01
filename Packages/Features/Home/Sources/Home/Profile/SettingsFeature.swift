@@ -2,6 +2,7 @@ import ComposableArchitecture
 import DesignSystem
 import NetworkKit
 import PlayerFeature
+import QuickNotesCore
 import SwiftUI
 
 @Reducer
@@ -10,6 +11,8 @@ public struct SettingsFeature {
     public struct State: Equatable {
         @Shared(.checkInEnabled) public var isCheckInEnabled = false
         @Shared(.quickNotesEnabled) public var isQuickNotesEnabled = false
+        /// 同步到十年持志：开了，宽两秒 / 养气功课 / 善本一有记录就同步；关了都不同步。存在 App Group（小组件也读）。
+        public var isCheckInSyncEnabled = false
         public var isRestoreConfirmPresented = false
         public var isLogoutConfirmPresented = false
         public var isDeleteAccountConfirmPresented = false
@@ -22,7 +25,9 @@ public struct SettingsFeature {
 
     public enum Action: BindableAction, Equatable {
         case binding(BindingAction<State>)
+        case onAppear
         case quickNotesToggled(Bool)
+        case checkInSyncToggled(Bool)
         case helpTapped
         case helpLoaded(String)
         case helpFailed
@@ -50,6 +55,15 @@ public struct SettingsFeature {
             case .binding, .delegate:
                 return .none
 
+            case .onAppear:
+                state.isCheckInSyncEnabled = CheckInSync.isEnabled(account: AuthManager.shared.unionid)
+                return .none
+
+            case let .checkInSyncToggled(enabled):
+                state.isCheckInSyncEnabled = enabled
+                CheckInSync.setEnabled(enabled, account: AuthManager.shared.unionid)
+                return .none
+
             case let .quickNotesToggled(enabled):
                 state.$isQuickNotesEnabled.withLock { $0 = enabled }
                 state.$isCheckInEnabled.withLock { $0 = enabled }
@@ -74,6 +88,8 @@ public struct SettingsFeature {
 
             case .restoreConfirmed:
                 AppSettings.restoreDefaults()
+                state.isCheckInSyncEnabled = false
+                CheckInSync.setEnabled(false, account: AuthManager.shared.unionid)
                 state.toast = "已恢复默认设置"
                 return .none
 
@@ -130,6 +146,15 @@ struct SettingsView: View {
                                 set: { store.send(.quickNotesToggled($0)) }
                             )
                         )
+                        HTZDivider()
+                        HTZSwitchRow(
+                            "同步到十年持志",
+                            subtitle: "宽两秒（含桌面小组件）、养气功课、善本一有记录就同步到十年持志打卡；关闭后都不同步。公开打卡的学员会出现在打卡圈",
+                            isOn: Binding(
+                                get: { store.isCheckInSyncEnabled },
+                                set: { store.send(.checkInSyncToggled($0)) }
+                            )
+                        )
                     }
                     group {
                         HTZMenuRow(title: "版本号", value: "\(AppInfo.version)（\(AppInfo.build)）", showsChevron: false)
@@ -171,6 +196,7 @@ struct SettingsView: View {
             }
             .htzPage("系统设置")
             .htzToast($store.toast)
+            .onAppear { store.send(.onAppear) }
             .navigationDestination(isPresented: Binding(
                 get: { store.helpHTML != nil },
                 set: { if !$0 { store.send(.binding(.set(\.helpHTML, nil))) } }
@@ -182,7 +208,7 @@ struct SettingsView: View {
             .htzConfirmSheet(
                 isPresented: $store.isRestoreConfirmPresented,
                 title: "提示",
-                message: "恢复默认设置将重置播放模式、歌词字号和打卡开关，不会影响登录状态和已下载内容。确定要恢复吗？"
+                message: "恢复默认设置将重置播放模式、歌词字号、打卡和同步开关，不会影响登录状态和已下载内容。确定要恢复吗？"
             ) { store.send(.restoreConfirmed) }
             .htzConfirmSheet(
                 isPresented: $store.isLogoutConfirmPresented,

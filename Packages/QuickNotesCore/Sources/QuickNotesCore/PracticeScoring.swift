@@ -287,6 +287,11 @@ public enum ScoreCopy {
 
 /// Attach clock times to a practice day: last night's sleep, this morning's wake.
 public enum RestClock {
+    /// 十年持志「早睡做到」：最晚到 22:00（含整点）；之后 / 过零点算未做到。
+    public static let earlySleepDeadlineMinutes = 22 * 60
+    /// 十年持志「早起做到」：最晚到 06:00（含整点）；之后算未做到。
+    public static let earlyWakeDeadlineMinutes = 6 * 60
+
     public static func defaultSleep(for dayStart: Date, calendar: Calendar = .current) -> Date {
         let previous = calendar.date(byAdding: .day, value: -1, to: dayStart) ?? dayStart
         return calendar.date(bySettingHour: 21, minute: 30, second: 0, of: previous) ?? previous
@@ -308,5 +313,17 @@ public enum RestClock {
         let hour = calendar.component(.hour, from: picked)
         let minute = calendar.component(.minute, from: picked)
         return calendar.date(bySettingHour: hour, minute: minute, second: 0, of: dayStart) ?? picked
+    }
+
+    /// 十年持志早睡是否「做到」。未填时间不算做到。
+    public static func didEarlySleep(_ date: Date?, calendar: Calendar = .current) -> Bool {
+        guard let date else { return false }
+        return ScoreEngine.sleepMinutesForScoring(date, calendar: calendar) <= earlySleepDeadlineMinutes
+    }
+
+    /// 十年持志早起是否「做到」。未填时间不算做到。
+    public static func didEarlyWake(_ date: Date?, calendar: Calendar = .current) -> Bool {
+        guard let date else { return false }
+        return ScoreEngine.minutesFromMidnight(date, calendar: calendar) <= earlyWakeDeadlineMinutes
     }
 }

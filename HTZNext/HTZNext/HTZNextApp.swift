@@ -123,9 +123,14 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
         
         prepareDependencies {
             // 日课 does not know about the player: tell it how long the student listened today.
-            $0.listenTime = ListenTimeClient(todayMinutes: {
-                (StudyTimeTracker.shared.totals()[NoteCalendar.dayKey(Date())] ?? 0) / 60_000
-            })
+            $0.listenTime = ListenTimeClient(
+                todayMinutes: {
+                    (StudyTimeTracker.shared.totals()[NoteCalendar.dayKey(Date())] ?? 0) / 60_000
+                },
+                todayAlbumNames: {
+                    StudyTimeTracker.shared.albumNames()
+                }
+            )
             #if !targetEnvironment(simulator)
             $0.weChatClient = WeChatClient(
                 isInstalled: { WXApi.isWXAppInstalled() },

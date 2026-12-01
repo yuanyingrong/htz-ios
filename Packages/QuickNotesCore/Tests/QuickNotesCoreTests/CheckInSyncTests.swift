@@ -1,0 +1,379 @@
+import XCTest
+@testable import QuickNotesCore
+
+/// 十年持志同步：App 和小组件共用的那一份（映射 + 网络）。
+final class CheckInSyncTests: XCTestCase {
+    private let calendar = NoteCalendar.calendar
+
+    private func date(_ day: Int, _ hour: Int = 0, _ minute: Int = 0) -> Date {
+        calendar.date(from: DateComponents(year: 2026, month: 11, day: day, hour: hour, minute: minute))!
+    }
+
+    override func setUp() {
+        super.setUp()
+        MockCheckInServer.reset()
+    }
+
+    // MARK: 映射
+
+    func testDeedCountAndWaitTotalReachGoalAddsPreviousDay() {
+        let day = PracticeDay(dayStart: date(20))
+        let context = CheckInContext(
+            templateId: "7",
+            titles: ["静坐", "宽两秒", "善本"],
+            existing: [:],
+            previousKuanTotal: 100
+        )
+        let fields = CheckInPayload.build(
+            userId: "u", day: day, waitCount: 25, stage: .wide, deedCount: 3, context: context, now: date(20, 9)
+        )
+        XCTAssertEqual(fields["value2"], "25")
+        XCTAssertEqual(fields["value3"], "3", "善本条数")
+        XCTAssertEqual(fields["kuanLiangMiaoCount"], "125", "到了目标：前一天总数 + 今天")
+        XCTAssertEqual(fields["kuanLiangMiao"], "宽两秒")
+        XCTAssertEqual(fields["templateId"], "7")
+    }
+
+    func testWaitTotalResetsBelowGoalAndKeepsOldValueWhenPreviousUnknown() {
+        let day = PracticeDay(dayStart: date(20))
+        let below = CheckInPayload.build(
+            userId: "u", day: day, waitCount: 19, stage: .wide,
+            context: CheckInContext(templateId: "1", titles: ["宽两秒"], existing: ["kuanLiangMiaoCount": "88"], previousKuanTotal: 100)
+        )
+        XCTAssertEqual(below["kuanLiangMiaoCount"], "0", "没到 20 次，总数归零，和 H5 一样")
+
+        let unknown = CheckInPayload.build(
+            userId: "u", day: day, waitCount: 30, stage: .chengRen,
+            context: CheckInContext(templateId: "1", titles: ["宽两秒"], existing: ["kuanLiangMiaoCount": "88"], previousKuanTotal: nil)
+        )
+        XCTAssertEqual(unknown["kuanLiangMiaoCount"], "88", "前一天没取到：不乱写，沿用已有")
+        XCTAssertEqual(unknown["kuanLiangMiao"], "成人成己")
+    }
+
+    func testOtherFieldsFromH5ArePreserved() {
+        let fields = CheckInPayload.build(
+            userId: "u", day: PracticeDay(dayStart: date(20)), waitCount: 1, stage: .wide,
+            context: CheckInContext(
+                templateId: "1", titles: ["宽两秒"],
+                existing: ["share": "今天很安宁", "note": "备注", "state": "1", "sutraRead": "金刚经"]
+            ),
+            now: date(20, 9)
+        )
+        XCTAssertEqual(fields["share"], "今天很安宁")
+        XCTAssertEqual(fields["note"], "备注")
+        XCTAssertEqual(fields["state"], "1")
+        XCTAssertEqual(fields["sutraRead"], "金刚经")
+    }
+
+    // MARK: 心得体会 / 反省总结 / 精气神长养
+
+    private func strongDay(_ day: Int) -> PracticeDay {
+        var d = PracticeDay(dayStart: date(day))
+        d.zuoFirstMinutes = 120
+        d.zhanFirstMinutes = 60
+        d.classicMinutes = 60
+        d.moveMinutes = 30
+        return d
+    }
+
+    private func build(_ day: PracticeDay, wait: Int = 0, share: String? = nil, existing: [String: String] = [:], now: Date) -> [String: String] {
+        CheckInPayload.build(
+            userId: "u", day: day, waitCount: wait, stage: .wide, share: share,
+            context: CheckInContext(templateId: "1", titles: ["静坐"], existing: existing), now: now
+        )
+    }
+
+    func testReachingFiftyPicksGrowthEvenWhileTheDayIsStillOn() {
+        let fields = build(strongDay(20), now: date(20, 9))
+        XCTAssertGreaterThanOrEqual(CheckInPayload.growthScore, 50)
+        XCTAssertEqual(fields["state"], "1")
+    }
+
+    func testBelowFiftyLeavesStateAloneUntilTheDayIsOver() {
+        var day = PracticeDay(dayStart: date(20))
+        day.zuoFirstMinutes = 45
+        XCTAssertNil(build(day, now: date(20, 21))["state"], "当天还没过：不动")
+        XCTAssertEqual(build(day, existing: ["state": "1"], now: date(20, 21))["state"], "1", "保留十年持志里已有的")
+        XCTAssertEqual(build(day, now: date(21, 8))["state"], "0", "过了当天仍没到 50 分：没有长养")
+    }
+
+    func testPastDayWithNothingRecordedInTheAppKeepsH5State() {
+        let blank = PracticeDay(dayStart: date(20))
+        XCTAssertEqual(build(blank, existing: ["state": "1"], now: date(22, 8))["state"], "1")
+        XCTAssertNil(build(blank, now: date(22, 8))["state"])
+    }
+
+    func testReflectionAndShareGoToNoteAndShare() {
+        var day = PracticeDay(dayStart: date(20))
+        day.reflection = "心量开阔了一些，今天很安宁，谢谢大家的陪伴"
+        let fields = build(day, share: "宽两秒帮我停了一下", existing: ["note": "旧", "share": "旧"], now: date(20, 9))
+        XCTAssertEqual(fields["note"]?.count, 15, "和 H5 一样最多 15 个字")
+        XCTAssertEqual(fields["share"], "宽两秒帮我停了一下")
+
+        // 在 App 里没写过：保留十年持志里的。
+        let kept = build(PracticeDay(dayStart: date(20)), existing: ["note": "H5 写的", "share": "H5 心得"], now: date(20, 9))
+        XCTAssertEqual(kept["note"], "H5 写的")
+        XCTAssertEqual(kept["share"], "H5 心得")
+
+        // 写过又清空：一起清掉。
+        var cleared = PracticeDay(dayStart: date(20))
+        cleared.reflection = ""
+        XCTAssertEqual(build(cleared, share: "", existing: ["note": "旧", "share": "旧"], now: date(20, 9))["note"], "")
+        XCTAssertEqual(build(cleared, share: "", existing: ["share": "旧"], now: date(20, 9))["share"], "")
+    }
+
+    func testNoteAloneIsContentSoItCreatesTheReport() {
+        var day = PracticeDay(dayStart: date(20))
+        day.reflection = "安"
+        let fields = build(day, now: date(20, 9))
+        XCTAssertTrue(CheckInPayload.hasContent(fields, titleCount: 1))
+    }
+
+    func testWaitNoteStoreKeepsOnePerDay() {
+        let store = RecordStore<WaitNote>(name: "waitnote", directory: nil, account: { "a" })
+        XCTAssertNil(WaitNotes.text(on: date(20), in: store))
+        WaitNotes.save("第一句", on: date(20), in: store)
+        WaitNotes.save("改成这句", on: date(20, 18), in: store)
+        WaitNotes.save("", on: date(21), in: store)
+        XCTAssertEqual(WaitNotes.text(on: date(20, 23), in: store), "改成这句")
+        XCTAssertEqual(WaitNotes.text(on: date(21), in: store), "", "写过又清空和没写过不同")
+        XCTAssertEqual(store.all().count, 2)
+    }
+
+    func testPastDaysAreFinalizedOnceAfterTheyEnd() {
+        let account = "final-\(UUID().uuidString)"
+        let now = date(20, 9)
+        XCTAssertEqual(CheckInSync.daysToFinalize(now: now, account: account).map(NoteCalendar.dayKey), ["2026-11-19"])
+        QuickNotesShared.defaults.set("2026-11-17", forKey: "quicknotes.checkin.finalized.\(account)")
+        XCTAssertEqual(
+            CheckInSync.daysToFinalize(now: now, account: account).map(NoteCalendar.dayKey).sorted(),
+            ["2026-11-18", "2026-11-19"]
+        )
+        QuickNotesShared.defaults.set("2026-11-19", forKey: "quicknotes.checkin.finalized.\(account)")
+        XCTAssertTrue(CheckInSync.daysToFinalize(now: now, account: account).isEmpty)
+    }
+
+    // MARK: 网络（小组件那条路）
+
+    private func remote() -> CheckInRemote {
+        CheckInRemote(baseURL: URL(string: "http://checkin.test/")!, timeout: 3, protocolClasses: [MockCheckInServer.self])
+    }
+
+    func testWidgetTapSendsWaitCountToTheTemplateSlot() async throws {
+        MockCheckInServer.routes = [
+            "/getById": #"{"templateId":"9"}"#,
+            "/getReportInfoByUserIdAndDate?date=2026-11-20&userId=u": #"{"templateId":"9","share":"早课","value1":"30"}"#,
+            "/getReportInfoByUserIdAndDate?date=2026-11-19&userId=u": #"{"kuanLiangMiaoCount":"40"}"#,
+            "/getReportTemplateById": #"["静坐_分钟","宽两秒_次","善本_条"]"#,
+        ]
+        let sent = try await CheckInSync.sync(
+            day: PracticeDay(dayStart: date(20)), waitCount: 21, stage: .wide, deedCount: 2,
+            now: date(20, 10), account: "u", remote: remote()
+        )
+        XCTAssertTrue(sent)
+        let body = try XCTUnwrap(MockCheckInServer.posted.first)
+        XCTAssertEqual(body["value2"], "21")
+        XCTAssertEqual(body["value3"], "2")
+        XCTAssertEqual(body["kuanLiangMiaoCount"], "61")
+        XCTAssertEqual(body["share"], "早课", "H5 填的分享内容不能被盖掉")
+        XCTAssertEqual(body["userId"], "u")
+        XCTAssertEqual(body["date"], "2026-11-20")
+    }
+
+    func testBlankDayWithoutAnyReportIsNotPosted() async throws {
+        MockCheckInServer.routes = [
+            "/getById": #"{}"#,
+            "/getReportInfoByUserIdAndDate": "",
+            "/getAllDefaultTemplate2": #"["静坐_分钟","宽两秒_次"]"#,
+        ]
+        let sent = try await CheckInSync.sync(
+            day: PracticeDay(dayStart: date(20)), waitCount: 0, stage: .wide, deedCount: 0,
+            now: date(20, 10), account: "u", remote: remote()
+        )
+        XCTAssertFalse(sent, "什么都没记、十年持志也没有记录：不建空打卡")
+        XCTAssertTrue(MockCheckInServer.posted.isEmpty)
+    }
+
+    func testUndoToZeroStillUpdatesAnExistingReport() async throws {
+        MockCheckInServer.routes = [
+            "/getById": #"{}"#,
+            "/getReportInfoByUserIdAndDate?date=2026-11-20&userId=u": #"{"value1":"1"}"#,
+            "/getAllDefaultTemplate2": #"["宽两秒_次"]"#,
+        ]
+        let sent = try await CheckInSync.sync(
+            day: PracticeDay(dayStart: date(20)), waitCount: 0, stage: .wide, deedCount: 0,
+            now: date(20, 10), account: "u", remote: remote()
+        )
+        XCTAssertTrue(sent)
+        XCTAssertEqual(MockCheckInServer.posted.first?["value1"], "0")
+    }
+
+    func testMissingCustomTemplateAbortsInsteadOfWritingIntoWrongSlots() async {
+        MockCheckInServer.routes = [
+            "/getById": #"{"templateId":"9"}"#,
+            "/getReportInfoByUserIdAndDate": #"{"templateId":"9","value1":"30"}"#,
+            "/getAllDefaultTemplate2": #"["宽两秒_次"]"#,
+        ]
+        do {
+            _ = try await CheckInSync.sync(
+                day: PracticeDay(dayStart: date(20)), waitCount: 5, stage: .wide, deedCount: 0,
+                now: date(20, 10), account: "u", remote: remote()
+            )
+            XCTFail("应该抛错")
+        } catch {
+            XCTAssertEqual(error as? CheckInSyncError, .badTemplate)
+        }
+        XCTAssertTrue(MockCheckInServer.posted.isEmpty)
+    }
+
+    func testFailedReportFetchNeverOverwrites() async {
+        MockCheckInServer.routes = [:]
+        MockCheckInServer.failAll = true
+        do {
+            _ = try await CheckInSync.sync(
+                day: PracticeDay(dayStart: date(20)), waitCount: 5, stage: .wide, deedCount: 0,
+                now: date(20, 10), account: "u", remote: remote()
+            )
+            XCTFail("应该抛错")
+        } catch {}
+        XCTAssertTrue(MockCheckInServer.posted.isEmpty, "取不到当天已有内容就不发，免得把别处填的清空")
+    }
+
+    // MARK: 开关与待发
+
+    func testSyncSwitchDefaultsOffAndRemembersPerAccount() {
+        let account = "switch-\(UUID().uuidString)"
+        let other = "switch-\(UUID().uuidString)"
+        XCTAssertFalse(CheckInSync.isEnabled(account: account), "没打开就什么都不同步")
+        CheckInSync.setEnabled(true, account: account)
+        XCTAssertTrue(CheckInSync.isEnabled(account: account))
+        XCTAssertFalse(CheckInSync.isEnabled(account: other))
+        CheckInSync.setEnabled(false, account: account)
+        XCTAssertFalse(CheckInSync.isEnabled(account: account))
+        XCTAssertFalse(CheckInSync.isEnabled(account: nil))
+    }
+
+    func testSwitchOffMeansNothingIsSentOrMarked() async throws {
+        let account = "off-\(UUID().uuidString)"
+        MockCheckInServer.routes = ["/getById": "{}"]
+        let sent = try await CheckInSync.flush(now: date(20, 9), account: account, remote: remote())
+        XCTAssertFalse(sent)
+        XCTAssertTrue(MockCheckInServer.posted.isEmpty)
+        XCTAssertEqual(CheckInSync.dirtyDays(account: account), [])
+        XCTAssertFalse(CheckInSync.needsFlush(now: date(20, 9), account: account))
+    }
+
+    func testTurningTheSwitchPostsANotificationSoTheAppSyncsAtOnce() {
+        let account = "note-\(UUID().uuidString)"
+        let posted = expectation(forNotification: CheckInSync.enabledDidChange, object: nil)
+        CheckInSync.setEnabled(true, account: account)
+        wait(for: [posted], timeout: 1)
+    }
+
+    // MARK: 家务 / 家人陪伴 来自善本的标签
+
+    func testHouseworkAndFamilyTimeCountDeedsByTag() {
+        let day = date(20, 10)
+        func stamp(_ n: Int, _ tags: [String]?, sync: String? = "synced", at: Date? = nil) -> DeedCounter.Stamp {
+            DeedCounter.Stamp(
+                id: UUID(uuidString: "00000000-0000-0000-0000-00000000000\(n)")!,
+                occurredAt: at ?? day, sync: sync, tagIDs: tags
+            )
+        }
+        let counts = DeedCounter.counts([
+            stamp(1, [DeedCounter.houseworkTagID]),
+            stamp(2, [DeedCounter.houseworkTagID, DeedCounter.familyTimeTagID]),
+            stamp(3, [DeedCounter.familyTimeTagID], sync: "pendingDelete"),
+            stamp(4, nil),
+            stamp(5, [DeedCounter.houseworkTagID], at: date(19, 10)),
+        ], on: day)
+        XCTAssertEqual(counts, DeedCounter.DayCounts(total: 3, housework: 2, familyTime: 1))
+    }
+
+    func testPayloadFillsHouseworkAndFamilyTimeSlots() {
+        let fields = CheckInPayload.build(
+            userId: "u", day: PracticeDay(dayStart: date(20)), waitCount: 0, stage: .wide,
+            deedCount: 4, houseworkCount: 2, familyTimeCount: 1,
+            context: CheckInContext(templateId: "1", titles: ["善本", "家务", "家人陪伴"], existing: [:]),
+            now: date(20, 9)
+        )
+        XCTAssertEqual(fields["value1"], "4")
+        XCTAssertEqual(fields["value2"], "2")
+        XCTAssertEqual(fields["value3"], "1")
+    }
+
+    func testDirtyDaysAreRememberedUntilSettled() {
+        let account = "dirty-\(UUID().uuidString)"
+        XCTAssertEqual(CheckInSync.dirtyDays(account: account), [])
+        CheckInSync.markDirty(date(20), account: account)
+        CheckInSync.markDirty(date(19), account: account)
+        CheckInSync.markDirty(date(20), account: account)
+        XCTAssertEqual(CheckInSync.dirtyDays(account: account), ["2026-11-19", "2026-11-20"])
+        CheckInSync.markSettled(date(19), account: account)
+        XCTAssertEqual(CheckInSync.dirtyDays(account: account), ["2026-11-20"])
+    }
+}
+
+/// 拦住 URLSession，按路径回固定内容，并记下 POST 的表单。
+final class MockCheckInServer: URLProtocol {
+    nonisolated(unsafe) static var routes: [String: String] = [:]
+    nonisolated(unsafe) static var posted: [[String: String]] = []
+    nonisolated(unsafe) static var failAll = false
+
+    static func reset() {
+        routes = [:]
+        posted = []
+        failAll = false
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let url = request.url, !Self.failAll else {
+            client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+            return
+        }
+        if request.httpMethod == "POST" {
+            var data = request.httpBody ?? Data()
+            if data.isEmpty, let stream = request.httpBodyStream {
+                stream.open()
+                var buffer = [UInt8](repeating: 0, count: 4096)
+                while stream.hasBytesAvailable {
+                    let count = stream.read(&buffer, maxLength: buffer.count)
+                    if count <= 0 { break }
+                    data.append(buffer, count: count)
+                }
+                stream.close()
+            }
+            var fields: [String: String] = [:]
+            for pair in String(decoding: data, as: UTF8.self).split(separator: "&") {
+                let parts = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+                guard parts.count == 2 else { continue }
+                fields[String(parts[0]).removingPercentEncoding ?? ""] = String(parts[1]).removingPercentEncoding ?? ""
+            }
+            Self.posted.append(fields)
+            respond(url, body: "")
+            return
+        }
+        let full = url.path + (url.query.map { "?" + $0 } ?? "")
+        // 先按「路径 + 查询」精确匹配，再按路径匹配。
+        let body = Self.routes[full]
+            ?? Self.routes[url.path]
+            ?? Self.routes.first { full.hasPrefix($0.key) }?.value
+        if let body {
+            respond(url, body: body)
+        } else {
+            respond(url, body: "", status: 404)
+        }
+    }
+
+    private func respond(_ url: URL, body: String, status: Int = 200) {
+        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+}
