@@ -50,7 +50,7 @@
 
 - [x] 4c.1 Check-in stats and the web page moved from `Home` to `QuickNotes` (`CheckInStats`, `CheckInPage`); Home no longer shows the stats card and 我的 no longer lists 每日打卡.
 - [x] 4c.2 日课 redesigned: 我的记录 (lock, "只有你自己看得到") with a card per module showing today and total; 打卡圈 ("十年持志 · 内容公开") with the check-in numbers, last seven days and 去打卡.
-- [x] 4c.3 Settings: 每日打卡 → "在日课里显示打卡圈入口和打卡统计"; the tab shows when either 日课 or 每日打卡 is on.
+- [x] 4c.3 Settings: one 日课 switch now controls both the tab and the 打卡圈 entry and stats (the separate 每日打卡 switch was merged into it in `487f471`).
 - [ ] 4c.4 Decide whether Android should follow (Android still shows the check-in stats on Home and in 我的).
 
 ## 4d. 闹钟
@@ -82,6 +82,14 @@
 - [x] 4f.2 The cards are one ordered list (the old 我的记录 / 工具 / 打卡圈 groups are gone); the public 每日打卡 carries a 公开 tag and the page says the circle is public.
 - [x] 4f.3 Hiding only changes what is drawn: records, alarms and reminders are untouched. The choice is kept per account on the device; 恢复默认 puts everything back.
 - [ ] 4f.4 The seven items inside 养气功课 cannot be hidden yet (hiding one changes what 100 means; decide how scoring should treat it).
+
+## 4g. 同步到十年持志
+
+- [x] 4g.1 One switch in 系统设置 ("同步到十年持志", off by default, kept per account in the App Group). Off means nothing is sent, including from the widgets.
+- [x] 4g.2 宽两秒, 养气功课 and 善本 changes send `saveReportInfo` (`CheckInSync`, `CheckInSyncCenter`). The app batches for 1 second; the widget and Control Center button send right after recording. A day that fails to send stays in the App Group and is retried on the next return to the foreground.
+- [x] 4g.3 Each send saves the whole day, so it reads today's existing report first and changes only the fields it can compute. It stops, and does not guess, if today's report or the student's own template cannot be read.
+- [ ] 4g.4 Check on a real device against 十年持志 (8081): one report per day, existing template fields kept, 精气神长养 at 1 once 50 points are reached and 0 when a past day ends without them.
+- [ ] 4g.5 The 家务 and 家人陪伴 counts need the sutra tags `tag_scene_housework` / `tag_scene_family_time` deployed (`shanben_catalog.go`); until then those counts stay 0.
 
 ## 5. Later (need backend / decisions)
 
