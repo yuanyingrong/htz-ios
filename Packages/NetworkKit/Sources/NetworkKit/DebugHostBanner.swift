@@ -77,7 +77,7 @@ public extension APIHost {
             DebugEndpointRow(label: "资料", value: personal.absoluteString),
             DebugEndpointRow(label: "搜索", value: search.absoluteString),
             DebugEndpointRow(label: "打卡H5", value: WebPage.tenYears.absoluteString),
-            DebugEndpointRow(label: "善本H5", value: WebPage.shanbenCircle.absoluteString),
+            DebugEndpointRow(label: "善本H5", value: WebPage.shanben.absoluteString),
         ]
     }
 

@@ -14,16 +14,14 @@ public enum PracticeCheckInSync {
         day: PracticeDay,
         waitCount: Int,
         stage: WaitStage,
-        deedCount: Int = 0,
-        houseworkCount: Int = 0,
-        familyTimeCount: Int = 0,
+        deeds: DeedDayCounts? = nil,
         share: String? = nil,
         context: CheckInContext,
         now: Date = Date()
     ) -> [String: String] {
         CheckInPayload.build(
             userId: userId, day: day, waitCount: waitCount, stage: stage,
-            deedCount: deedCount, houseworkCount: houseworkCount, familyTimeCount: familyTimeCount, share: share, context: context, now: now
+            deeds: deeds, share: share, context: context, now: now
         )
     }
 
@@ -74,14 +72,12 @@ extension PracticeCheckInClient: DependencyKey {
             #if DEBUG
             print("[PracticeCheckInSync] checkIn host = \(APIHost.checkIn.absoluteString)")
             #endif
-            let deeds = DeedCounter.counts(on: fresh.dayStart, account: userId)
+            let deeds = await DeedCountsSource.counts(on: fresh.dayStart, account: userId)
             try await CheckInSync.sync(
                 day: fresh,
                 waitCount: waitCount,
                 stage: stage,
-                deedCount: deeds.total,
-                houseworkCount: deeds.housework,
-                familyTimeCount: deeds.familyTime,
+                deeds: deeds,
                 share: WaitNotes.text(on: fresh.dayStart),
                 now: now,
                 account: userId,
@@ -106,7 +102,7 @@ extension DependencyValues {
     }
 }
 
-/// 宽两秒 +1 / 撤销、养气功课、善本一有变化，就在后台把今天同步到十年持志。
+/// 宽两秒 +1 / 撤销、养气功课一有变化（善本在 H5，离开善本页时也会补一次），就在后台把今天同步到十年持志。
 ///
 /// - 变化先记成「今天待发」（存在 App Group，小组件那边失败了也会留在这里），再等 1 秒合并多次连点后发；
 /// - 同一时间只发一趟，发的时候又有变化会补一趟；

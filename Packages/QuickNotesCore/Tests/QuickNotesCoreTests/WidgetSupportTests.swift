@@ -124,87 +124,6 @@ final class PracticeReaderTests: XCTestCase {
     }
 }
 
-final class DeedCounterTests: XCTestCase {
-    private var noon: Date { NoteCalendar.date(year: 2026, month: 11, day: 11, hour: 12) }
-
-    private func tempDirectory() throws -> URL {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("deed-counter-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
-        return url
-    }
-
-    private func write(_ json: String, account: String, in directory: URL) throws {
-        let folder = directory.appendingPathComponent(account, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try json.write(to: folder.appendingPathComponent("deeds.json"), atomically: true, encoding: .utf8)
-    }
-
-    func testCountsTodayAndTotal() {
-        let yesterday = noon.addingTimeInterval(-86_400)
-        let stamps = [
-            DeedCounter.Stamp(id: UUID(), occurredAt: noon, sync: nil),
-            DeedCounter.Stamp(id: UUID(), occurredAt: noon.addingTimeInterval(60), sync: nil),
-            DeedCounter.Stamp(id: UUID(), occurredAt: yesterday, sync: nil),
-        ]
-        XCTAssertEqual(DeedCounter.stats(stamps, now: noon), NoteStats(today: 2, total: 3))
-        XCTAssertEqual(DeedCounter.stats([], now: noon), NoteStats(today: 0, total: 0))
-    }
-
-    /// 已删除（等着通知服务端）的记录还在文件里，但善本页不显示，小组件也不能算进去。
-    func testDeletedButNotYetReportedEntriesAreNotCounted() {
-        let stamps = [
-            DeedCounter.Stamp(id: UUID(), occurredAt: noon, sync: "synced"),
-            DeedCounter.Stamp(id: UUID(), occurredAt: noon, sync: "pendingDelete"),
-            DeedCounter.Stamp(id: UUID(), occurredAt: noon, sync: nil),
-            DeedCounter.Stamp(id: UUID(), occurredAt: noon, sync: "pendingCreate"),
-        ]
-        XCTAssertEqual(DeedCounter.stats(stamps, now: noon), NoteStats(today: 3, total: 3))
-    }
-
-    func testTodayResetsAtMidnightButTotalStays() {
-        let stamps = [DeedCounter.Stamp(id: UUID(), occurredAt: noon, sync: nil)]
-        XCTAssertEqual(DeedCounter.stats(stamps, now: noon.addingTimeInterval(86_400)), NoteStats(today: 0, total: 1))
-    }
-
-    /// 文件里有内容、标签、可见性等小组件不认识的字段：照样能数，不能因此读不出来。
-    func testIgnoresFieldsItDoesNotKnow() throws {
-        let dir = try tempDirectory()
-        try write("""
-        {"version":1,"records":[
-          {"id":"00000000-0000-0000-0000-000000000001","content":"扶人过马路","kind":"convenience",
-           "occurredAt":"2026-11-11T04:00:00Z","createdAt":"2026-11-11T04:00:00Z","updatedAt":"2026-11-11T04:00:00Z",
-           "visibility":"private","somethingNew":{"nested":[1,2,3]}},
-          {"id":"00000000-0000-0000-0000-000000000002","content":"另一条","occurredAt":"2026-11-10T04:00:00Z"}
-        ]}
-        """, account: "alice", in: dir)
-
-        let now = ISO8601DateFormatter().date(from: "2026-11-11T05:00:00Z")!
-        let stats = DeedCounter.stats(directory: dir, account: "alice", now: now)
-        XCTAssertEqual(stats.total, 2)
-        XCTAssertEqual(stats.today, 1)
-    }
-
-    func testAccountsAreSeparateAndMissingFileIsZero() throws {
-        let dir = try tempDirectory()
-        try write(#"{"version":1,"records":[{"id":"00000000-0000-0000-0000-000000000001","occurredAt":"2026-11-11T04:00:00Z"}]}"#, account: "alice", in: dir)
-        let now = ISO8601DateFormatter().date(from: "2026-11-11T05:00:00Z")!
-        XCTAssertEqual(DeedCounter.stats(directory: dir, account: "alice", now: now).total, 1)
-        XCTAssertEqual(DeedCounter.stats(directory: dir, account: "bob", now: now), NoteStats(today: 0, total: 0))
-    }
-
-    func testBrokenFileCountsAsZeroInsteadOfCrashing() throws {
-        let dir = try tempDirectory()
-        try write("{ this is not json", account: "alice", in: dir)
-        XCTAssertEqual(DeedCounter.stats(directory: dir, account: "alice", now: noon), NoteStats(today: 0, total: 0))
-    }
-
-    func testSignedOutHasNoStats() {
-        XCTAssertNil(DeedCounter.stats(now: noon, account: nil))
-        XCTAssertNil(DeedCounter.stats(now: noon, account: ""))
-    }
-}
-
 final class WidgetCopyTests: XCTestCase {
     /// 只往上说，不催：不能出现「还差」「连续」「断」「必须」「错过」，宽两秒不写成情绪管理。
     func testNoPressureAndNoEmotionManagementWording() {
@@ -215,9 +134,5 @@ final class WidgetCopyTests: XCTestCase {
                 XCTAssertFalse(text.contains(word), "「\(text)」不该出现「\(word)」")
             }
         }
-    }
-
-    func testEmptyDayWordingIsTheSameAsTheDeedPage() {
-        XCTAssertEqual(QuickNotesWidgetCopy.deedEmpty, "想记的时候再记，不记也没关系。")
     }
 }

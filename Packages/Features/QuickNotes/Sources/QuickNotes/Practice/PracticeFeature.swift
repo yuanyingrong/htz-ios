@@ -49,6 +49,7 @@ public struct PracticeFeature {
         case snacksToggled
         case additivesToggled
         case fillListenTapped
+        case classicReadTitleChanged(String)
         case reflectionChanged(String)
         case syncCheckInSucceeded
         case syncCheckInFailed(String)
@@ -164,6 +165,11 @@ public struct PracticeFeature {
             case .fillListenTapped:
                 guard let minutes = state.listenMinutes, minutes > 0 else { return .none }
                 return change(&state) { $0.classicMinutes = max($0.classicMinutes, Double(minutes)) }
+
+            case let .classicReadTitleChanged(text):
+                state.day.classicReadTitle = text
+                store.upsert(state.day)
+                return .none
 
             case let .reflectionChanged(text):
                 // 一边打字一边存；同步由存储的变化统一排队（1 秒合并），不在每个字上都发一次。
@@ -361,8 +367,16 @@ public struct PracticeView: View {
             }
         case .classic:
             VStack(alignment: .leading, spacing: 10) {
-                caption("读与学习合计 60 分钟满分")
-                minutesRow("读", .classic, store.day.classicMinutes)
+                caption("诵读与学习合计 60 分钟满分")
+                minutesRow("诵读", .classic, store.day.classicMinutes)
+                TextField("诵读的经典", text: Binding(
+                    get: { store.day.classicReadTitle ?? "" },
+                    set: { store.send(.classicReadTitleChanged($0)) }
+                ))
+                .font(.system(size: 14))
+                .padding(.horizontal, 12)
+                .frame(height: 38)
+                .background(HTZColor.page, in: RoundedRectangle(cornerRadius: HTZRadius.sm, style: .continuous))
                 HStack(spacing: 10) {
                     Text("学习")
                         .font(.system(size: 15))

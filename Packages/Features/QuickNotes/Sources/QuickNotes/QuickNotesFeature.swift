@@ -12,10 +12,6 @@ import QuickNotesCore
 public struct QuickNotesFeature {
     @Reducer(state: .equatable, action: .equatable)
     public enum Path {
-        case deed(DeedFeature)
-        case deedHistory(DeedHistoryFeature)
-        case deedEdit(DeedEditorFeature)
-        case deedWeekly(DeedWeeklyFeature)
         case shanbenWeb(ShanbenWebFeature)
         case wait(WaitFeature)
         case waitHistory(WaitHistoryFeature)
@@ -70,7 +66,7 @@ public struct QuickNotesFeature {
 
     private enum CancelID { case checkIn }
 
-    @Dependency(\.deedStore) var deedStore
+    @Dependency(\.shanbenStats) var shanbenStats
     @Dependency(\.waitStore) var waitStore
     @Dependency(\.observationStore) var observationStore
     @Dependency(\.alarmStore) var alarmStore
@@ -86,7 +82,7 @@ public struct QuickNotesFeature {
             switch action {
             case .onAppear:
                 return .merge(
-                    .send(.deedStatsLoaded(DeedLogic.stats(deedStore.all(), now: now))),
+                    loadDeedStats(),
                     .send(.waitStatsLoaded(WaitLogic.stats(waitStore.all(), now: now))),
                     .send(.waitStageLoaded(waitStore.stage() ?? .wide)),
                     .send(.observationStatsLoaded(ObservationSchema.stats(observationStore.all(), now: now))),
@@ -140,32 +136,7 @@ public struct QuickNotesFeature {
                 return .none
 
             case .deedTapped:
-                state.path.append(.deed(DeedFeature.State()))
-                return .none
-
-            case .path(.element(_, .deed(.delegate(.openHistory)))):
-                state.path.append(.deedHistory(DeedHistoryFeature.State()))
-                return .none
-
-            case .path(.element(_, .deed(.delegate(.openWeekly)))):
-                state.path.append(.deedWeekly(DeedWeeklyFeature.State()))
-                return .none
-
-            case .path(.element(_, .deed(.delegate(.openCircle)))):
-                state.path.append(.shanbenWeb(ShanbenWebFeature.State(page: .circle)))
-                return .none
-
-            case .path(.element(_, .deed(.delegate(.openPaper)))):
-                state.path.append(.shanbenWeb(ShanbenWebFeature.State(page: .paper)))
-                return .none
-
-            case let .path(.element(_, .deed(.delegate(.edit(entry))))),
-                 let .path(.element(_, .deedHistory(.delegate(.edit(entry))))):
-                state.path.append(.deedEdit(DeedEditorFeature.State(editing: entry)))
-                return .none
-
-            case let .path(.element(id, .deedEdit(.delegate(.finished(_))))):
-                state.path.pop(from: id)
+                state.path.append(.shanbenWeb(ShanbenWebFeature.State()))
                 return .none
 
             case .waitTapped:
@@ -202,8 +173,8 @@ public struct QuickNotesFeature {
                 // 不再触发 onAppear，导致页面显示成全新的空 State。
                 if state.path.count == 1, let id = state.path.ids.first {
                     switch (link, state.path[id: id]) {
-                    case (.deed, .deed):
-                        return .send(.path(.element(id: id, action: .deed(.onAppear))))
+                    case (.deed, .shanbenWeb):
+                        return .none
                     case (.practice, .practice):
                         return .send(.path(.element(id: id, action: .practice(.onAppear))))
                     case (.wait, .wait):
@@ -217,10 +188,7 @@ public struct QuickNotesFeature {
                 state.path.removeAll()
                 switch link {
                 case .deed:
-                    state.path.append(.deed(DeedFeature.State()))
-                    if let id = state.path.ids.last {
-                        return .send(.path(.element(id: id, action: .deed(.onAppear))))
-                    }
+                    state.path.append(.shanbenWeb(ShanbenWebFeature.State()))
                 case .practice:
                     state.path.append(.practice(PracticeFeature.State()))
                     if let id = state.path.ids.last {
@@ -243,6 +211,15 @@ public struct QuickNotesFeature {
 
     /// Today's 养气功课 score. The widget uses the very same function (`PracticeReader`), so the two
     /// cannot show different numbers.
+    /// 善本在服务端：回到日课首页时取一次今日 / 累计条数。取不到（没网、没登录）就保持原来显示的，不归零。
+    private func loadDeedStats() -> Effect<Action> {
+        .run { [shanbenStats] send in
+            if let stats = await shanbenStats.load() {
+                await send(.deedStatsLoaded(stats))
+            }
+        }
+    }
+
     private func practiceScoreLoaded() -> Action {
         .practiceScoreLoaded(
             PracticeReader.today(
@@ -297,10 +274,6 @@ public struct QuickNotesView: View {
                 .onAppear { store.send(.onAppear) }
             } destination: { store in
                 switch store.case {
-                case let .deed(store): DeedView(store: store)
-                case let .deedHistory(store): DeedHistoryView(store: store)
-                case let .deedEdit(store): DeedEditView(store: store)
-                case let .deedWeekly(store): DeedWeeklyView(store: store)
                 case let .shanbenWeb(store): ShanbenWebView(store: store)
                 case let .wait(store): WaitView(store: store)
                 case let .waitHistory(store): WaitHistoryView(store: store)

@@ -12,8 +12,10 @@ public struct PracticeDay: Codable, Equatable, Identifiable, Sendable {
     public var zuoSecondMinutes: Double
     public var zhanFirstMinutes: Double
     public var zhanSecondMinutes: Double
-    /// 经典 · 读（手输分钟数）。
+    /// 经典 · 诵读（手输分钟数）。
     public var classicMinutes: Double
+    /// 经典 · 诵读的专辑名，同步到十年持志「诵读经典」的 `sutraRead`。`nil` = 未在 App 填过，保留十年持志已有值。
+    public var classicReadTitle: String?
     /// 经典 · 学习（自动获取今日收听专辑分钟数）。
     public var classicStudyMinutes: Double
     /// 今日听过的专辑名（有序去重），同步到十年持志「经典学习」的 `sutraStudy`。
@@ -39,6 +41,7 @@ public struct PracticeDay: Codable, Equatable, Identifiable, Sendable {
         self.zhanFirstMinutes = 0
         self.zhanSecondMinutes = 0
         self.classicMinutes = 0
+        self.classicReadTitle = nil
         self.classicStudyMinutes = 0
         self.classicStudyAlbumNames = []
         self.breakfast = .unset
@@ -61,6 +64,7 @@ public struct PracticeDay: Codable, Equatable, Identifiable, Sendable {
         zhanFirstMinutes = try c.decodeIfPresent(Double.self, forKey: .zhanFirstMinutes) ?? 0
         zhanSecondMinutes = try c.decodeIfPresent(Double.self, forKey: .zhanSecondMinutes) ?? 0
         classicMinutes = try c.decodeIfPresent(Double.self, forKey: .classicMinutes) ?? 0
+        classicReadTitle = try c.decodeIfPresent(String.self, forKey: .classicReadTitle)
         classicStudyMinutes = try c.decodeIfPresent(Double.self, forKey: .classicStudyMinutes) ?? 0
         classicStudyAlbumNames = try c.decodeIfPresent([String].self, forKey: .classicStudyAlbumNames) ?? []
         breakfast = try c.decodeIfPresent(MealFullness.self, forKey: .breakfast) ?? .unset

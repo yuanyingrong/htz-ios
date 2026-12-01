@@ -10,7 +10,6 @@
 		3446F987CC71521365824954 /* HTZNextWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 943E7D24AF556BA550DF9C86 /* HTZNextWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		3AF3A7F010BF8DE6DD1C1373 /* HTZNextWidgetsBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E03248C8CC796929BFE1492 /* HTZNextWidgetsBundle.swift */; };
 		5D4F4507A2ED5C7570F2C1F5 /* AddWaitIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30423E9C9B51D6C42DC0CE1E /* AddWaitIntent.swift */; };
-		673B97FE18852EB0D5AB15B6 /* DeedWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76DA17449787727E144CD650 /* DeedWidget.swift */; };
 		77DC74622FBA0B7600CDD153 /* HTZAudio in Frameworks */ = {isa = PBXBuildFile; productRef = 77DC74612FBA0B7600CDD153 /* HTZAudio */; };
 		77DC74642FBA0B7600CDD153 /* DesignSystem in Frameworks */ = {isa = PBXBuildFile; productRef = 77DC74632FBA0B7600CDD153 /* DesignSystem */; };
 		77DC74662FBA0B7600CDD153 /* Home in Frameworks */ = {isa = PBXBuildFile; productRef = 77DC74652FBA0B7600CDD153 /* Home */; };
@@ -66,7 +65,6 @@
 		27F93D1ED10ABB003A1B0C22 /* HTZNextWidgets.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = HTZNextWidgets.entitlements; sourceTree = "<group>"; };
 		30423E9C9B51D6C42DC0CE1E /* AddWaitIntent.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AddWaitIntent.swift; sourceTree = "<group>"; };
 		5220EB032C3DAC58BF8A890D /* WaitControl.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WaitControl.swift; sourceTree = "<group>"; };
-		76DA17449787727E144CD650 /* DeedWidget.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DeedWidget.swift; sourceTree = "<group>"; };
 		77DCFEB52FBA03AB00CDD153 /* HTZNext.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = HTZNext.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		77DCFEC22FBA03AC00CDD153 /* HTZNextTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = HTZNextTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		77DCFECC2FBA03AC00CDD153 /* HTZNextUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = HTZNextUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -172,7 +170,6 @@
 			isa = PBXGroup;
 			children = (
 				30423E9C9B51D6C42DC0CE1E /* AddWaitIntent.swift */,
-				76DA17449787727E144CD650 /* DeedWidget.swift */,
 				8E03248C8CC796929BFE1492 /* HTZNextWidgetsBundle.swift */,
 				EE8CC8D1DFF3DFF805A923F2 /* PracticeWidget.swift */,
 				5220EB032C3DAC58BF8A890D /* WaitControl.swift */,
@@ -384,7 +381,6 @@
 			buildActionMask = 2147483647;
 			files = (
 				5D4F4507A2ED5C7570F2C1F5 /* AddWaitIntent.swift in Sources */,
-				673B97FE18852EB0D5AB15B6 /* DeedWidget.swift in Sources */,
 				3AF3A7F010BF8DE6DD1C1373 /* HTZNextWidgetsBundle.swift in Sources */,
 				D3FD1F22636F4CD7013747B7 /* PracticeWidget.swift in Sources */,
 				8D6A0FDEF1034219C0B3B331 /* WaitControl.swift in Sources */,
@@ -581,7 +577,8 @@
 				INFOPLIST_FILE = HTZNext/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "黄庭书院";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "调试模式下连接本机开发服务器";
-				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "用于在意见反馈中选择图片";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "用于善本记录和意见反馈中选择图片";
+				INFOPLIST_KEY_NSCameraUsageDescription = "用于拍摄手写善本和意见反馈中的图片";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -647,7 +644,8 @@
 				);
 				INFOPLIST_FILE = HTZNext/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "黄庭书院";
-				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "用于在意见反馈中选择图片";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "用于善本记录和意见反馈中选择图片";
+				INFOPLIST_KEY_NSCameraUsageDescription = "用于拍摄手写善本和意见反馈中的图片";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;

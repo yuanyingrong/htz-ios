@@ -86,7 +86,6 @@ final class CheckInTests: XCTestCase {
         }
         store.exhaustivity = .off
         await store.send(.onAppear)
-        await store.receive(\.deedStatsLoaded)
         await store.receive(\.waitStatsLoaded)
         await store.receive(\.observationStatsLoaded)
         XCTAssertFalse(store.state.showsCheckIn)

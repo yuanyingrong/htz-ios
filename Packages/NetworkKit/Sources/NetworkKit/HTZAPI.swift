@@ -59,10 +59,9 @@ public enum HTZAPI {
     case checkInDefaultTemplate
     case checkInReportByDate(userId: String, date: String)
     case saveCheckInReport(fields: [String: String])
-    /// 善本（sutra 主服务）：全部 POST + JSON，路径形如 `post/shanben/deed`。见 `ShanbenService`。
+    /// 善本（sutra 主服务）：全部 POST + JSON，路径形如 `get/shanben/stats`。App 只读统计，见 `ShanbenService`；
+    /// 记录、行事历、善本圈都在 H5 里。
     case shanben(path: String, parameters: [String: Any])
-    /// 善本图片上传：JPEG 数据，字段名 `file`。
-    case shanbenUpload(data: Data)
 }
 
 public enum APIHost {
@@ -111,15 +110,12 @@ public enum WebPage {
         h5Override(path: "#/tenyearsHome")
             ?? URL(string: "http://app.htzchina.org/tenyears/#/tenyearsHome")!
     }
-    /// 善本圈、纸质善本（H5，和十年持志同一个站点）。登录靠 App 往 localStorage 写的 `htz_token`。
-    /// Debug 可用 `HTZ_H5_BASE`（如 `http://10.255.160.19:8080/`）把善本圈 / 纸质善本指到本机 TenYeas-Vue。
-    public static var shanbenCircle: URL {
-        h5Override(path: "#/shanben/circle")
-            ?? URL(string: "http://app.htzchina.org/tenyears/#/shanben/circle")!
-    }
-    public static var shanbenPaper: URL {
-        h5Override(path: "#/shanben/paper")
-            ?? URL(string: "http://app.htzchina.org/tenyears/#/shanben/paper")!
+    /// 善本（H5，和十年持志同一个站点）：行事历、我的善本、善本圈都在里面，记录、搜索、图片上传也是。
+    /// 登录靠 App 往 localStorage 写的 `htz_token`。
+    /// Debug 可用 `HTZ_H5_BASE`（如 `http://10.255.160.19:8080/`）把善本指到本机 TenYeas-Vue。
+    public static var shanben: URL {
+        h5Override(path: "#/shanben/calendar")
+            ?? URL(string: "http://app.htzchina.org/tenyears/#/shanben/calendar")!
     }
 
     private static func h5Override(path: String) -> URL? {
@@ -197,7 +193,6 @@ extension HTZAPI: TargetType {
         case .checkInReportByDate: return "getReportInfoByUserIdAndDate"
         case .saveCheckInReport: return "saveReportInfo"
         case let .shanben(path, _): return path
-        case .shanbenUpload: return "post/shanben/photo/upload"
         }
     }
 
@@ -305,16 +300,13 @@ extension HTZAPI: TargetType {
             return .requestParameters(parameters: fields, encoding: URLEncoding.httpBody)
         case let .shanben(_, parameters):
             return json(parameters)
-        case let .shanbenUpload(data):
-            let file = MultipartFormData(provider: .data(data), name: "file", fileName: "photo.jpg", mimeType: "image/jpeg")
-            return .uploadMultipart([file])
         }
     }
 
     public var headers: [String: String]? {
         var headers: [String: String] = [:]
         switch self {
-        case .feedbackUpload, .shanbenUpload:
+        case .feedbackUpload:
             break // multipart: Moya sets the boundary itself
         case .saveCheckInReport:
             headers["Content-Type"] = "application/x-www-form-urlencoded"

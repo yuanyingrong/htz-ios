@@ -40,9 +40,7 @@ public enum CheckInPayload {
         day: PracticeDay,
         waitCount: Int,
         stage: WaitStage,
-        deedCount: Int = 0,
-        houseworkCount: Int = 0,
-        familyTimeCount: Int = 0,
+        deeds: DeedDayCounts? = nil,
         share: String? = nil,
         waitGoal: Int? = nil,
         context: CheckInContext,
@@ -117,10 +115,7 @@ public enum CheckInPayload {
             if title == "七分饱" || title.hasPrefix("七分饱") {
                 mapped = dietDigits(day)
             } else {
-                mapped = mappedValue(
-                    for: title, day: day, waitCount: waitCount,
-                    deedCount: deedCount, houseworkCount: houseworkCount, familyTimeCount: familyTimeCount
-                )
+                mapped = mappedValue(for: title, day: day, waitCount: waitCount, deeds: deeds)
             }
             if let mapped {
                 fields[key] = mapped
@@ -129,6 +124,11 @@ public enum CheckInPayload {
             } else {
                 fields[key] = "0"
             }
+        }
+
+        // 「诵读经典」分钟在 valueN；诵读的专辑名写到独立字段 sutraRead（H5「诵读的经典」）。
+        if let readTitle = day.classicReadTitle {
+            fields["sutraRead"] = readTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         }
 
         // 「经典学习」分钟在 valueN；专辑名写到独立字段 sutraStudy（H5「学习的经典」）。
@@ -159,12 +159,11 @@ public enum CheckInPayload {
             let value = (fields["value\(index)"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             if !value.isEmpty, value != "0" { return true }
         }
-        return ["sutraStudy", "note", "share"].contains { !(fields[$0] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        return ["sutraRead", "sutraStudy", "note", "share"].contains { !(fields[$0] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
 
     private static func mappedValue(
-        for title: String, day: PracticeDay, waitCount: Int,
-        deedCount: Int, houseworkCount: Int, familyTimeCount: Int
+        for title: String, day: PracticeDay, waitCount: Int, deeds: DeedDayCounts?
     ) -> String? {
         switch title {
         case "静坐", "禅坐", "打坐":
@@ -185,12 +184,13 @@ public enum CheckInPayload {
             return RestClock.didEarlyWake(day.wakeAt) ? "1" : "0"
         case "运动":
             return "\(Int(max(0, day.moveMinutes).rounded()))"
+        // 善本、家务、家人陪伴取自服务端；取不到（nil）就不动，保留十年持志里已有的值。
         case "善本":
-            return "\(max(0, deedCount))"
+            return deeds.map { "\(max(0, $0.total))" }
         case "家务":
-            return "\(max(0, houseworkCount))"
+            return deeds.map { "\(max(0, $0.housework))" }
         case "家人陪伴":
-            return "\(max(0, familyTimeCount))"
+            return deeds.map { "\(max(0, $0.familyTime))" }
         default:
             return nil
         }
@@ -543,10 +543,10 @@ public enum CheckInSync {
             currentStage: stage,
             now: now
         )
-        let deeds = DeedCounter.counts(on: day, account: account)
+        let deeds = await DeedCountsSource.counts(on: day, account: account)
         return try await sync(
             day: practice, waitCount: wait.count, stage: stage,
-            deedCount: deeds.total, houseworkCount: deeds.housework, familyTimeCount: deeds.familyTime,
+            deeds: deeds,
             share: WaitNotes.text(on: day), waitGoal: wait.goal,
             now: now, account: account, remote: remote
         )
@@ -558,9 +558,7 @@ public enum CheckInSync {
         day: PracticeDay,
         waitCount: Int,
         stage: WaitStage,
-        deedCount: Int,
-        houseworkCount: Int = 0,
-        familyTimeCount: Int = 0,
+        deeds: DeedDayCounts? = nil,
         share: String? = nil,
         waitGoal: Int? = nil,
         now: Date = Date(),
@@ -570,8 +568,7 @@ public enum CheckInSync {
         let context = try await remote.context(userId: account, day: day.dayStart)
         let fields = CheckInPayload.build(
             userId: account, day: day, waitCount: waitCount, stage: stage,
-            deedCount: deedCount, houseworkCount: houseworkCount, familyTimeCount: familyTimeCount,
-            share: share, waitGoal: waitGoal, context: context, now: now
+            deeds: deeds, share: share, waitGoal: waitGoal, context: context, now: now
         )
         let titleCount = context.titles.isEmpty ? CheckInPayload.fallbackTitles.count : context.titles.count
         if context.existing.isEmpty, !CheckInPayload.hasContent(fields, titleCount: titleCount) {

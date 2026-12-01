@@ -178,6 +178,7 @@ final class PracticeFeatureTests: XCTestCase {
         day.zhanFirstMinutes = 30
         day.zhanSecondMinutes = 30
         day.classicMinutes = 20
+        day.classicReadTitle = "中庸"
         day.classicStudyMinutes = 40
         day.classicStudyAlbumNames = ["黄庭经", "道德经"]
         day.moveMinutes = 30
@@ -212,6 +213,7 @@ final class PracticeFeatureTests: XCTestCase {
         XCTAssertEqual(fields["zaoQiTime"], "05:25")
         XCTAssertEqual(fields["share"], "今天很安宁")
         XCTAssertEqual(fields["note"], "备注")
+        XCTAssertEqual(fields["sutraRead"], "中庸")
         XCTAssertEqual(fields["sutraStudy"], "黄庭经、道德经")
     }
 

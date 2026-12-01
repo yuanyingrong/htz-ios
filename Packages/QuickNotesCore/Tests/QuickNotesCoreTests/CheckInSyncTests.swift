@@ -25,7 +25,7 @@ final class CheckInSyncTests: XCTestCase {
             previousKuanTotal: 100
         )
         let fields = CheckInPayload.build(
-            userId: "u", day: day, waitCount: 25, stage: .wide, deedCount: 3, context: context, now: date(20, 9)
+            userId: "u", day: day, waitCount: 25, stage: .wide, deeds: DeedDayCounts(total: 3), context: context, now: date(20, 9)
         )
         XCTAssertEqual(fields["value2"], "25")
         XCTAssertEqual(fields["value3"], "3", "善本条数")
@@ -167,7 +167,7 @@ final class CheckInSyncTests: XCTestCase {
             "/getReportTemplateById": #"["静坐_分钟","宽两秒_次","善本_条"]"#,
         ]
         let sent = try await CheckInSync.sync(
-            day: PracticeDay(dayStart: date(20)), waitCount: 21, stage: .wide, deedCount: 2,
+            day: PracticeDay(dayStart: date(20)), waitCount: 21, stage: .wide, deeds: DeedDayCounts(total: 2),
             now: date(20, 10), account: "u", remote: remote()
         )
         XCTAssertTrue(sent)
@@ -187,7 +187,7 @@ final class CheckInSyncTests: XCTestCase {
             "/getAllDefaultTemplate2": #"["静坐_分钟","宽两秒_次"]"#,
         ]
         let sent = try await CheckInSync.sync(
-            day: PracticeDay(dayStart: date(20)), waitCount: 0, stage: .wide, deedCount: 0,
+            day: PracticeDay(dayStart: date(20)), waitCount: 0, stage: .wide, deeds: nil,
             now: date(20, 10), account: "u", remote: remote()
         )
         XCTAssertFalse(sent, "什么都没记、十年持志也没有记录：不建空打卡")
@@ -201,7 +201,7 @@ final class CheckInSyncTests: XCTestCase {
             "/getAllDefaultTemplate2": #"["宽两秒_次"]"#,
         ]
         let sent = try await CheckInSync.sync(
-            day: PracticeDay(dayStart: date(20)), waitCount: 0, stage: .wide, deedCount: 0,
+            day: PracticeDay(dayStart: date(20)), waitCount: 0, stage: .wide, deeds: nil,
             now: date(20, 10), account: "u", remote: remote()
         )
         XCTAssertTrue(sent)
@@ -216,7 +216,7 @@ final class CheckInSyncTests: XCTestCase {
         ]
         do {
             _ = try await CheckInSync.sync(
-                day: PracticeDay(dayStart: date(20)), waitCount: 5, stage: .wide, deedCount: 0,
+                day: PracticeDay(dayStart: date(20)), waitCount: 5, stage: .wide, deeds: nil,
                 now: date(20, 10), account: "u", remote: remote()
             )
             XCTFail("应该抛错")
@@ -231,7 +231,7 @@ final class CheckInSyncTests: XCTestCase {
         MockCheckInServer.failAll = true
         do {
             _ = try await CheckInSync.sync(
-                day: PracticeDay(dayStart: date(20)), waitCount: 5, stage: .wide, deedCount: 0,
+                day: PracticeDay(dayStart: date(20)), waitCount: 5, stage: .wide, deeds: nil,
                 now: date(20, 10), account: "u", remote: remote()
             )
             XCTFail("应该抛错")
@@ -270,36 +270,69 @@ final class CheckInSyncTests: XCTestCase {
         wait(for: [posted], timeout: 1)
     }
 
-    // MARK: 家务 / 家人陪伴 来自善本的标签
+    // MARK: 善本、家务、家人陪伴 取自服务端
 
-    func testHouseworkAndFamilyTimeCountDeedsByTag() {
-        let day = date(20, 10)
-        func stamp(_ n: Int, _ tags: [String]?, sync: String? = "synced", at: Date? = nil) -> DeedCounter.Stamp {
-            DeedCounter.Stamp(
-                id: UUID(uuidString: "00000000-0000-0000-0000-00000000000\(n)")!,
-                occurredAt: at ?? day, sync: sync, tagIDs: tags
-            )
-        }
-        let counts = DeedCounter.counts([
-            stamp(1, [DeedCounter.houseworkTagID]),
-            stamp(2, [DeedCounter.houseworkTagID, DeedCounter.familyTimeTagID]),
-            stamp(3, [DeedCounter.familyTimeTagID], sync: "pendingDelete"),
-            stamp(4, nil),
-            stamp(5, [DeedCounter.houseworkTagID], at: date(19, 10)),
-        ], on: day)
-        XCTAssertEqual(counts, DeedCounter.DayCounts(total: 3, housework: 2, familyTime: 1))
-    }
-
-    func testPayloadFillsHouseworkAndFamilyTimeSlots() {
+    func testPayloadFillsDeedSlotsFromServerCounts() {
         let fields = CheckInPayload.build(
             userId: "u", day: PracticeDay(dayStart: date(20)), waitCount: 0, stage: .wide,
-            deedCount: 4, houseworkCount: 2, familyTimeCount: 1,
+            deeds: DeedDayCounts(total: 4, housework: 2, familyTime: 1),
             context: CheckInContext(templateId: "1", titles: ["善本", "家务", "家人陪伴"], existing: [:]),
             now: date(20, 9)
         )
         XCTAssertEqual(fields["value1"], "4")
         XCTAssertEqual(fields["value2"], "2")
         XCTAssertEqual(fields["value3"], "1")
+    }
+
+    /// 善本现在在服务端：取不到（没网、没登录、小组件里没有 token）就不动这三项，保留十年持志里已有的值，
+    /// 不能把学员在十年持志里填的、或者之前同步过的，写成 0。
+    func testUnknownDeedCountsKeepWhatIsAlreadyThere() {
+        let fields = CheckInPayload.build(
+            userId: "u", day: PracticeDay(dayStart: date(20)), waitCount: 0, stage: .wide,
+            deeds: nil,
+            context: CheckInContext(
+                templateId: "1", titles: ["善本", "家务", "家人陪伴"],
+                existing: ["value1": "5", "value2": "1"]
+            ),
+            now: date(20, 9)
+        )
+        XCTAssertEqual(fields["value1"], "5")
+        XCTAssertEqual(fields["value2"], "1")
+        XCTAssertEqual(fields["value3"], "0", "原来就没有的，按没记过写 0（和别的项一样）")
+    }
+
+    func testStoredSyncAsksTheInstalledSourceForTheDayCounts() async throws {
+        MockCheckInServer.routes = [
+            "/getById": #"{"templateId":"9"}"#,
+            "/getReportInfoByUserIdAndDate?date=2026-11-20&userId=u": #"{"templateId":"9","value1":"30"}"#,
+            "/getReportTemplateById": #"["静坐_分钟","宽两秒_次","善本_条","家务_条"]"#,
+        ]
+        let asked = LockedValue<[String]>([])
+        DeedCountsSource.install { day, account in
+            asked.update { $0.append("\(NoteCalendar.dayKey(day))/\(account)") }
+            return DeedDayCounts(total: 3, housework: 2)
+        }
+        defer { DeedCountsSource.install { _, _ in nil } }
+
+        let sent = try await CheckInSync.sync(day: date(20), now: date(20, 10), account: "u", remote: remote())
+        XCTAssertTrue(sent)
+        XCTAssertEqual(asked.value, ["2026-11-20/u"])
+        let body = try XCTUnwrap(MockCheckInServer.posted.first)
+        XCTAssertEqual(body["value3"], "3")
+        XCTAssertEqual(body["value4"], "2")
+    }
+
+    func testWithoutAnInstalledSourceTheDeedSlotsAreLeftAlone() async throws {
+        MockCheckInServer.routes = [
+            "/getById": #"{"templateId":"9"}"#,
+            "/getReportInfoByUserIdAndDate?date=2026-11-20&userId=u": #"{"templateId":"9","value3":"7"}"#,
+            "/getReportTemplateById": #"["静坐_分钟","宽两秒_次","善本_条"]"#,
+        ]
+        DeedCountsSource.install { _, _ in nil }
+        // 小组件里没有装来源（或取不到）：善本那一项仍是十年持志里原来的 7
+        let sent = try await CheckInSync.sync(day: date(20), now: date(20, 10), account: "u", remote: remote())
+        XCTAssertTrue(sent)
+        XCTAssertEqual(MockCheckInServer.posted.first?["value3"], "7")
     }
 
     func testDirtyDaysAreRememberedUntilSettled() {
@@ -376,4 +409,12 @@ final class MockCheckInServer: URLProtocol {
     }
 
     override func stopLoading() {}
+}
+
+private final class LockedValue<T>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: T
+    init(_ value: T) { stored = value }
+    var value: T { lock.lock(); defer { lock.unlock() }; return stored }
+    func update(_ change: (inout T) -> Void) { lock.lock(); change(&stored); lock.unlock() }
 }

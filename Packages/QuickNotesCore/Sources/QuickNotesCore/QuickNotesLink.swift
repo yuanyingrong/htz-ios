@@ -4,7 +4,7 @@ import Foundation
 ///
 /// 形如 `htznext://quicknotes/deed`。链接只负责「去哪一页」，不带任何账号或记录内容。
 public enum QuickNotesLink: String, CaseIterable, Equatable, Sendable {
-    /// 善本（页面顶部就是记一笔的编辑器）。
+    /// 善本（H5 行事历页）。小组件已经不用了，保留给通知点开、旧链接用。
     case deed
     /// 养气功课。
     case practice
