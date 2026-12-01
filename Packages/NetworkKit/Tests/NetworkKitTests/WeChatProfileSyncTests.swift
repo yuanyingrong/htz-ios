@@ -18,4 +18,11 @@ final class WeChatProfileSyncTests: XCTestCase {
         XCTAssertEqual(params["unionid"] as? String, "u1")
         XCTAssertEqual(params["sex"] as? String, "2")
     }
+
+    func testWeChatLoginDoesNotOverwriteAnExistingAvatar() {
+        XCTAssertTrue(LibraryAPI.shouldWriteWeChatAvatar(serverAvatar: "", wechatAvatar: "https://thirdwx.qlogo.cn/a/1"))
+        XCTAssertFalse(LibraryAPI.shouldWriteWeChatAvatar(serverAvatar: "https://thirdwx.qlogo.cn/a/0", wechatAvatar: "https://thirdwx.qlogo.cn/a/1"))
+        XCTAssertFalse(LibraryAPI.shouldWriteWeChatAvatar(serverAvatar: "https://cdn.example/me.png", wechatAvatar: "https://thirdwx.qlogo.cn/a/1"))
+        XCTAssertFalse(LibraryAPI.shouldWriteWeChatAvatar(serverAvatar: "", wechatAvatar: ""))
+    }
 }

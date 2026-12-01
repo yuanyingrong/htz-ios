@@ -1,5 +1,7 @@
 ## ADDED Requirements
 
+> 工作区变更 `openspec/changes/quick-notes/`（未归档，2026-11-11）在「日课」或「每日打卡」任一开关打开时增加第 4 个 Tab「日课」。实现以该变更为准。下面的三个 Tab 是变更前的合同。
+
 ### Requirement: SwiftUI @main Entry Point
 The application SHALL use the modern Swift `@main` entry point with a struct conforming to the `App` protocol.
 
@@ -23,6 +25,14 @@ The app SHALL show three tabs named 首页, 专辑, and 我的, and host the now
 - **WHEN** the user selects a tab
 - **THEN** the app SHALL show the home, album list, or profile feature for that tab
 - **AND** the now-playing bar SHALL stay visible when a track is loaded.
+
+### Requirement: Tab Bar Lives On The Tab Root
+The custom tab bar SHALL be drawn on each tab's NavigationStack root (`htzTabRoot`). Pushed pages SHALL cover it. The app shell SHALL NOT hide and show the bar as a separate overlay.
+
+#### Scenario: Return from a subpage
+- **WHEN** the user pops a pushed page
+- **THEN** the tab bar SHALL already be part of the revealed root (icons and titles present)
+- **AND** it SHALL NOT blank, fade in, or slide back independently.
 
 ### Requirement: Now Playing Opens Full Player
 The now-playing bar SHALL open the full-screen player.

@@ -206,9 +206,9 @@ struct Avatar: View {
     let size: CGFloat
 
     var body: some View {
-        AsyncImage(url: URL(string: url)) { phase in
-            if case let .success(image) = phase {
-                image.resizable().scaledToFill()
+        Group {
+            if let imageURL = URL(string: url), !url.isEmpty {
+                HTZRemoteImage(imageURL, radius: size / 2)
             } else {
                 Image(systemName: "person.crop.circle.fill")
                     .resizable()

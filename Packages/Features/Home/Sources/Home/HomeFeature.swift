@@ -1,5 +1,6 @@
 import Foundation
 import ComposableArchitecture
+import DesignSystem
 import NetworkKit
 import PlayerFeature
 
@@ -17,9 +18,7 @@ public struct HomeFeature {
         public var albums: [Album] = []
         public var recentHistories: [ListenHistoryItem] = []
         public var historyCovers: [String: String] = [:]
-        public var checkIn = HomeStats.checkIn(dates: [])
         public var study = HomeStats.study(durations: [:], completed: 0)
-        @Shared(.checkInEnabled) public var isCheckInEnabled = false
         public var isLoading = false
         public var errorMessage: String?
         public var toast: String?
@@ -36,7 +35,6 @@ public struct HomeFeature {
         case albumsLoaded([Album])
         case albumsFailed
         case historiesLoaded([ListenHistoryItem], covers: [String: String])
-        case statsLoaded(HomeStats.CheckIn, HomeStats.Study)
         case historyChanged
         case refreshStudy
         case refreshStudyLocal
@@ -81,6 +79,7 @@ public struct HomeFeature {
             case let .albumsLoaded(albums):
                 state.isLoading = false
                 state.albums = albums
+                HTZImageCache.prefetch(albums.compactMap { $0.imageUrl.flatMap(URL.init(string:)) })
                 let ids = albums.map(\.id)
                 return .run { [library] _ in
                     await library.prefetchItems(ids)
@@ -94,6 +93,7 @@ public struct HomeFeature {
             case let .historiesLoaded(items, covers):
                 state.recentHistories = items
                 state.historyCovers.merge(covers) { _, new in new }
+                CoverLookup.prefetch(signed: covers, fallbacks: items.map(\.cover))
                 return .none
 
             case .refreshStudyLocal:
@@ -108,11 +108,6 @@ public struct HomeFeature {
                 }
 
             case let .studyLoaded(study):
-                state.study = study
-                return .none
-
-            case let .statsLoaded(checkIn, study):
-                state.checkIn = checkIn
                 state.study = study
                 return .none
 
@@ -191,8 +186,7 @@ public struct HomeFeature {
         .merge(
             loadRecentHistories(),
             .run { send in
-                let stats = await HomeStats.load(unionid: AuthManager.shared.unionid ?? "", library: library)
-                await send(.statsLoaded(stats.0, stats.1))
+                await send(.studyLoaded(await HomeStats.loadStudy(unionid: AuthManager.shared.unionid ?? "", library: library)))
             }
         )
     }
@@ -271,6 +265,7 @@ public struct AlbumsFeature {
             case let .albumsLoaded(albums):
                 state.isLoading = false
                 state.albums = albums
+                HTZImageCache.prefetch(albums.compactMap { $0.imageUrl.flatMap(URL.init(string:)) })
                 let ids = albums.map(\.id)
                 return .run { [library] _ in
                     await library.prefetchItems(ids)

@@ -1,0 +1,185 @@
+import XCTest
+@testable import QuickNotes
+import QuickNotesCore
+
+final class AlarmSchedulerTests: XCTestCase {
+    private var calendar: Calendar {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+        c.firstWeekday = 1
+        return c
+    }
+
+    /// 2026-11-11 is a Wednesday.
+    private func date(_ day: Int, _ hour: Int, _ minute: Int = 0) -> Date {
+        calendar.date(from: DateComponents(year: 2026, month: 11, day: day, hour: hour, minute: minute))!
+    }
+
+    private func alarm(
+        interval: Int = 60,
+        windows: [(Int, Int)] = [(9 * 60, 11 * 60)],
+        weekdays: Set<Int> = Set(1...7)
+    ) -> Alarm {
+        Alarm(
+            name: "测试",
+            intervalMinutes: interval,
+            windows: windows.map { AlarmWindow(startMinutes: $0.0, endMinutes: $0.1) },
+            weekdays: weekdays
+        )
+    }
+
+    func testTimesRunFromWindowStartToEndInclusive() {
+        XCTAssertEqual(alarm(interval: 60, windows: [(9 * 60, 11 * 60)]).dailyMinutes, [540, 600, 660])
+        XCTAssertEqual(alarm(interval: 30, windows: [(9 * 60, 10 * 60)]).dailyMinutes, [540, 570, 600])
+        // The end is not reached exactly: the last ring is the last one that fits.
+        XCTAssertEqual(alarm(interval: 120, windows: [(9 * 60, 12 * 60)]).dailyMinutes, [540, 660])
+        XCTAssertEqual(alarm(interval: 5, windows: [(600, 600)]).dailyMinutes, [600])
+    }
+
+    func testWindowsMergeWithoutDuplicates() {
+        let a = alarm(interval: 60, windows: [(9 * 60, 10 * 60), (10 * 60, 11 * 60), (20 * 60, 21 * 60)])
+        XCTAssertEqual(a.dailyMinutes, [540, 600, 660, 1200, 1260])
+    }
+
+    func testNeverCrossesMidnight() {
+        let a = alarm(interval: 60, windows: [(22 * 60, 23 * 60 + 59)])
+        XCTAssertEqual(a.dailyMinutes, [1320, 1380])
+        XCTAssertTrue(a.dailyMinutes.allSatisfy { $0 < 1440 })
+        XCTAssertFalse(AlarmWindow(startMinutes: 23 * 60, endMinutes: 60).isValid)
+    }
+
+    func testOnlyFutureTimesAreScheduled() {
+        let a = alarm(interval: 60, windows: [(9 * 60, 11 * 60)])
+        let fires = AlarmScheduler.fires(for: a, after: date(11, 9, 30), limit: 3, calendar: calendar)
+        XCTAssertEqual(fires, [date(11, 10), date(11, 11), date(12, 9)])
+        // Exactly on a ring time: that one has already gone.
+        XCTAssertEqual(AlarmScheduler.fires(for: a, after: date(11, 10), limit: 1, calendar: calendar), [date(11, 11)])
+    }
+
+    func testWeekdaysAreRespected() {
+        // Monday (2) and Friday (6) only. 2026-11-11 is Wednesday.
+        let a = alarm(windows: [(9 * 60, 9 * 60)], weekdays: [2, 6])
+        let fires = AlarmScheduler.fires(for: a, after: date(11, 0), limit: 3, calendar: calendar)
+        XCTAssertEqual(fires, [date(13, 9), date(16, 9), date(20, 9)])
+    }
+
+    func testOffOrInvalidAlarmsNeverRing() {
+        var off = alarm()
+        off.isOn = false
+        XCTAssertTrue(AlarmScheduler.fires(for: off, after: date(11, 0), calendar: calendar).isEmpty)
+        var noDays = alarm()
+        noDays.weekdays = []
+        XCTAssertTrue(AlarmScheduler.fires(for: noDays, after: date(11, 0), calendar: calendar).isEmpty)
+    }
+
+    func testPlanInterleavesAlarmsInTimeOrder() {
+        var a = alarm(interval: 60, windows: [(9 * 60, 10 * 60)])
+        a.name = "A"
+        var b = alarm(interval: 60, windows: [(9 * 60 + 30, 10 * 60 + 30)])
+        b.name = "B"
+        let plan = AlarmScheduler.plan(alarms: [a, b], now: date(11, 8), budget: 4, calendar: calendar)
+        XCTAssertEqual(plan.fires.map(\.alarm.name), ["A", "B", "A", "B"])
+        XCTAssertEqual(plan.fires.map(\.date), [date(11, 9), date(11, 9, 30), date(11, 10), date(11, 10, 30)])
+        XCTAssertEqual(plan.truncatedAfter, date(11, 10, 30))
+    }
+
+    func testPlanStaysWithinTheBudgetAndSaysWhenItCutOff() {
+        // 5-minute rings all day: far more than fits.
+        let busy = alarm(interval: 5, windows: [(8 * 60, 21 * 60)])
+        let plan = AlarmScheduler.plan(alarms: [busy], now: date(11, 0), calendar: calendar)
+        XCTAssertEqual(plan.fires.count, AlarmScheduler.pendingBudget)
+        XCTAssertNotNil(plan.truncatedAfter)
+        XCTAssertEqual(plan.truncatedAfter, plan.fires.last?.date)
+        // Time ordered.
+        XCTAssertEqual(plan.fires.map(\.date), plan.fires.map(\.date).sorted())
+    }
+
+    func testPlanFitsEverythingForALightAlarm() {
+        let light = alarm(interval: 60, windows: [(9 * 60, 11 * 60)])
+        let plan = AlarmScheduler.plan(alarms: [light], now: date(11, 0), calendar: calendar)
+        // 3 a day over the look-ahead window, well inside the budget.
+        XCTAssertEqual(plan.fires.count, 3 * AlarmScheduler.lookAheadDays)
+        XCTAssertNil(plan.truncatedAfter)
+    }
+
+    func testAlarmValidationAndLimits() {
+        XCTAssertTrue(alarm().isValid)
+        var a = alarm()
+        a.name = "   "
+        XCTAssertFalse(a.isValid)
+        a = alarm(interval: 15)
+        XCTAssertFalse(a.isValid, "only 5, 10, 30, 60, 120 minutes")
+        a = alarm()
+        a.windows = (0..<6).map { AlarmWindow(startMinutes: $0 * 60, endMinutes: $0 * 60) }
+        XCTAssertFalse(a.isValid, "at most 5 windows")
+        a.windows = []
+        XCTAssertFalse(a.isValid)
+        XCTAssertEqual(AlarmLimits.maxAlarms, 9)
+        XCTAssertEqual(AlarmLimits.intervals, [5, 10, 30, 60, 120])
+    }
+
+    func testRingNeverLongerThanTheTone() {
+        var a = alarm()
+        XCTAssertEqual(a.effectiveRingSeconds, 2)
+        a.ringSeconds = 30
+        XCTAssertEqual(a.effectiveRingSeconds, AlarmLimits.toneSeconds)
+    }
+
+    func testVolumeMapsToTheNearestLoudnessFile() {
+        XCTAssertEqual(AlarmLoudness(volume: 0.1), .soft)
+        XCTAssertEqual(AlarmLoudness(volume: 0.5), .medium)
+        XCTAssertEqual(AlarmLoudness(volume: 1.0), .loud)
+        XCTAssertEqual(AlarmTone.bowl.fileName(.medium), "alarm_bowl_medium.caf")
+    }
+
+    func testDescriptions() {
+        let a = alarm(interval: 120, windows: [(9 * 60, 11 * 60), (14 * 60, 14 * 60)], weekdays: [2, 3, 4, 5, 6])
+        XCTAssertEqual(a.weekdaysText, "周一、二、三、四、五")
+        XCTAssertEqual(a.windowsText, "09:00–11:00、14:00")
+        XCTAssertEqual(a.intervalText, "每 2 小时")
+        XCTAssertEqual(alarm(interval: 5).intervalText, "每 5 分钟")
+        XCTAssertEqual(alarm().weekdaysText, "每天")
+    }
+
+    func testAlarmAudioRoundTripAndNotificationPayload() throws {
+        let audio = AlarmAudio(
+            albumId: "alb-1",
+            albumTitle: "张庆祥讲中庸",
+            itemId: "ep-1",
+            itemTitle: "第 1 讲"
+        )
+        var a = alarm()
+        a.audio = audio
+        let data = try JSONEncoder().encode(a)
+        let decoded = try JSONDecoder().decode(Alarm.self, from: data)
+        XCTAssertEqual(decoded.audio, audio)
+
+        let req = AlarmNotifier.makeRequest(for: AlarmScheduler.Fire(alarm: a, date: Date()))
+        XCTAssertTrue(req.content.body.contains("第 1 讲"))
+        let parsed = AlarmRinger.audio(from: req.content.userInfo)
+        XCTAssertEqual(parsed, audio)
+    }
+}
+
+import AVFoundation
+
+final class AlarmToneFilesTests: XCTestCase {
+    /// Every tone has its three loudness files in the bundle, each exactly the 2-second ring length.
+    func testBundledTonesExistAndAreTwoSecondsLong() throws {
+        for tone in AlarmTone.allCases {
+            for loudness in AlarmLoudness.allCases {
+                let name = tone.fileName(loudness)
+                let url = try XCTUnwrap(AlarmTones.bundledFiles().first { $0.lastPathComponent == name }, "missing \(name)")
+                let player = try AVAudioPlayer(contentsOf: url)
+                XCTAssertEqual(player.duration, AlarmLimits.toneSeconds, accuracy: 0.05, name)
+            }
+            XCTAssertNotNil(AlarmTones.url(for: tone))
+        }
+    }
+
+    func testRingSecondsNeverExceedTheToneFiles() throws {
+        let url = try XCTUnwrap(AlarmTones.url(for: .bell))
+        let player = try AVAudioPlayer(contentsOf: url)
+        XCTAssertLessThanOrEqual(Alarm(name: "x").effectiveRingSeconds, player.duration)
+    }
+}

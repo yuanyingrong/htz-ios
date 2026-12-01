@@ -120,6 +120,7 @@ public struct DownloadsFeature {
             case let .recordsUpdated(records):
                 state.records = records
                 state.selection = state.selection.intersection(records.map(\.id))
+                HTZImageCache.prefetch(records.compactMap { $0.imageURL.flatMap(URL.init(string:)) })
                 return .none
 
             case let .play(record):

@@ -19,7 +19,7 @@ final class PhoneLoginFeatureTests: XCTestCase {
         }
         await store.receive(\.failed) {
             $0.isSubmitting = false
-            $0.message = "该手机号尚未绑定账号，请先使用微信登录，并在「我的 - 个人信息」中绑定手机号"
+            $0.message = "该手机号尚未绑定账号，请先使用微信或苹果账号登录，并在「我的 - 个人信息」中绑定手机号"
         }
     }
 

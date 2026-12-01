@@ -1,6 +1,11 @@
 import SwiftUI
 import UIKit
 
+public enum HTZMetric {
+    /// Height of the custom tab bar's icons and labels, not counting the home indicator.
+    public static let tabBarHeight: CGFloat = 58
+}
+
 /// Palette shared with the Android app (`res/values/colors.xml`). The app has no dark theme.
 public enum HTZColor {
     public static let page = Color(hex: 0xF4F4F4)
@@ -368,7 +373,10 @@ public struct HTZRemoteImage: View {
                 image = cached
                 return
             }
-            image = await HTZImageCache.image(for: url)
+            // Keep the current bitmap while a signed URL for the same cover loads.
+            if let loaded = await HTZImageCache.image(for: url) {
+                image = loaded
+            }
         }
     }
 }
@@ -432,10 +440,28 @@ public extension View {
         modifier(HTZToast(message: message))
     }
 
-    /// Android-style page chrome: grey background and a light inline navigation bar.
-    /// Title weight/color come from `HTZNavigationChrome.apply()` — a principal `ToolbarItem`
-    /// remounts during push and was making the title and bar buttons jitter/flash gray.
+    /// Tab root chrome: page background plus the bottom tab bar from the app shell.
+    /// The bar lives on this root, so a pushed destination covers it and a pop
+    /// reveals it with the root — it is not hidden and shown as a separate layer.
+    func htzTabRoot() -> some View {
+        modifier(HTZTabRootModifier())
+    }
+
+    /// Android-style page chrome: grey background, a white title bar with a back button, and an
+    /// optional trailing item. The bar is part of the page (the system navigation bar is hidden):
+    /// UIKit animates its own bar with a different curve than the page, so during a push the
+    /// title and back button finished sliding a few frames before the content did, which read as
+    /// a wobble of the title row only. Content and bar now move as one view.
     func htzPage(_ title: String? = nil) -> some View {
+        htzPage(title) { EmptyView() }
+    }
+
+    func htzPage<Trailing: View>(_ title: String? = nil, @ViewBuilder trailing: () -> Trailing) -> some View {
+        modifier(HTZPageModifier(title: title ?? "", trailing: trailing()))
+    }
+
+    /// The system navigation bar variant, for pages that need it (`.searchable` lives in the bar).
+    func htzSystemPage(_ title: String? = nil) -> some View {
         self
             .background(HTZColor.page.ignoresSafeArea())
             .navigationTitle(title ?? "")
@@ -449,6 +475,148 @@ public extension View {
     func htzNavTitle(_ title: String) -> some View {
         navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
+    }
+
+    /// iPad（regular 宽度）下限制内容最大宽度并水平居中；iPhone 或窄分屏下保持满宽不变。
+    func htzReadableWidth(_ maxWidth: CGFloat = 720) -> some View {
+        modifier(HTZReadableWidthModifier(maxWidth: maxWidth))
+    }
+}
+
+private struct HTZReadableWidthModifier: ViewModifier {
+    let maxWidth: CGFloat
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    func body(content: Content) -> some View {
+        if horizontalSizeClass == .regular {
+            content
+                .frame(maxWidth: maxWidth)
+                .frame(maxWidth: .infinity)
+        } else {
+            content
+        }
+    }
+}
+
+private struct HTZPageModifier<Trailing: View>: ViewModifier {
+    let title: String
+    let trailing: Trailing
+    @Environment(\.dismiss) private var dismiss
+
+    func body(content: Content) -> some View {
+        VStack(spacing: 0) {
+            HTZPageBar(title: title, trailing: trailing) { dismiss() }
+            content
+                .htzReadableWidth(720)
+        }
+        .background(HTZColor.page.ignoresSafeArea())
+        .background(HTZSwipeBackEnabler())
+        .toolbar(.hidden, for: .navigationBar)
+        .modifier(HTZSubpageMarker())
+    }
+}
+
+/// With the system bar hidden, UIKit's edge-swipe-to-go-back stops working; this keeps it alive.
+private struct HTZSwipeBackEnabler: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> Host { Host() }
+    func updateUIViewController(_ controller: Host, context: Context) {}
+
+    final class Host: UIViewController {
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            attach()
+        }
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            attach()
+        }
+
+        private func attach() {
+            guard let pop = navigationController?.interactivePopGestureRecognizer else { return }
+            pop.isEnabled = true
+            if pop.delegate !== HTZPopGestureDelegate.shared {
+                pop.delegate = HTZPopGestureDelegate.shared
+            }
+        }
+    }
+}
+
+private final class HTZPopGestureDelegate: NSObject, UIGestureRecognizerDelegate {
+    static let shared = HTZPopGestureDelegate()
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard let navigation = gestureRecognizer.view?.next as? UINavigationController else { return false }
+        // Not on the root page, and not while another push/pop is still animating.
+        return navigation.viewControllers.count > 1 && navigation.transitionCoordinator == nil
+    }
+}
+
+private struct HTZPageBar<Trailing: View>: View {
+    let title: String
+    let trailing: Trailing
+    let onBack: () -> Void
+
+    var body: some View {
+        ZStack {
+            Text(title)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundColor(HTZColor.navTitle)
+                .lineLimit(1)
+                .padding(.horizontal, 88)
+            HStack(spacing: 0) {
+                Button(action: onBack) {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundColor(HTZColor.title)
+                        .frame(width: 56, height: 44, alignment: .leading)
+                        .padding(.leading, 16)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("返回")
+                Spacer(minLength: 0)
+                HStack(spacing: 14) { trailing }
+                    .font(.system(size: 16))
+                    .foregroundColor(HTZColor.title)
+                    .padding(.trailing, 16)
+                    .frame(minHeight: 44)
+            }
+        }
+        .frame(height: 44)
+        .frame(maxWidth: .infinity)
+        .background(Color.white.ignoresSafeArea(edges: .top))
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(Color(white: 0.93)).frame(height: 1)
+        }
+    }
+}
+
+private struct HTZTabBarAccessoryKey: EnvironmentKey {
+    static let defaultValue: AnyView? = nil
+}
+
+extension EnvironmentValues {
+    /// The custom tab bar, drawn on each tab's NavigationStack root so destinations cover it.
+    public var htzTabBarAccessory: AnyView? {
+        get { self[HTZTabBarAccessoryKey.self] }
+        set { self[HTZTabBarAccessoryKey.self] = newValue }
+    }
+}
+
+private struct HTZTabRootModifier: ViewModifier {
+    @Environment(\.htzTabBarAccessory) private var accessory
+
+    func body(content: Content) -> some View {
+        VStack(spacing: 0) {
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if let accessory {
+                accessory
+                    .transaction { $0.animation = nil }
+            }
+        }
+        .background(HTZColor.page.ignoresSafeArea())
     }
 }
 
@@ -513,18 +681,45 @@ public final class HTZChrome: ObservableObject {
 }
 
 private struct HTZSubpageMarker: ViewModifier {
-    @State private var id = UUID()
+    @State private var ticket = SubpageTicket()
 
     func body(content: Content) -> some View {
         content
             .onAppear {
                 // Defer past the push transition so RootView/tab chrome does not refresh mid-animation
                 // (that refresh was flashing the nav title and trailing buttons gray).
-                let marker = id
+                let ticket = ticket
+                let generation = ticket.arm()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                    HTZChrome.shared.appear(marker)
+                    // The check-in page swaps a loader for the web view before this fires, and a
+                    // quick pop does the same. Counting that departed page again left the tab bar hidden.
+                    guard ticket.isCurrent(generation) else { return }
+                    HTZChrome.shared.appear(ticket.id)
                 }
             }
-            .onDisappear { HTZChrome.shared.disappear(id) }
+            .onDisappear {
+                ticket.disarm()
+                HTZChrome.shared.disappear(ticket.id)
+            }
+    }
+}
+
+/// One pushed page. `disarm` invalidates an in-flight appear so a page that has already
+/// left cannot be inserted into `HTZChrome` after the fact.
+private final class SubpageTicket {
+    let id = UUID()
+    private var generation = 0
+
+    func arm() -> Int {
+        generation += 1
+        return generation
+    }
+
+    func disarm() {
+        generation += 1
+    }
+
+    func isCurrent(_ generation: Int) -> Bool {
+        generation == self.generation
     }
 }

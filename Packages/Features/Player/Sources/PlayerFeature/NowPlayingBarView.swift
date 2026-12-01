@@ -78,13 +78,11 @@ public struct NowPlayingBarView: View {
     }
 
     private func artwork(_ url: URL?) -> some View {
-        AsyncImage(url: url) { image in
-            image.resizable().aspectRatio(contentMode: .fill)
-        } placeholder: {
-            RoundedRectangle(cornerRadius: 6).fill(Color.htzBackground.opacity(0.3))
-        }
+        // Not `AsyncImage`: it keeps no bitmap across view re-creation, so every return to a tab
+        // that shows the bar started from the placeholder. `HTZRemoteImage` paints from the shared
+        // cover cache on its first frame.
+        HTZRemoteImage(url, radius: 6)
         .frame(width: 40, height: 40)
-        .clipShape(RoundedRectangle(cornerRadius: 6))
         .contentShape(Rectangle())
         .onTapGesture { store.send(.openFullPlayer) }
     }
@@ -104,7 +102,11 @@ public struct FullPlayerView: View {
 
     public var body: some View {
         WithPerceptionTracking {
-            NavigationStack {
+            // The back button is plain content, not a `NavigationStack` toolbar item: the system bar
+            // button is re-created whenever this body re-evaluates (favorite / download state landing
+            // just after the page opens), and a tap that began on the old button was lost.
+            VStack(spacing: 0) {
+                topBar
                 VStack(spacing: 0) {
                     HStack(spacing: 10) {
                         chip("原文", selected: store.lyricKind == .original) {
@@ -138,19 +140,6 @@ public struct FullPlayerView: View {
                     controlPanel
                 }
                 .background(Color(white: 0.96))
-                .navigationTitle(store.currentItem?.title ?? "正在播放")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbarBackground(Color.white, for: .navigationBar)
-                .toolbarBackground(.visible, for: .navigationBar)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button {
-                            store.send(.closeFullPlayer)
-                        } label: {
-                            Image(systemName: "chevron.left")
-                        }
-                    }
-                }
                 .sheet(isPresented: $showList) {
                     PlaylistSheet(store: store)
                         .presentationDetents([.fraction(0.75), .large])
@@ -184,6 +173,39 @@ public struct FullPlayerView: View {
                 .onAppear { store.send(.fullPlayerAppeared) }
                 .onDisappear { store.send(.fullPlayerDisappeared) }
             }
+        }
+    }
+
+    /// White bar with the episode title and a back button whose touch area is a full 56×44 block.
+    private var topBar: some View {
+        ZStack {
+            Text(store.currentItem?.title ?? "正在播放")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundColor(Color(red: 34 / 255, green: 34 / 255, blue: 34 / 255))
+                .lineLimit(1)
+                .padding(.horizontal, 64)
+            HStack {
+                Button {
+                    store.send(.closeFullPlayer)
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundColor(PlayerPalette.title)
+                        .frame(width: 56, height: 44, alignment: .leading)
+                        .padding(.leading, 16)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("full-player-back")
+                .accessibilityLabel("返回")
+                Spacer()
+            }
+        }
+        .frame(height: 44)
+        .frame(maxWidth: .infinity)
+        .background(Color.white.ignoresSafeArea(edges: .top))
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(Color(white: 0.93)).frame(height: 1)
         }
     }
 
@@ -676,13 +698,8 @@ private struct PlaylistRow: View {
 
     private var cover: some View {
         ZStack {
-            AsyncImage(url: track.imageUrl) { image in
-                image.resizable().aspectRatio(contentMode: .fill)
-            } placeholder: {
-                Color(red: 236 / 255, green: 225 / 255, blue: 211 / 255)
-            }
-            .frame(width: 40, height: 40)
-            .clipped()
+            HTZRemoteImage(track.imageUrl, radius: 5)
+                .frame(width: 40, height: 40)
             Color.black.opacity(0.2)
             if isCurrent {
                 Image(systemName: "waveform")

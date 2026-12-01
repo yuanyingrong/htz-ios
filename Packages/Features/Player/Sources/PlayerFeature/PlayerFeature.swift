@@ -1,5 +1,6 @@
 import Foundation
 import ComposableArchitecture
+import DesignSystem
 import HTZAudio
 import NetworkKit
 import SwiftUI
@@ -120,6 +121,7 @@ public struct PlayerFeature {
             switch action {
             case let .playQueue(tracks, startIndex, startPosition):
                 state.queue = tracks
+                HTZImageCache.prefetch(tracks.compactMap(\.imageUrl))
                 state.isQueueDescending = false
                 state.index = min(max(0, startIndex), max(tracks.count - 1, 0))
                 state.showToast(nil)
@@ -265,7 +267,8 @@ public struct PlayerFeature {
                 state.error = newState.error
 
                 var effects: [Effect<Action>] = []
-                if studyTracker.tick(isPlaying: newState.isPlaying) == .due {
+                let albumName = newState.currentItem?.artist ?? state.currentItem?.artist
+                if studyTracker.tick(isPlaying: newState.isPlaying, albumName: albumName) == .due {
                     effects.append(reportStudyDuration())
                 }
                 // A saved position within the last 15s is a leftover of a cut-off stream (Android does the same):
@@ -491,6 +494,7 @@ public struct PlayerFeature {
                 return .none
 
             case .playlistAppeared:
+                HTZImageCache.prefetch(state.queue.compactMap(\.imageUrl))
                 return .merge(
                     .run { send in
                         let favorites = (try? await library.favorites()) ?? []

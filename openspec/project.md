@@ -22,14 +22,14 @@ This project aims to refactor the "黄庭禅" (HTZ) iOS application from a legac
 - **Primary Language**: Swift 5.9+
 - **State Management**: The Composable Architecture (TCA) v1.10+
 - **Reactive Framework**: Combine (Native)
-- **Dependency Management**: CocoaPods (External) + SPM (Internal Modules)
+- **Dependency Management**: HTZNext uses SPM (`Packages/`). The legacy `htz/` app uses CocoaPods. HTZNext does not link `htz/Pods`.
 - **Networking**: Moya + Codable
-- **Persistence**: Core Data (Wrapped)
+- **Persistence**: The legacy app uses Core Data. HTZNext has no Core Data stack. 日课 records are per-account JSON in App Group `group.cn.org.htz.next.HTZNext` (see the open `quick-notes` change).
 
 ## 4. Non-Negotiable Capabilities (Preservation)
 - **Audio Integrity**: Background playback, queue advance, seek/rate, and signed-URL streaming must stay reliable; do not regress offline local-file play.
-- **Social Integration**: WeChat/QQ/Weibo login and sharing must remain fully functional.
-- **Push Notifications**: JPush integration must be preserved.
+- **Social Integration**: The legacy app keeps WeChat, QQ, and Weibo login and sharing. HTZNext sharing uses the vendored WeChat SDK at `HTZNext/Vendor/WechatOpenSDK`. QQ and Weibo are not in the HTZNext target.
+- **Push Notifications**: JPush stays in the legacy app. HTZNext does not link JPush. 日课 reminders are local notifications.
 - **Offline Access**: Download and cache management must not be broken during migration.
 
 ## 5. Definition of Done (DoD)

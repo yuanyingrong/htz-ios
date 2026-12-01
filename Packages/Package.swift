@@ -13,6 +13,8 @@ let package = Package(
         .library(name: "Home", targets: ["Home"]),
         .library(name: "PlayerFeature", targets: ["PlayerFeature"]),
         .library(name: "AuthFeature", targets: ["AuthFeature"]),
+        .library(name: "QuickNotesCore", targets: ["QuickNotesCore"]),
+        .library(name: "QuickNotes", targets: ["QuickNotes"]),
     ],
     dependencies: [
         .package(url: "https://github.com/pointfreeco/swift-composable-architecture", from: "1.10.0"),
@@ -56,6 +58,7 @@ let package = Package(
                 "DesignSystem",
                 "HTZAudio",
                 "PlayerFeature", // Add PlayerFeature dependency
+                "QuickNotesCore", // 系统设置里的「同步到十年持志」开关存在 App Group（小组件也读）
                 .product(name: "ComposableArchitecture", package: "swift-composable-architecture"),
             ],
             path: "Features/Home/Sources/Home"
@@ -83,6 +86,32 @@ let package = Package(
             name: "AuthTests",
             dependencies: ["AuthFeature"],
             path: "Features/Auth/Tests/AuthTests"
+        ),
+        .target(
+            name: "QuickNotesCore",
+            dependencies: [],
+            path: "QuickNotesCore/Sources/QuickNotesCore"
+        ),
+        .testTarget(
+            name: "QuickNotesCoreTests",
+            dependencies: ["QuickNotesCore"],
+            path: "QuickNotesCore/Tests/QuickNotesCoreTests"
+        ),
+        .target(
+            name: "QuickNotes",
+            dependencies: [
+                "QuickNotesCore",
+                "NetworkKit",
+                "DesignSystem",
+                .product(name: "ComposableArchitecture", package: "swift-composable-architecture"),
+            ],
+            path: "Features/QuickNotes/Sources/QuickNotes",
+            resources: [.process("Resources")]
+        ),
+        .testTarget(
+            name: "QuickNotesTests",
+            dependencies: ["QuickNotes"],
+            path: "Features/QuickNotes/Tests/QuickNotesTests"
         ),
         .testTarget(
             name: "PlayerFeatureTests",

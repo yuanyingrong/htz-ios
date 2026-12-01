@@ -208,17 +208,17 @@ public enum LibraryAPI {
     /// row, so the newest plays are on the last pages: walk them all (rows are sorted client-side).
     private static func serverHistories() async throws -> [ListenHistoryItem] {
         let pageSize = 200
-        var records: [[String: Any]] = []
-        var seen = Set<String>()
-        for page in 0..<40 {
-            let data = try await request(.listenHistories(pageIndex: page, pageSize: pageSize))
-            let chunk = arrayPayload(try jsonObject(data))
-            let fresh = chunk.filter { seen.insert(string($0, "id")).inserted || string($0, "id").isEmpty }
-            if fresh.isEmpty { break }
-            records.append(contentsOf: fresh)
-            if chunk.count < pageSize { break }
-        }
-        let rows = records.map { row in
+        // Pages are requested a few at a time: the newest plays are on the last pages, so a
+        // one-by-one walk costs a round trip per 200 rows.
+        let records = try await HistoryPaging.fetchAll(
+            pageSize: pageSize,
+            id: { (row: HistoryRow) in string(row.json, "id") },
+            fetch: { page in
+                let data = try await request(.listenHistories(pageIndex: page, pageSize: pageSize))
+                return arrayPayload(try jsonObject(data)).map(HistoryRow.init)
+            }
+        ).map(\.json)
+        var rows = records.map { row in
             let itemId = string(row, "sutra_item_id", "sutraItemId")
             let serverId = string(row, "id")
             return ListenHistoryItem(
@@ -232,6 +232,9 @@ public enum LibraryAPI {
                 createdAt: epochSeconds(row, "created_at", "createdAt")
             )
         }.sortedNewestFirst()
+        // What an earlier launch already resolved is stored on the device; ask the network only
+        // for episodes it has never described.
+        rows = LocalHistory.shared.fillingGaps(in: rows)
         let missing = rows.filter { $0.title.isEmpty || $0.sutraName.isEmpty || $0.sutraId.isEmpty }
         guard !missing.isEmpty else { return rows }
         let directory = await ItemDirectory.shared.entries(for: missing.map { ($0.sutraItemId, $0.sutraId) })
@@ -244,6 +247,13 @@ public enum LibraryAPI {
             if row.cover.isEmpty { row.cover = entry.cover }
             return row
         }
+    }
+
+    /// The list as last seen on this device, plus plays not confirmed yet. Instant (no network),
+    /// shown while the server list is still loading.
+    public static func cachedHistories() -> [ListenHistoryItem] {
+        let local = LocalHistory.shared
+        return local.merged(with: local.cachedRows())
     }
 
     public static func deleteHistory(id: String) async throws {
@@ -323,8 +333,9 @@ public enum LibraryAPI {
         return profile
     }
 
-    /// Same as Android `WXEntryActivity`: first login creates the server record from WeChat's info;
-    /// an existing record only has a stale WeChat avatar refreshed (custom avatars are left alone).
+    /// First WeChat login creates the server record. Later logins (WeChat or phone) keep the
+    /// server avatar: a newer WeChat `qlogo` URL used to overwrite it, so the two login
+    /// methods showed different photos.
     public static func syncWeChatProfile(_ wx: WeChatLoginResponse?) async {
         guard let wx, let unionid = wx.unionid, !unionid.isEmpty else { return }
         WeChatProfileCache.save(nickname: wx.nickname ?? "", avatar: wx.headimgurl ?? "")
@@ -341,11 +352,15 @@ public enum LibraryAPI {
         }
         let serverAvatar = string(record, "headimgurl")
         let wxAvatar = wx.headimgurl ?? ""
-        guard !wxAvatar.isEmpty, serverAvatar.isEmpty || serverAvatar.contains("qlogo.cn"), serverAvatar != wxAvatar else { return }
+        guard shouldWriteWeChatAvatar(serverAvatar: serverAvatar, wechatAvatar: wxAvatar) else { return }
         record["headimgurl"] = wxAvatar
         record["sex"] = String(intValue(record, "sex"))
         record["note"] = (record["note"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "ios"
         _ = try? await request(.addUserInfo(parameters: record))
+    }
+
+    static func shouldWriteWeChatAvatar(serverAvatar: String, wechatAvatar: String) -> Bool {
+        !wechatAvatar.isEmpty && serverAvatar.isEmpty
     }
 
     static func userInfoParameters(_ wx: WeChatLoginResponse) -> [String: Any] {
@@ -401,6 +416,31 @@ public enum LibraryAPI {
         _ = try? await request(.putUserMobile(mobile: telephone))
     }
 
+    /// 登录后绑定手机号并统一账号：若该手机号已属于老账号，服务端会把当前登录身份挂到老账号并返回老账号信息。
+    public static func bindMobileUnified(telephone: String, code: String) async throws -> LoginModel {
+        try await AliyunSms.check(phone: telephone, code: code, fetchKeys: fetchAliyunKeys)
+        let existingUnionID = try? await unionid(forTelephone: telephone)
+        let response: APIResponse<LoginModel> = try await NetworkManager<HTZAPI>()
+            .request(.bindMobileUnified(mobile: telephone, existingUnionID: existingUnionID))
+            .eraseToAnyPublisher()
+            .async()
+        guard response.code == 200, let model = response.data else {
+            throw NetworkError.apiError(response.msg ?? "绑定失败，请稍后重试")
+        }
+        if let token = model.token, !token.isEmpty {
+            AuthManager.shared.token = token
+        }
+        if let uid = model.unionId, !uid.isEmpty {
+            AuthManager.shared.unionid = uid
+            if var record = (try? await request(.userInfo(unionid: uid))).flatMap({ try? jsonObject($0) }).map(objectPayload) {
+                record["telephone"] = telephone
+                if record["unionid"] == nil { record["unionid"] = uid }
+                _ = try? await request(.updateUserInfo(parameters: record))
+            }
+        }
+        return model
+    }
+
     private static func fetchAliyunKeys() async throws -> (String, String) {
         let data = try await request(.secureKey(appName: "htz-oss"))
         let payload = objectPayload(try jsonObject(data))
@@ -412,6 +452,25 @@ public enum LibraryAPI {
 
     /// Phone login: the number must already belong to a WeChat account.
     /// The SMS code is checked with Aliyun, then `login/unionid` issues the token.
+    /// 注销当前账号：服务端撤销苹果授权、删除个人资料和内容。失败时抛出可展示的错误，可以稍后重试。
+    public static func deleteAccount() async throws {
+        let data = try await request(.deleteAccount)
+        try ensureSuccess(data)
+    }
+
+    /// 学员在待注销的手机号登录里选择「撤销注销」后，把登录态写回本机（与正常手机号登录的收尾一致）。
+    public static func completePendingPhoneLogin(_ pending: PendingPhoneLogin) {
+        AuthManager.shared.unionid = pending.unionid
+        AuthManager.shared.token = pending.token
+        WeChatProfileCache.save(nickname: pending.nickname, avatar: pending.avatar)
+    }
+
+    /// 撤销注销申请（7 天等待期内）。调用前 `AuthManager.shared.token` 需为该账号的 token。
+    public static func cancelDeleteAccount() async throws {
+        let data = try await request(.cancelDeleteAccount)
+        try ensureSuccess(data)
+    }
+
     public static func loginWithPhone(telephone: String, code: String) async throws {
         let data = try await request(.userInfoByPhone(telephone: telephone))
         let user = objectPayload(try jsonObject(data))
@@ -431,10 +490,23 @@ public enum LibraryAPI {
             "privilege": [String]()
         ]
         let loginData = try await request(.loginWithUnionid(parameters: body))
-        let token = string(objectPayload(try jsonObject(loginData)), "token")
+        let loggedIn = objectPayload(try jsonObject(loginData))
+        let token = string(loggedIn, "token")
         guard !token.isEmpty else { throw NetworkError.apiError("登录失败，请稍后重试") }
+        // 账号已申请注销：先不写入 token，交给登录页让学员决定是否撤销注销（见 AuthFeature）。
+        let dueAt = Int64(intValue(loggedIn, "deletion_due_at"))
+        if dueAt > 0 {
+            throw PhoneLoginError.accountPendingDeletion(PendingPhoneLogin(
+                token: token,
+                unionid: unionid,
+                dueAt: dueAt,
+                nickname: string(user, "nickname"),
+                avatar: string(user, "headimgurl")
+            ))
+        }
         AuthManager.shared.unionid = unionid
         AuthManager.shared.token = token
+        WeChatProfileCache.save(nickname: string(user, "nickname"), avatar: string(user, "headimgurl"))
     }
 
     public static func submitFeedback(
@@ -682,8 +754,26 @@ public enum LibraryAPI {
     }
 }
 
+/// 手机号登录时账号已申请注销：带着还没写入本机的 token 交给上层决定。
+public struct PendingPhoneLogin: Equatable, Sendable {
+    public let token: String
+    public let unionid: String
+    public let dueAt: Int64
+    public let nickname: String
+    public let avatar: String
+
+    public init(token: String, unionid: String, dueAt: Int64, nickname: String, avatar: String) {
+        self.token = token
+        self.unionid = unionid
+        self.dueAt = dueAt
+        self.nickname = nickname
+        self.avatar = avatar
+    }
+}
+
 public enum PhoneLoginError: Error, Equatable {
     case notRegistered
+    case accountPendingDeletion(PendingPhoneLogin)
 }
 
 public enum AppInfo {
@@ -713,6 +803,11 @@ private final class CoverCache: @unchecked Sendable {
         defer { lock.unlock() }
         cache[sutraId] = (url, Date().addingTimeInterval(TimeInterval(max(60, expireSeconds - 60))))
     }
+}
+
+/// A server row as parsed JSON; only read after it has been produced, never mutated.
+private struct HistoryRow: @unchecked Sendable {
+    let json: [String: Any]
 }
 
 /// Episode titles and album names for records whose server row omits them

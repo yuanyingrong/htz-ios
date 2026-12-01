@@ -12,15 +12,25 @@ public struct HTZWebPage: View {
     private let content: HTZWebContent
     private let localStorage: [String: String]
     private let resetsSiteData: Bool
+    private let includesPageChrome: Bool
     @State private var progress: Double = 0
 
     /// `localStorage` is written before any page script runs; `resetsSiteData` wipes the site's
     /// cookies and storage first (used when the logged-in account changed).
-    public init(title: String, url: URL, localStorage: [String: String] = [:], resetsSiteData: Bool = false) {
+    /// `includesPageChrome` is false when the caller already applies `htzPage` around a view that
+    /// swaps its contents (the check-in page), so the subpage marker is not registered twice.
+    public init(
+        title: String,
+        url: URL,
+        localStorage: [String: String] = [:],
+        resetsSiteData: Bool = false,
+        includesPageChrome: Bool = true
+    ) {
         self.title = title
         self.content = .url(url)
         self.localStorage = localStorage
         self.resetsSiteData = resetsSiteData
+        self.includesPageChrome = includesPageChrome
     }
 
     public init(title: String, content: HTZWebContent) {
@@ -28,6 +38,7 @@ public struct HTZWebPage: View {
         self.content = content
         self.localStorage = [:]
         self.resetsSiteData = false
+        self.includesPageChrome = true
     }
 
     public var body: some View {
@@ -40,7 +51,20 @@ public struct HTZWebPage: View {
                 }
             }
             .ignoresSafeArea(edges: .bottom)
-            .htzPage(title)
+            .modifier(HTZOptionalPageChrome(title: title, enabled: includesPageChrome))
+    }
+}
+
+private struct HTZOptionalPageChrome: ViewModifier {
+    let title: String
+    let enabled: Bool
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.htzPage(title)
+        } else {
+            content
+        }
     }
 }
 

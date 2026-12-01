@@ -20,6 +20,7 @@ public struct LibraryClient: Sendable {
     public var deleteAllFavorites: @Sendable () async throws -> Void
 
     public var histories: @Sendable () async throws -> [ListenHistoryItem]
+    public var cachedHistories: @Sendable () -> [ListenHistoryItem] = { [] }
     public var deleteHistory: @Sendable (_ id: String) async throws -> Void
     public var deleteAllHistories: @Sendable () async throws -> Void
     public var reportHistory: @Sendable (_ itemId: String, _ position: Int) async -> Void
@@ -69,6 +70,7 @@ extension LibraryClient: DependencyKey {
         deleteFavorite: { try await LibraryAPI.deleteFavorite(serverId: $0) },
         deleteAllFavorites: { try await LibraryAPI.deleteAllFavorites() },
         histories: { try await LibraryAPI.histories() },
+        cachedHistories: { LibraryAPI.cachedHistories() },
         deleteHistory: { try await LibraryAPI.deleteHistory(id: $0) },
         deleteAllHistories: { try await LibraryAPI.deleteAllHistories() },
         reportHistory: { await LibraryAPI.reportHistory(itemId: $0, position: $1) },

@@ -22,7 +22,7 @@ public struct ProfileFeature {
     public struct State: Equatable {
         public var profile = UserProfile()
         public var unreadNotices = 0
-        @Shared(.checkInEnabled) public var isCheckInEnabled = false
+        public var study = HomeStats.study(durations: [:], completed: 0)
         public var path = StackState<Path.State>()
         public var didLogout = false
 
@@ -33,11 +33,13 @@ public struct ProfileFeature {
         case onAppear
         case profileLoaded(UserProfile)
         case unreadLoaded(Int)
+        case studyLoaded(HomeStats.Study)
         case headerTapped
         case favoritesTapped
         case historyTapped
         case downloadsTapped
         case notificationsTapped
+        case feedbackTapped
         case settingsTapped
         case logoutHandled
         case path(StackActionOf<Path>)
@@ -65,6 +67,9 @@ public struct ProfileFeature {
                     .run { send in
                         let notices = (try? await library.notifications()) ?? []
                         await send(.unreadLoaded(notices.filter { !$0.isRead }.count))
+                    },
+                    .run { send in
+                        await send(.studyLoaded(await HomeStats.loadStudy(unionid: AuthManager.shared.unionid ?? "", library: library)))
                     }
                 )
 
@@ -76,6 +81,14 @@ public struct ProfileFeature {
 
             case let .profileLoaded(profile):
                 state.profile = profile
+                return .none
+
+            case let .studyLoaded(study):
+                state.study = study
+                return .none
+
+            case .feedbackTapped:
+                state.path.append(.feedback(FeedbackFeature.State()))
                 return .none
 
             case let .unreadLoaded(count):
@@ -160,30 +173,26 @@ public struct ProfileView: View {
                 ScrollView {
                     VStack(spacing: 10) {
                         header
+                        studyStrip
                         VStack(spacing: 0) {
                             menu("heart", "我的收藏") { store.send(.favoritesTapped) }
                             HTZDivider(leading: 52)
                             menu("clock", "播放历史") { store.send(.historyTapped) }
                             HTZDivider(leading: 52)
                             menu("arrow.down.circle", "下载管理") { store.send(.downloadsTapped) }
-                            HTZDivider(leading: 52)
+                        }
+                        VStack(spacing: 0) {
                             menu("bell", "系统通知", dot: store.unreadNotices > 0) { store.send(.notificationsTapped) }
-                            if store.isCheckInEnabled {
-                                HTZDivider(leading: 52)
-                                NavigationLink {
-                                    CheckInPage(profile: store.profile)
-                                } label: {
-                                    HTZMenuRow(icon: "calendar", title: "每日打卡")
-                                }
-                                .buttonStyle(.plain)
-                            }
+                            HTZDivider(leading: 52)
+                            menu("text.bubble", "意见反馈") { store.send(.feedbackTapped) }
                             HTZDivider(leading: 52)
                             menu("gearshape", "系统设置") { store.send(.settingsTapped) }
                         }
+                        footer
                     }
                     .padding(.bottom, 120)
                 }
-                .background(HTZColor.page.ignoresSafeArea())
+                .htzTabRoot()
                 .toolbar(.hidden, for: .navigationBar)
                 .onAppear { store.send(.onAppear) }
                 .onChange(of: store.didLogout) { didLogout in
@@ -232,6 +241,35 @@ public struct ProfileView: View {
             .background(HTZColor.card)
         }
         .buttonStyle(.plain)
+    }
+
+    /// 学习概览: the three numbers a student looks for first, taken from the same study record as the home page.
+    private var studyStrip: some View {
+        let total = store.study.totalParts
+        return HStack(spacing: 0) {
+            StatNumber(value: total.0, unit: total.1, caption: "累计学习", tint: HTZColor.statsAccent)
+            Rectangle().fill(HTZColor.divider).frame(width: 0.5, height: 34)
+            StatNumber(value: "\(store.study.completedLessons)", unit: "课", caption: "完成课程", tint: HTZColor.title)
+            Rectangle().fill(HTZColor.divider).frame(width: 0.5, height: 34)
+            StatNumber(value: store.study.monthText, unit: "", caption: "本月学习", tint: HTZColor.title)
+        }
+        .padding(.vertical, 18)
+        .background(HTZColor.card)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var footer: some View {
+        VStack(spacing: 6) {
+            Text("黄庭书院")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundColor(HTZColor.secondary)
+            Text("回归内心 · 版本 \(AppInfo.version)")
+                .font(.system(size: 12))
+                .foregroundColor(HTZColor.hint)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 36)
+        .padding(.bottom, 8)
     }
 
     private func menu(_ icon: String, _ title: String, dot: Bool = false, action: @escaping () -> Void) -> some View {

@@ -118,13 +118,9 @@ struct NotificationsView: View {
                 }
             }
             .refreshable { store.send(.onAppear) }
-            .htzPage("系统通知")
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("全部已读") { store.send(.markAllRead) }
-                        .foregroundColor(HTZColor.title)
-                        .disabled(store.unreadIds.isEmpty)
-                }
+            .htzPage("系统通知") {
+                Button("全部已读") { store.send(.markAllRead) }
+                    .disabled(store.unreadIds.isEmpty)
             }
             .navigationDestination(isPresented: Binding(
                 get: { store.selected != nil },
