@@ -226,6 +226,21 @@ final class CheckInSyncTests: XCTestCase {
         XCTAssertTrue(MockCheckInServer.posted.isEmpty)
     }
 
+    func testFallsBackToUserTemplateWhenReportTemplateMissing() async throws {
+        MockCheckInServer.routes = [
+            "/getById": #"{"templateId":"2"}"#,
+            "/getReportInfoByUserIdAndDate": #"{"templateId":"99","value1":"1"}"#,
+            "/getReportTemplateById?id=2": #"["早睡_","早起_","静坐_分钟"]"#,
+            "/getAllDefaultTemplate2": #"["宽两秒_次"]"#,
+        ]
+        let sent = try await CheckInSync.sync(
+            day: PracticeDay(dayStart: date(20)), waitCount: 0, stage: .wide, deeds: nil,
+            now: date(20, 10), account: "u", remote: remote()
+        )
+        XCTAssertTrue(sent)
+        XCTAssertEqual(MockCheckInServer.posted.first?["templateId"], "2")
+    }
+
     func testFailedReportFetchNeverOverwrites() async {
         MockCheckInServer.routes = [:]
         MockCheckInServer.failAll = true
@@ -241,20 +256,22 @@ final class CheckInSyncTests: XCTestCase {
 
     // MARK: 开关与待发
 
-    func testSyncSwitchDefaultsOffAndRemembersPerAccount() {
+    func testSyncSwitchDefaultsOnAndRemembersPerAccount() {
         let account = "switch-\(UUID().uuidString)"
         let other = "switch-\(UUID().uuidString)"
-        XCTAssertFalse(CheckInSync.isEnabled(account: account), "没打开就什么都不同步")
-        CheckInSync.setEnabled(true, account: account)
-        XCTAssertTrue(CheckInSync.isEnabled(account: account))
-        XCTAssertFalse(CheckInSync.isEnabled(account: other))
+        XCTAssertTrue(CheckInSync.isEnabled(account: account), "没存过时默认开")
+        XCTAssertTrue(CheckInSync.isEnabled(account: other))
         CheckInSync.setEnabled(false, account: account)
         XCTAssertFalse(CheckInSync.isEnabled(account: account))
+        XCTAssertTrue(CheckInSync.isEnabled(account: other), "按账号记，关掉一个不影响另一个")
+        CheckInSync.setEnabled(true, account: account)
+        XCTAssertTrue(CheckInSync.isEnabled(account: account))
         XCTAssertFalse(CheckInSync.isEnabled(account: nil))
     }
 
     func testSwitchOffMeansNothingIsSentOrMarked() async throws {
         let account = "off-\(UUID().uuidString)"
+        CheckInSync.setEnabled(false, account: account)
         MockCheckInServer.routes = ["/getById": "{}"]
         let sent = try await CheckInSync.flush(now: date(20, 9), account: account, remote: remote())
         XCTAssertFalse(sent)
@@ -270,47 +287,42 @@ final class CheckInSyncTests: XCTestCase {
         wait(for: [posted], timeout: 1)
     }
 
-    // MARK: 善本、家务、家人陪伴 取自服务端
+    // MARK: 善本条数取自服务端
 
     func testPayloadFillsDeedSlotsFromServerCounts() {
         let fields = CheckInPayload.build(
             userId: "u", day: PracticeDay(dayStart: date(20)), waitCount: 0, stage: .wide,
-            deeds: DeedDayCounts(total: 4, housework: 2, familyTime: 1),
-            context: CheckInContext(templateId: "1", titles: ["善本", "家务", "家人陪伴"], existing: [:]),
+            deeds: DeedDayCounts(total: 4),
+            context: CheckInContext(templateId: "1", titles: ["善本"], existing: [:]),
             now: date(20, 9)
         )
         XCTAssertEqual(fields["value1"], "4")
-        XCTAssertEqual(fields["value2"], "2")
-        XCTAssertEqual(fields["value3"], "1")
     }
 
-    /// 善本现在在服务端：取不到（没网、没登录、小组件里没有 token）就不动这三项，保留十年持志里已有的值，
-    /// 不能把学员在十年持志里填的、或者之前同步过的，写成 0。
+    /// 善本现在在服务端：取不到（没网、没登录、小组件里没有 token）就不动「善本」这一项，保留十年持志里已有的值。
     func testUnknownDeedCountsKeepWhatIsAlreadyThere() {
         let fields = CheckInPayload.build(
             userId: "u", day: PracticeDay(dayStart: date(20)), waitCount: 0, stage: .wide,
             deeds: nil,
             context: CheckInContext(
-                templateId: "1", titles: ["善本", "家务", "家人陪伴"],
-                existing: ["value1": "5", "value2": "1"]
+                templateId: "1", titles: ["善本"],
+                existing: ["value1": "5"]
             ),
             now: date(20, 9)
         )
         XCTAssertEqual(fields["value1"], "5")
-        XCTAssertEqual(fields["value2"], "1")
-        XCTAssertEqual(fields["value3"], "0", "原来就没有的，按没记过写 0（和别的项一样）")
     }
 
     func testStoredSyncAsksTheInstalledSourceForTheDayCounts() async throws {
         MockCheckInServer.routes = [
             "/getById": #"{"templateId":"9"}"#,
             "/getReportInfoByUserIdAndDate?date=2026-11-20&userId=u": #"{"templateId":"9","value1":"30"}"#,
-            "/getReportTemplateById": #"["静坐_分钟","宽两秒_次","善本_条","家务_条"]"#,
+            "/getReportTemplateById": #"["静坐_分钟","宽两秒_次","善本_条"]"#,
         ]
         let asked = LockedValue<[String]>([])
         DeedCountsSource.install { day, account in
             asked.update { $0.append("\(NoteCalendar.dayKey(day))/\(account)") }
-            return DeedDayCounts(total: 3, housework: 2)
+            return DeedDayCounts(total: 3)
         }
         defer { DeedCountsSource.install { _, _ in nil } }
 
@@ -319,7 +331,6 @@ final class CheckInSyncTests: XCTestCase {
         XCTAssertEqual(asked.value, ["2026-11-20/u"])
         let body = try XCTUnwrap(MockCheckInServer.posted.first)
         XCTAssertEqual(body["value3"], "3")
-        XCTAssertEqual(body["value4"], "2")
     }
 
     func testWithoutAnInstalledSourceTheDeedSlotsAreLeftAlone() async throws {

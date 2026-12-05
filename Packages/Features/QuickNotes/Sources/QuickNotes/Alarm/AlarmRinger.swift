@@ -3,6 +3,7 @@ import AudioToolbox
 import DesignSystem
 import SwiftUI
 import UserNotifications
+import QuickNotesCore
 
 /// Rings an alarm while the app is open, at the alarm's own volume.
 ///
@@ -199,11 +200,17 @@ public extension QuickNotesApp {
     /// 用户点击通知打开 App 时调用，若闹钟关联了专辑音频则自动开始播放。
     @MainActor
     static func handleNotificationTap(userInfo: [AnyHashable: Any]) {
-        AlarmRinger.shared.handleNotificationTap(userInfo: userInfo)
+        if AlarmRinger.shared.handleNotificationTap(userInfo: userInfo) { return }
+        // 日课提醒（宽两秒的归零提醒等）带着 `htznext://quicknotes/…`，点开直接到对应页面。
+        if let text = userInfo["link"] as? String, let url = URL(string: text), QuickNotesLink(url: url) != nil {
+            UIApplication.shared.open(url)
+        }
     }
 
-    /// Refill the alarm notifications (app launch, coming back, an alarm just rang).
+    /// Refill the local notifications (app launch, coming back, an alarm or a reminder just fired):
+    /// the alarms, and 宽两秒's 归零提醒 (it depends on today's count, so it is re-planned every time).
     static func rescheduleAlarms() async {
         _ = await AlarmClient.liveValue.reschedule()
+        await WaitReminderNotifier.shared.reschedule()
     }
 }

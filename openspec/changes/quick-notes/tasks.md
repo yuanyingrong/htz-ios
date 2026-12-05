@@ -31,6 +31,8 @@
 - [x] 4.7 One course picture for all three stages; only step 4 is redrawn per stage (继续说话动作 / 做成人成己的事 / 做事情要大小先后). The source picture wrote 成人成已; redrawn as 成人成己.
 
 - [x] 4.8 Daily goal per stage (宽两秒 20, 成人成己 30, 大小先后 40): progress ring on the page, 今日 N / goal on the 日课 card, goal in the stage picker and practice page; calm wording (no "还差").
+- [x] 4.9 Conditional 宽两秒 zeroing reminders (`WaitReminderPlanner` / `WaitReminderNotifier`): default on; fixed 12:00 / 17:30 / 20:30; plan up to 4 days of one-shots; skip a day once the stage goal is met; copy checked by `WaitReminderTests` (no 还差 / countdown / today's tap count).
+- [ ] 4.10 Real-device check: permission prompt on first open, schedule / clear after reaching the goal (including widget / Control Center `WaitReminderCenter.clearToday()`).
 
 ## 4b. 宽两秒 widgets
 
@@ -60,7 +62,7 @@
 - [x] 4d.3 Repeat on a fixed interval of 5 / 10 / 30 / 60 / 120 minutes; up to 5 time windows a day, never crossing midnight; chosen weekdays.
 - [x] 4d.4 Each ring is 2 seconds (never longer than the tone) and can be closed at once from the banner.
 - [x] 4d.5 Rings in the background as a local notification titled with the alarm's name; while the app is open it rings itself at the alarm's volume.
-- [x] 4d.6 Scheduler keeps within the 64-notification limit (56 for alarms; the four 日课 reminders use 4 and the refill notice 1), refills on launch / coming back / an alarm going off / account change, and says in the list how far it has scheduled.
+- [x] 4d.6 Scheduler keeps within the 64-notification limit (`AlarmScheduler.pendingBudget` = 44 for alarms; 善本 / 观察表 / 养气功课 repeating reminders use 3, 宽两秒条件式归零提醒 up to 12, refill notice 1, margin 4), refills on launch / coming back / an alarm going off / account change, and says in the list how far it has scheduled.
 - [ ] 4d.7 Check on a real device: background tone loudness levels (轻 / 中 / 响), vibration, the silent switch, and Focus.
 - [ ] 4d.8 Tones from albums (blocked until the new 小鹅通 albums are connected): needs download, clip to ≤ 2 s, convert to caf into `Library/Sounds`.
 - [ ] 4d.9 Alarm summary on the lock screen / widget (not requested).
@@ -85,11 +87,10 @@
 
 ## 4g. 同步到十年持志
 
-- [x] 4g.1 One switch in 系统设置 ("同步到十年持志", off by default, kept per account in the App Group). Off means nothing is sent, including from the widgets.
+- [x] 4g.1 One switch in 系统设置 ("同步到十年持志", on by default, kept per account in the App Group). Off means nothing is sent, including from the widgets.
 - [x] 4g.2 宽两秒, 养气功课 and 善本 changes send `saveReportInfo` (`CheckInSync`, `CheckInSyncCenter`). The app batches for 1 second; the widget and Control Center button send right after recording. A day that fails to send stays in the App Group and is retried on the next return to the foreground.
 - [x] 4g.3 Each send saves the whole day, so it reads today's existing report first and changes only the fields it can compute. It stops, and does not guess, if today's report or the student's own template cannot be read.
 - [ ] 4g.4 Check on a real device against 十年持志 (8081): one report per day, existing template fields kept, 精气神长养 at 1 once 50 points are reached and 0 when a past day ends without them.
-- [ ] 4g.5 The 家务 and 家人陪伴 counts need the sutra tags `tag_scene_housework` / `tag_scene_family_time` deployed (`shanben_catalog.go`); until then those counts stay 0.
 
 ## 5. Later (need backend / decisions)
 

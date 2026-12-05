@@ -14,6 +14,10 @@ public struct WaitFeature {
         public var hasChosenStage = true
         public var isStagePickerPresented = false
         public var stats = NoteStats()
+        /// 本机点按条数（历史列表「共 N 次」）；`stats.total` 是打卡规则下的总次数。
+        public var entryCount = 0
+        /// 昨天为止的累计次数。今天没练到目标就会归零，页面上据此提示「累计还在」。
+        public var carried = 0
         public var canUndo = false
         /// 今天的心得体会，同步到十年持志的「心得体会」。
         public var note = ""
@@ -77,10 +81,17 @@ public struct WaitFeature {
                     state.hasChosenStage = false
                     state.isStagePickerPresented = true
                 }
+                let entries = store.all()
+                state.stats = WaitLogic.stats(entries, stage: state.stage, now: now)
+                state.carried = WaitLogic.carriedTotal(entries, stage: state.stage, now: now)
+                state.entryCount = entries.count
+                state.canUndo = WaitLogic.latestToday(entries, now: now) != nil
                 return .none
 
             case let .loaded(entries):
-                state.stats = WaitLogic.stats(entries, now: now)
+                state.stats = WaitLogic.stats(entries, stage: state.stage, now: now)
+                state.carried = WaitLogic.carriedTotal(entries, stage: state.stage, now: now)
+                state.entryCount = entries.count
                 state.canUndo = WaitLogic.latestToday(entries, now: now) != nil
                 return .none
 
@@ -93,6 +104,10 @@ public struct WaitFeature {
                 state.hasChosenStage = true
                 state.isStagePickerPresented = false
                 store.saveStage(stage)
+                let entries = store.all()
+                state.stats = WaitLogic.stats(entries, stage: stage, now: now)
+                state.carried = WaitLogic.carriedTotal(entries, stage: stage, now: now)
+                state.entryCount = entries.count
                 return .none
 
             case .pickerDismissed:
@@ -141,7 +156,10 @@ public struct WaitView: View {
                     plusButton
                     noteCard
                     guide
-                    ReminderSettingsView(store: store.scope(state: \.reminder, action: \.reminder))
+                    ReminderSettingsView(
+                        store: store.scope(state: \.reminder, action: \.reminder),
+                        subtitle: WaitReminderCopy.explanation
+                    )
                         .clipShape(RoundedRectangle(cornerRadius: HTZRadius.md, style: .continuous))
                     links
                 }
@@ -209,9 +227,15 @@ public struct WaitView: View {
                         .font(.system(size: 14))
                         .foregroundColor(HTZColor.secondary)
                 }
-                Text("累计 \(store.stats.total) 次")
+                Text("总 \(store.stats.total) 次")
                     .font(.system(size: 13))
                     .foregroundColor(HTZColor.hint)
+                // 累计还在、今天还没到目标：说清楚规则，不催、不倒数。
+                if !progress.isDone, store.carried > 0 {
+                    Text(WaitReminderCopy.carryHint(carried: store.carried, goal: progress.goal))
+                        .font(.system(size: 13))
+                        .foregroundColor(HTZColor.secondary)
+                }
             }
         }
         .frame(maxWidth: .infinity)
@@ -300,7 +324,7 @@ public struct WaitView: View {
     private var links: some View {
         VStack(spacing: 0) {
             Button { store.send(.historyTapped) } label: {
-                HTZMenuRow(icon: "clock", title: "历史记录", value: "共 \(store.stats.total) 次")
+                HTZMenuRow(icon: "clock", title: "历史记录", value: "共 \(store.entryCount) 次")
             }
             .buttonStyle(.plain)
             HTZDivider(leading: 52)
@@ -496,7 +520,8 @@ public struct WaitHistoryFeature {
                 return .send(.loaded(store.all()))
             case let .loaded(entries):
                 state.entries = entries.sorted { $0.occurredAt > $1.occurredAt }
-                state.stats = WaitLogic.stats(entries, now: now)
+                let stage = store.stage() ?? .wide
+                state.stats = WaitLogic.stats(entries, stage: stage, now: now)
                 return .none
             case let .delete(id):
                 store.remove(id)

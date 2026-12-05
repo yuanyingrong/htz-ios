@@ -22,21 +22,18 @@ final class ShanbenServiceTests: XCTestCase {
         XCTAssertEqual(stats, ShanbenStats(today: 3, total: 120))
     }
 
-    func testDayCountsCountsTotalAndTags() async throws {
+    func testDayCountsCountsTotal() async throws {
         let body = """
         {"code":200,"data":[
-          {"id":"1","tag_ids":["tag_scene_housework"]},
-          {"id":"2","tag_ids":["tag_scene_housework","tag_scene_family_time"]},
-          {"id":"3","tag_ids":[]},
+          {"id":"1"},
+          {"id":"2"},
+          {"id":"3"},
           {"id":"4"}
         ]}
         """
         let box = LockBox()
-        let counts = try await service(body: body, record: box)
-            .dayCounts(on: "2026-12-02", tagIDs: ["tag_scene_housework", "tag_scene_family_time"])
+        let counts = try await service(body: body, record: box).dayCounts(on: "2026-12-02")
         XCTAssertEqual(counts.total, 4)
-        XCTAssertEqual(counts.byTag["tag_scene_housework"], 2)
-        XCTAssertEqual(counts.byTag["tag_scene_family_time"], 1)
 
         // 只问这一天
         guard case let .shanben(path, parameters)? = box.get() else { return XCTFail("no request") }
@@ -46,8 +43,8 @@ final class ShanbenServiceTests: XCTestCase {
     }
 
     func testDayCountsTreatsNullAsEmpty() async throws {
-        let counts = try await service(body: #"{"code":200,"data":null}"#).dayCounts(on: "2026-12-02", tagIDs: ["t"])
-        XCTAssertEqual(counts, ShanbenDayCounts(total: 0, byTag: ["t": 0]))
+        let counts = try await service(body: #"{"code":200,"data":null}"#).dayCounts(on: "2026-12-02")
+        XCTAssertEqual(counts, ShanbenDayCounts(total: 0))
     }
 
     func testFailuresAreSplitIntoRetryableAndNot() async {

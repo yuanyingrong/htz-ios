@@ -16,6 +16,10 @@ struct AddWaitIntent: AppIntent {
     func perform() async throws -> some IntentResult {
         // Signed out: nothing is recorded (the widget says so).
         guard WaitCounter.increment() != nil else { return .result() }
+        // 练到今天的目标了：今天还没响的归零提醒不用再响（能不能在扩展里撤到，真机确认；撤不到时打开 App 会重排）。
+        if WaitCounter.progress()?.isDone == true {
+            await WaitReminderCenter.clearToday()
+        }
         await Self.syncCheckIn()
         return .result()
     }

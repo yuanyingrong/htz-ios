@@ -49,7 +49,9 @@ let package = Package(
                 .product(name: "CombineMoya", package: "Moya"),
                 .product(name: "ComposableArchitecture", package: "swift-composable-architecture"),
             ],
-            path: "NetworkKit/Sources/NetworkKit"
+            path: "NetworkKit/Sources/NetworkKit",
+            // 保证 Debug 配置下 `#if DEBUG`（广州默认主机等）一定生效，不依赖 Xcode 是否给 SPM 注入 DEBUG。
+            swiftSettings: [.define("DEBUG", .when(configuration: .debug))]
         ),
         .target(
             name: "Home",

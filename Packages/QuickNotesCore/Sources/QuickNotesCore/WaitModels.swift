@@ -62,11 +62,64 @@ public struct WaitEntry: Codable, Equatable, Identifiable, Sendable {
 }
 
 public enum WaitLogic {
-    public static func stats(_ entries: [WaitEntry], now: Date = Date()) -> NoteStats {
+    /// `today` = 当天次数；`total` = 与十年持志「总次数」同规则（见 `checkInStyleTotal`）。
+    public static func stats(
+        _ entries: [WaitEntry],
+        stage: WaitStage = .wide,
+        now: Date = Date()
+    ) -> NoteStats {
         NoteStats(
             today: entries.filter { NoteCalendar.isSameDay($0.occurredAt, now) }.count,
-            total: entries.count
+            total: checkInStyleTotal(entries, stage: stage, now: now)
         )
+    }
+
+    /// 与 H5 / `CheckInPayload` 的 `kuanLiangMiaoCount` 一致：当天没到阶段目标 → 0；
+    /// 到了 → 前一天的总次数 + 当天次数。中间空日等同于前一天无记录（按 0）。
+    public static func checkInStyleTotal(
+        _ entries: [WaitEntry],
+        stage: WaitStage,
+        now: Date = Date()
+    ) -> Int {
+        runningTotal(entries, stage: stage, through: NoteCalendar.startOfDay(now), now: now)
+    }
+
+    /// 昨天结束时已经累计的总次数：今天没练到阶段目标，这一部分就会归零。
+    /// 归零提醒用它说「有多少累计在」；它在当天不会因为点按而变，所以可以提前写进通知文案。
+    public static func carriedTotal(
+        _ entries: [WaitEntry],
+        stage: WaitStage,
+        now: Date = Date()
+    ) -> Int {
+        guard let yesterday = NoteCalendar.calendar.date(byAdding: .day, value: -1, to: NoteCalendar.startOfDay(now)) else {
+            return 0
+        }
+        return runningTotal(entries, stage: stage, through: yesterday, now: now)
+    }
+
+    /// 从第一条记录那天算到 `end`（含）那天为止的总次数。
+    private static func runningTotal(
+        _ entries: [WaitEntry],
+        stage: WaitStage,
+        through end: Date,
+        now: Date
+    ) -> Int {
+        guard let first = entries.map(\.occurredAt).min() else {
+            return 0
+        }
+        var running = 0
+        var day = NoteCalendar.startOfDay(first)
+        while day <= end {
+            let wait = PracticeLogic.wait(for: day, entries: entries, currentStage: stage, now: now)
+            if wait.count < wait.goal {
+                running = 0
+            } else {
+                running += wait.count
+            }
+            guard let next = NoteCalendar.calendar.date(byAdding: .day, value: 1, to: day) else { break }
+            day = next
+        }
+        return running
     }
 
     /// The newest entry made today, the only one 撤销 may remove.
@@ -77,7 +130,10 @@ public enum WaitLogic {
     }
 
     public static func progress(_ entries: [WaitEntry], stage: WaitStage, now: Date = Date()) -> WaitProgress {
-        WaitProgress(today: stats(entries, now: now).today, goal: stage.dailyGoal)
+        WaitProgress(
+            today: entries.filter { NoteCalendar.isSameDay($0.occurredAt, now) }.count,
+            goal: stage.dailyGoal
+        )
     }
 
     public static func clean(_ text: String) -> String? {

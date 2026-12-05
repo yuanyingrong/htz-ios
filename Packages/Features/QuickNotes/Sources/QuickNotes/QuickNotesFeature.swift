@@ -19,7 +19,6 @@ public struct QuickNotesFeature {
         case observationHistory(ObservationHistoryFeature)
         case alarms(AlarmListFeature)
         case practice(PracticeFeature)
-        case practiceMonth(PracticeMonthFeature)
         case customize(HubLayoutFeature)
     }
 
@@ -83,7 +82,7 @@ public struct QuickNotesFeature {
             case .onAppear:
                 return .merge(
                     loadDeedStats(),
-                    .send(.waitStatsLoaded(WaitLogic.stats(waitStore.all(), now: now))),
+                    .send(.waitStatsLoaded(WaitLogic.stats(waitStore.all(), stage: waitStore.stage() ?? .wide, now: now))),
                     .send(.waitStageLoaded(waitStore.stage() ?? .wide)),
                     .send(.observationStatsLoaded(ObservationSchema.stats(observationStore.all(), now: now))),
                     .send(alarmsLoaded()),
@@ -159,9 +158,6 @@ public struct QuickNotesFeature {
                 state.path.append(.practice(PracticeFeature.State()))
                 return .none
 
-            case .path(.element(_, .practice(.delegate(.openMonth)))):
-                state.path.append(.practiceMonth(PracticeMonthFeature.State()))
-                return .none
 
             case .alarmsTapped:
                 state.path.append(.alarms(AlarmListFeature.State()))
@@ -281,7 +277,6 @@ public struct QuickNotesView: View {
                 case let .observationHistory(store): ObservationHistoryView(store: store)
                 case let .alarms(store): AlarmListView(store: store)
                 case let .practice(store): PracticeView(store: store)
-                case let .practiceMonth(store): PracticeMonthView(store: store)
                 case let .customize(store): HubLayoutView(store: store)
                 }
             }

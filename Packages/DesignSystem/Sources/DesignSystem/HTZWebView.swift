@@ -88,6 +88,8 @@ public struct HTZWebView: UIViewRepresentable {
 
     public func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
+        configuration.userContentController.add(context.coordinator, name: HTZWebMediaPicker.messageName)
+        configuration.userContentController.addUserScript(HTZWebMediaPicker.bridgeScript)
         if let script = Self.storageScript(localStorage) {
             configuration.userContentController.addUserScript(
                 WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true)
@@ -95,6 +97,9 @@ public struct HTZWebView: UIViewRepresentable {
         }
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator
+        // 关掉长按链接的系统预览（Open Link / Copy Link），App 内 H5 导航不需要这个。
+        webView.allowsLinkPreview = false
+        context.coordinator.webView = webView
         context.coordinator.observation = webView.observe(\.estimatedProgress, options: [.new]) { view, _ in
             let value = view.estimatedProgress
             DispatchQueue.main.async { context.coordinator.progress.wrappedValue = value }
@@ -114,9 +119,16 @@ public struct HTZWebView: UIViewRepresentable {
     }
 
     public func updateUIView(_ uiView: WKWebView, context: Context) {
+        context.coordinator.webView = uiView
         if let loaded = context.coordinator.loaded, loaded != content {
             context.coordinator.load(content, in: uiView)
         }
+    }
+
+    public static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
+        uiView.configuration.userContentController.removeScriptMessageHandler(forName: HTZWebMediaPicker.messageName)
+        coordinator.webView = nil
+        coordinator.mediaSession = nil
     }
 
     public func makeCoordinator() -> Coordinator {
@@ -139,10 +151,12 @@ public struct HTZWebView: UIViewRepresentable {
         return String(array.dropFirst().dropLast())
     }
 
-    public final class Coordinator: NSObject, WKNavigationDelegate {
+    public final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         let progress: Binding<Double>
         var observation: NSKeyValueObservation?
         var loaded: HTZWebContent?
+        weak var webView: WKWebView?
+        var mediaSession: HTZWebMediaPicker.Session?
 
         init(progress: Binding<Double>) {
             self.progress = progress
@@ -152,10 +166,52 @@ public struct HTZWebView: UIViewRepresentable {
             loaded = content
             switch content {
             case let .url(url):
-                webView.load(URLRequest(url: url))
+                // 先读站点上的 version.json（很小、不走缓存）。版本没变 → 正常用本地缓存；
+                // 版本变了 → index 带 ?v=… 并忽略本地文档缓存，从而拉到新的 hash 资源。
+                Task { @MainActor in
+                    let resolved = await HTZWebVersion.resolve(url)
+                    guard self.loaded == .url(url), self.webView === webView else { return }
+                    webView.load(URLRequest(
+                        url: resolved.url,
+                        cachePolicy: resolved.cachePolicy,
+                        timeoutInterval: 30
+                    ))
+                }
             case let .html(html, baseURL):
                 webView.loadHTMLString(html, baseURL: baseURL)
             }
+        }
+
+        public func userContentController(
+            _ userContentController: WKUserContentController,
+            didReceive message: WKScriptMessage
+        ) {
+            guard message.name == HTZWebMediaPicker.messageName else { return }
+            guard let webView = webView ?? (message.webView) else { return }
+            let body = message.body as? [String: Any] ?? [:]
+            let source = (body["source"] as? String) ?? "album"
+            let requestId = (body["requestId"] as? String) ?? UUID().uuidString
+            let maxCount = (body["maxCount"] as? Int)
+                ?? (body["maxCount"] as? NSNumber)?.intValue
+                ?? 1
+            guard let host = HTZWebMediaPicker.topViewController(from: webView) else {
+                let payload: [String: Any] = [
+                    "requestId": requestId,
+                    "items": [],
+                    "error": "打不开相册",
+                ]
+                if let data = try? JSONSerialization.data(withJSONObject: payload),
+                   let json = String(data: data, encoding: .utf8) {
+                    webView.evaluateJavaScript(
+                        "window.__htzPickMediaResult && window.__htzPickMediaResult(\(json));",
+                        completionHandler: nil
+                    )
+                }
+                return
+            }
+            let session = HTZWebMediaPicker.Session(webView: webView, requestId: requestId, maxCount: maxCount)
+            mediaSession = session
+            session.present(source: source, from: host)
         }
 
         public func webView(

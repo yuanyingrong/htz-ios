@@ -2,11 +2,12 @@ import Foundation
 
 /// 把所有开着的闹铃排成「接下来要响的时刻」。
 ///
-/// iOS 一个 App 最多同时挂 64 条通知，日课的每日提醒（善本、宽两秒、观察表、养气功课）占 4 条，加上「续排」提示 1 条，共 5 条，所以闹钟最多排 `pendingBudget` 条，
+/// iOS 一个 App 最多同时挂 64 条通知。日课提醒里善本、观察表、养气功课各 1 条，宽两秒的归零提醒最多
+/// `WaitReminderPlanner.maxPending` 条（12），再加「续排」提示 1 条，共 16 条，留 4 条余量，所以闹钟最多排 `pendingBudget` 条，
 /// 取最近的。排不完时返回 `truncatedAfter`（最后一条已排的时刻），由调用方在那里放一条
 /// 「打开 App 续排」的提示。每次打开 App、改闹铃、收到通知时重排，所以平时不会用完。
 public enum AlarmScheduler {
-    public static let pendingBudget = 56
+    public static let pendingBudget = 44
     /// 最多往后看多少天。
     public static let lookAheadDays = 14
 

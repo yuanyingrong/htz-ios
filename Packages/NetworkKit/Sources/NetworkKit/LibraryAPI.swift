@@ -346,17 +346,39 @@ public enum LibraryAPI {
             return string(payload, "unionid", "union_id") == unionid ? payload : nil
         }
 
-        guard var record = existing else {
+        if var record = existing {
+            let serverAvatar = string(record, "headimgurl")
+            let wxAvatar = wx.headimgurl ?? ""
+            if shouldWriteWeChatAvatar(serverAvatar: serverAvatar, wechatAvatar: wxAvatar) {
+                record["headimgurl"] = wxAvatar
+                record["sex"] = String(intValue(record, "sex"))
+                record["note"] = (record["note"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "ios"
+                _ = try? await request(.addUserInfo(parameters: record))
+            }
+        } else {
             _ = try? await request(.addUserInfo(parameters: userInfoParameters(wx)))
-            return
         }
-        let serverAvatar = string(record, "headimgurl")
-        let wxAvatar = wx.headimgurl ?? ""
-        guard shouldWriteWeChatAvatar(serverAvatar: serverAvatar, wechatAvatar: wxAvatar) else { return }
-        record["headimgurl"] = wxAvatar
-        record["sex"] = String(intValue(record, "sex"))
-        record["note"] = (record["note"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "ios"
-        _ = try? await request(.addUserInfo(parameters: record))
+
+        // 十年持志档：Apple / 微信 / 手机登录都要有，否则同步取不到 templateId 会失败。
+        await ensureCheckInProfile(unionid: unionid, nickname: wx.nickname ?? "")
+    }
+
+    /// 十年持志补登记：没有档或还没模板时写默认模板；已有自定义模板不动。
+    public static func ensureCheckInProfile(unionid: String, nickname: String) async {
+        let id = unionid.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !id.isEmpty else { return }
+        if let data = try? await request(.checkInUser(id: id)),
+           !data.isEmpty,
+           let raw = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            let wrapped = objectPayload(raw)
+            let user = wrapped.isEmpty ? raw : wrapped
+            let existingId = string(user, "id", "unionid")
+            let templateId = string(user, "templateId")
+            if !existingId.isEmpty, !templateId.isEmpty { return }
+        }
+        let name = nickname.trimmingCharacters(in: .whitespacesAndNewlines)
+        let display = name.isEmpty ? "黄庭禅用户" : name
+        _ = try? await request(.ensureCheckInUser(id: id, nickname: display))
     }
 
     static func shouldWriteWeChatAvatar(serverAvatar: String, wechatAvatar: String) -> Bool {
@@ -397,7 +419,15 @@ public enum LibraryAPI {
     }
 
     /// SMS codes go straight to Aliyun (same as Android); only the AK/SK comes from our server.
+    /// Debug 固定码模式下不发真短信（见 `APIHost.debugSmsDevCode`）。
     public static func sendSms(telephone: String) async throws {
+        #if DEBUG
+        if let _ = APIHost.debugSmsDevCode {
+            // 顺带打一下 sutra 发码接口（固定码只记频控/日志），失败也不挡登录。
+            _ = try? await request(.sendLoginSms(mobile: telephone))
+            return
+        }
+        #endif
         try await AliyunSms.send(to: telephone, fetchKeys: fetchAliyunKeys)
     }
 
@@ -463,6 +493,7 @@ public enum LibraryAPI {
         AuthManager.shared.unionid = pending.unionid
         AuthManager.shared.token = pending.token
         WeChatProfileCache.save(nickname: pending.nickname, avatar: pending.avatar)
+        Task { await ensureCheckInProfile(unionid: pending.unionid, nickname: pending.nickname) }
     }
 
     /// 撤销注销申请（7 天等待期内）。调用前 `AuthManager.shared.token` 需为该账号的 token。
@@ -472,6 +503,12 @@ public enum LibraryAPI {
     }
 
     public static func loginWithPhone(telephone: String, code: String) async throws {
+        #if DEBUG
+        if APIHost.debugSmsDevCode != nil {
+            try await loginWithPhoneDevSms(telephone: telephone, code: code)
+            return
+        }
+        #endif
         let data = try await request(.userInfoByPhone(telephone: telephone))
         let user = objectPayload(try jsonObject(data))
         let unionid = string(user, "unionid")
@@ -506,8 +543,42 @@ public enum LibraryAPI {
         }
         AuthManager.shared.unionid = unionid
         AuthManager.shared.token = token
-        WeChatProfileCache.save(nickname: string(user, "nickname"), avatar: string(user, "headimgurl"))
+        let nickname = string(user, "nickname")
+        WeChatProfileCache.save(nickname: nickname, avatar: string(user, "headimgurl"))
+        await ensureCheckInProfile(unionid: unionid, nickname: nickname)
     }
+
+    #if DEBUG
+    /// Debug 固定码：走 sutra `/post/login/sms`，可新建账号，不必先有生产个人资料。
+    private static func loginWithPhoneDevSms(telephone: String, code: String) async throws {
+        let response: APIResponse<LoginModel> = try await NetworkManager<HTZAPI>()
+            .request(.loginWithSms(mobile: telephone, code: code))
+            .eraseToAnyPublisher()
+            .async()
+        guard response.code == 200, let model = response.data else {
+            throw NetworkError.apiError(response.msg ?? "登录失败，请检查验证码")
+        }
+        let token = model.token ?? ""
+        let unionid = model.unionId ?? ""
+        guard !token.isEmpty, !unionid.isEmpty else {
+            throw NetworkError.apiError("登录失败，请稍后重试")
+        }
+        if let dueAt = model.deletionDueAt, dueAt > 0 {
+            throw PhoneLoginError.accountPendingDeletion(PendingPhoneLogin(
+                token: token,
+                unionid: unionid,
+                dueAt: dueAt,
+                nickname: model.name ?? "",
+                avatar: model.avatar ?? ""
+            ))
+        }
+        AuthManager.shared.token = token
+        AuthManager.shared.unionid = unionid
+        let nickname = model.name ?? "同学\(telephone.suffix(4))"
+        WeChatProfileCache.save(nickname: nickname, avatar: model.avatar ?? "")
+        await ensureCheckInProfile(unionid: unionid, nickname: nickname)
+    }
+    #endif
 
     public static func submitFeedback(
         content: String,

@@ -88,12 +88,22 @@
          </EnvironmentVariable>
          <EnvironmentVariable
             key = "HTZ_API_MAIN"
-            value = "http://10.255.160.19:9100/"
+            value = "http://119.91.239.58/htz-api/"
             isEnabled = "YES">
          </EnvironmentVariable>
          <EnvironmentVariable
             key = "HTZ_H5_BASE"
-            value = "http://10.255.160.19:8080/"
+            value = "http://119.91.239.58/htz/"
+            isEnabled = "YES">
+         </EnvironmentVariable>
+         <EnvironmentVariable
+            key = "HTZ_API_CHECKIN"
+            value = "http://119.91.239.58/htz-checkin/"
+            isEnabled = "YES">
+         </EnvironmentVariable>
+         <EnvironmentVariable
+            key = "HTZ_SMS_DEV_CODE"
+            value = "123456"
             isEnabled = "YES">
          </EnvironmentVariable>
       </EnvironmentVariables>

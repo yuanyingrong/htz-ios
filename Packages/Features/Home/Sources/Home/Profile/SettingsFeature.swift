@@ -60,8 +60,15 @@ public struct SettingsFeature {
                 return .none
 
             case let .checkInSyncToggled(enabled):
-                state.isCheckInSyncEnabled = enabled
-                CheckInSync.setEnabled(enabled, account: AuthManager.shared.unionid)
+                let account = AuthManager.shared.unionid
+                // 没有账号 id 时 setEnabled 会直接 return，UI 不能假装开着，否则一刷新又关回去。
+                if enabled, account == nil || account?.isEmpty == true {
+                    state.isCheckInSyncEnabled = false
+                    state.toast = "账号信息不完整，请重新登录后再开"
+                    return .none
+                }
+                CheckInSync.setEnabled(enabled, account: account)
+                state.isCheckInSyncEnabled = CheckInSync.isEnabled(account: account)
                 return .none
 
             case let .quickNotesToggled(enabled):

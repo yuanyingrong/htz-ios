@@ -89,6 +89,7 @@ public struct AuthFeature {
         public var pendingDeletion: PendingDeletion?
         
         public init() {
+            AuthManager.shared.sanitizeSession()
             self.isLoggedIn = AuthManager.shared.isLoggedIn
         }
     }
@@ -104,6 +105,8 @@ public struct AuthFeature {
         case receiveAuthCode(String)
         case tokenResponse(Swift.Result<LoginModel, NetworkError>)
         case syncResponse(Swift.Result<Bool, NetworkError>)
+        /// Apple 授权窗关掉后再弹绑定手机，避免系统 sheet 叠在一起弹不出来、界面一直转圈。
+        case presentBindMobile(LoginModel)
         case logout
         case clearError
         case cancelDeletionAndLogin
@@ -145,11 +148,11 @@ public struct AuthFeature {
 
             case let .bindMobile(.presented(.delegate(.bound(unifiedModel)))):
                 state.bindMobile = nil
-                return beginSession(loginModel: unifiedModel)
+                return beginSession(state: &state, loginModel: unifiedModel)
 
             case let .bindMobile(.presented(.delegate(.skipped(loginModel)))):
                 state.bindMobile = nil
-                return beginSession(loginModel: loginModel)
+                return beginSession(state: &state, loginModel: loginModel)
 
             case .bindMobile(.presented(.delegate(.cancelled))):
                 state.bindMobile = nil
@@ -160,7 +163,7 @@ public struct AuthFeature {
                 // 下滑关闭等同跳过，进入主界面；绑定页本身可跳过。
                 if let pending = state.bindMobile {
                     state.bindMobile = nil
-                    return beginSession(loginModel: pending.loginModel)
+                    return beginSession(state: &state, loginModel: pending.loginModel)
                 }
                 return .none
 
@@ -190,6 +193,14 @@ public struct AuthFeature {
                 
             case .syncResponse:
                 return handleSyncResponse(state: &state)
+
+            case let .presentBindMobile(loginModel):
+                state.isLoading = false
+                state.bindMobile = BindMobileAfterLoginFeature.State(
+                    loginModel: loginModel,
+                    allowSkip: true
+                )
+                return .none
                 
             case .logout:
                 return handleLogout(state: &state)
@@ -206,7 +217,7 @@ public struct AuthFeature {
                 state.isLoading = false
                 switch pending.continuation {
                 case let .login(loginModel):
-                    return beginSession(loginModel: loginModel)
+                    return beginSession(state: &state, loginModel: loginModel)
                 case let .phone(phone):
                     LibraryAPI.completePendingPhoneLogin(phone)
                     state.isLoggedIn = true
@@ -278,13 +289,15 @@ public struct AuthFeature {
         .run { send in
             do {
                 let apple = try await appleSignIn.signIn()
-                let response = try await authClient.loginWithApple(
-                    identityToken: apple.identityToken,
-                    authorizationCode: apple.authorizationCode,
-                    fullName: apple.fullName
-                )
-                .eraseToAnyPublisher()
-                .async()
+                let response = try await Self.withTimeout(seconds: 25) {
+                    try await authClient.loginWithApple(
+                        identityToken: apple.identityToken,
+                        authorizationCode: apple.authorizationCode,
+                        fullName: apple.fullName
+                    )
+                    .eraseToAnyPublisher()
+                    .async()
+                }
 
                 guard response.code == 200, let loginModel = response.data else {
                     await send(.appleLoginFailed(response.msg ?? "服务暂不可用，请稍后再试"))
@@ -294,6 +307,8 @@ public struct AuthFeature {
                 await send(.tokenResponse(Swift.Result<LoginModel, NetworkError>.success(loginModel)))
             } catch AppleSignInError.cancelled {
                 await send(.appleLoginCancelled)
+            } catch is TimeoutError {
+                await send(.appleLoginFailed("登录超时，请检查网络后重试"))
             } catch {
                 await send(.appleLoginFailed(error.localizedDescription))
             }
@@ -350,43 +365,71 @@ public struct AuthFeature {
             }
             // 未绑定手机号：微信 / Apple 都引导绑定（可跳过），绑定后把微信 / Apple / 手机统一成 1 个账号。
             if (loginModel.mobile ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                guard let unionid = AuthManager.resolveUnionid(
+                    from: loginModel,
+                    appleUserId: AuthManager.shared.appleUserId
+                ) else {
+                    state.isLoading = false
+                    state.errorMessage = "登录信息不完整，请重试"
+                    AuthManager.shared.logout()
+                    return .none
+                }
                 AuthManager.shared.token = loginModel.token
-                AuthManager.shared.unionid = loginModel.unionId ?? loginModel.wxLoginResp?.unionid
+                AuthManager.shared.unionid = unionid
                 state.isLoading = false
+                // Apple 授权窗刚关时立刻再 sheet，系统常会吞掉；延后一拍再弹。
+                if state.loginOrigin == .apple {
+                    let model = loginModel
+                    return .run { send in
+                        try? await Task.sleep(nanoseconds: 450_000_000)
+                        await send(.presentBindMobile(model))
+                    }
+                }
                 state.bindMobile = BindMobileAfterLoginFeature.State(
                     loginModel: loginModel,
                     allowSkip: true
                 )
                 return .none
             }
-            return beginSession(loginModel: loginModel)
+            return beginSession(state: &state, loginModel: loginModel)
 
         case let .failure(error):
             state.isLoading = false
-            state.errorMessage = "微信登录失败: \(error.localizedDescription)"
+            let prefix = state.loginOrigin == .apple ? "通过 Apple 登录失败" : "微信登录失败"
+            state.errorMessage = "\(prefix): \(error.localizedDescription)"
             AuthManager.shared.logout()
             return .none
         }
     }
 
-    private func beginSession(loginModel: LoginModel) -> Effect<Action> {
+    private func beginSession(state: inout State, loginModel: LoginModel) -> Effect<Action> {
+        guard let unionid = AuthManager.resolveUnionid(
+            from: loginModel,
+            appleUserId: AuthManager.shared.appleUserId
+        ) else {
+            state.isLoading = false
+            state.isLoggedIn = false
+            state.errorMessage = "登录信息不完整，请重试"
+            AuthManager.shared.logout()
+            return .none
+        }
         AuthManager.shared.token = loginModel.token
-        AuthManager.shared.unionid = loginModel.unionId ?? loginModel.wxLoginResp?.unionid
+        AuthManager.shared.unionid = unionid
+        // 凭证已落盘就进主界面；资料同步放后台，避免 userInfo / 十年持志 卡住时一直「正在登录」。
+        state.isLoading = false
+        state.isLoggedIn = true
 
         return .run { send in
             do {
-                let response = try await authClient.syncUserInfo(loginModel: loginModel)
-                    .eraseToAnyPublisher()
-                    .async()
-
-                if response.code == 200 || response.code == 0 {
-                    await send(.syncResponse(Swift.Result<Bool, NetworkError>.success(true)))
-                } else {
-                    await send(.syncResponse(Swift.Result<Bool, NetworkError>.failure(.apiError(response.msg ?? "同步用户信息失败"))))
+                _ = try await Self.withTimeout(seconds: 15) {
+                    try await authClient.syncUserInfo(loginModel: loginModel)
+                        .eraseToAnyPublisher()
+                        .async()
                 }
             } catch {
-                await send(.syncResponse(Swift.Result<Bool, NetworkError>.success(true)))
+                // 同步失败不影响已登录；下次进「我的」还会再拉资料。
             }
+            await send(.syncResponse(Swift.Result<Bool, NetworkError>.success(true)))
         }
     }
 
@@ -394,6 +437,24 @@ public struct AuthFeature {
         state.isLoading = false
         state.isLoggedIn = true
         return .none
+    }
+
+    fileprivate struct TimeoutError: Error {}
+
+    fileprivate static func withTimeout<T: Sendable>(
+        seconds: Double,
+        operation: @escaping @Sendable () async throws -> T
+    ) async throws -> T {
+        try await withThrowingTaskGroup(of: T.self) { group in
+            group.addTask { try await operation() }
+            group.addTask {
+                try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                throw TimeoutError()
+            }
+            let result = try await group.next()!
+            group.cancelAll()
+            return result
+        }
     }
     
     private func handleLogout(state: inout State) -> Effect<Action> {

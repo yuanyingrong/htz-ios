@@ -90,14 +90,14 @@ final class DeletionPendingTests: XCTestCase {
             $0.isLoading = true
             $0.errorMessage = nil
         }
+        // beginSession 立刻进主界面；资料同步在后台，不再卡在「正在登录」。
         await store.receive(.deletionCancelled) {
             $0.pendingDeletion = nil
             $0.isLoading = false
-        }
-        await store.receive(.syncResponse(.success(true))) {
-            $0.isLoading = false
             $0.isLoggedIn = true
         }
+        await store.receive(.syncResponse(.success(true)))
+        XCTAssertEqual(AuthManager.shared.unionid, "apple:pending")
     }
 
     func testCancelDeletionFailureKeepsPendingCard() async {

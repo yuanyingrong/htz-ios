@@ -39,18 +39,13 @@ public struct ShanbenService: Sendable {
         return ShanbenStats(today: (object["today"] as? Int) ?? 0, total: (object["total"] as? Int) ?? 0)
     }
 
-    /// 某一天（yyyy-MM-dd，东八区）记了几条，以及带「家务」「家人陪伴」标签的有几条。
-    /// 一天最多取 100 条；超过的部分不算（正常的一天远不到）。
-    public func dayCounts(on day: String, tagIDs: [String]) async throws -> ShanbenDayCounts {
+    /// 某一天（yyyy-MM-dd，东八区）记了几条。一天最多取 100 条；超过的部分不算（正常的一天远不到）。
+    public func dayCounts(on day: String) async throws -> ShanbenDayCounts {
         let body: [String: Any] = ["from": day, "to": day, "page_index": 0, "page_size": 100]
         let value = try await call("get/shanben/deeds", body)
         // 没有记录时服务端可能给 null：当成空
         let rows = (value as? [[String: Any]]) ?? []
-        var counts = ShanbenDayCounts(total: rows.count)
-        for tag in tagIDs {
-            counts.byTag[tag] = rows.filter { (($0["tag_ids"] as? [String]) ?? []).contains(tag) }.count
-        }
-        return counts
+        return ShanbenDayCounts(total: rows.count)
     }
 
     // MARK: Plumbing
@@ -99,14 +94,12 @@ public struct ShanbenStats: Equatable, Sendable {
     }
 }
 
-/// 某一天善本的条数：总数，以及带某些标签的条数（家务、家人陪伴）。
+/// 某一天善本的条数。
 public struct ShanbenDayCounts: Equatable, Sendable {
     public var total: Int
-    public var byTag: [String: Int]
 
-    public init(total: Int = 0, byTag: [String: Int] = [:]) {
+    public init(total: Int = 0) {
         self.total = total
-        self.byTag = byTag
     }
 }
 

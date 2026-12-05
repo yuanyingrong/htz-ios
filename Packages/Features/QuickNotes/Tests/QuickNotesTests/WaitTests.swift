@@ -13,7 +13,8 @@ final class WaitTests: XCTestCase {
     func testStatsAndLatestToday() {
         let yesterday = noon.addingTimeInterval(-86_400)
         let all = [entry(1, at: noon), entry(2, at: noon.addingTimeInterval(60)), entry(3, at: yesterday)]
-        XCTAssertEqual(WaitLogic.stats(all, now: noon), NoteStats(today: 2, total: 3))
+        // 都不到每天 20 次目标 → 总次数 0
+        XCTAssertEqual(WaitLogic.stats(all, stage: .wide, now: noon), NoteStats(today: 2, total: 0))
         XCTAssertEqual(WaitLogic.latestToday(all, now: noon)?.id, entry(2, at: noon).id)
         XCTAssertNil(WaitLogic.latestToday([entry(3, at: yesterday)], now: noon))
     }
@@ -71,15 +72,18 @@ final class WaitTests: XCTestCase {
         await store.receive(\.loaded)
         await store.send(.plusTapped)
         await store.receive(\.loaded)
-        XCTAssertEqual(store.state.stats, NoteStats(today: 2, total: 2))
+        XCTAssertEqual(store.state.stats, NoteStats(today: 2, total: 0))
+        XCTAssertEqual(store.state.entryCount, 2)
         XCTAssertTrue(store.state.canUndo)
 
         await store.send(.undoTapped)
         await store.receive(\.loaded)
-        XCTAssertEqual(store.state.stats, NoteStats(today: 1, total: 1))
+        XCTAssertEqual(store.state.stats, NoteStats(today: 1, total: 0))
+        XCTAssertEqual(store.state.entryCount, 1)
         await store.send(.undoTapped)
         await store.receive(\.loaded)
         XCTAssertEqual(store.state.stats, NoteStats(today: 0, total: 0))
+        XCTAssertEqual(store.state.entryCount, 0)
         XCTAssertFalse(store.state.canUndo)
     }
 
@@ -119,6 +123,90 @@ final class WaitTests: XCTestCase {
         store.exhaustivity = .off
         await store.send(.undoTapped)
         XCTAssertEqual(seeded.all().count, 1)
+    }
+
+    /// 昨天为止的累计还在、今天没到目标：页面据此说「累计还在」；今天练到目标后这行就不再出现。
+    func testCarriedTotalShowsUntilTodaysGoalIsReached() async {
+        let seeded = WaitStoreClient.testValue
+        for dayOffset in [2, 1] {
+            let day = noon.addingTimeInterval(-86_400 * Double(dayOffset))
+            for i in 0..<20 {
+                seeded.add(WaitEntry(id: UUID(), occurredAt: day.addingTimeInterval(Double(i)), stage: .wide))
+            }
+        }
+        let store = TestStore(initialState: WaitFeature.State()) {
+            WaitFeature()
+        } withDependencies: {
+            $0.date.now = noon
+            $0.uuid = .incrementing
+            $0.waitStore = seeded
+        }
+        store.exhaustivity = .off
+        await store.send(.onAppear)
+        await store.receive(\.stageLoaded)
+        XCTAssertEqual(store.state.carried, 40)
+        XCTAssertEqual(store.state.stats, NoteStats(today: 0, total: 0))
+        XCTAssertEqual(WaitReminderCopy.carryHint(carried: store.state.carried, goal: store.state.stage.dailyGoal),
+                       "累计 40 次，今天练到 20 次就接着算。")
+
+        for _ in 0..<20 {
+            await store.send(.plusTapped)
+            await store.receive(\.loaded)
+        }
+        XCTAssertTrue(store.state.progress.isDone)
+        // 到了目标，总次数 = 累计 + 今天；carried 仍是昨天为止的数，页面在达标后不再显示这行。
+        XCTAssertEqual(store.state.stats.total, 60)
+        XCTAssertEqual(store.state.carried, 40)
+    }
+
+    /// 宽两秒的提醒默认开、时间固定；别的模块仍默认关、时间自选。
+    func testWaitReminderIsOnByDefaultWithFixedTimes() {
+        XCTAssertTrue(NoteModule.wait.defaultReminderIsOn)
+        XCTAssertTrue(NoteModule.wait.hasFixedTimes)
+        XCTAssertTrue(ReminderSettingsFeature.State(module: .wait).setting.isOn)
+        for module in NoteModule.allCases where module != .wait {
+            XCTAssertFalse(module.defaultReminderIsOn)
+            XCTAssertFalse(module.hasFixedTimes)
+            XCTAssertFalse(ReminderSettingsFeature.State(module: module).setting.isOn)
+        }
+        XCTAssertEqual(NoteModule.wait.reminderBody, "心情来的时候，宽两秒。")
+    }
+
+    /// 默认开着的提醒：第一次来到页面时请求通知权限，允许了就排上，拒绝了就关掉并说明。
+    func testFirstVisitAsksForNotificationPermissionAndSchedules() async {
+        let applied = LockIsolated<[(NoteModule, ReminderSetting)]>([])
+        let asked = LockIsolated(0)
+        let status = LockIsolated(ReminderAuthorization.notDetermined)
+        let store = TestStore(initialState: ReminderSettingsFeature.State(module: .wait)) {
+            ReminderSettingsFeature()
+        } withDependencies: {
+            $0.reminders = ReminderClient(
+                authorization: { status.value },
+                requestAuthorization: {
+                    asked.withValue { $0 += 1 }
+                    status.setValue(.allowed)
+                    return true
+                },
+                load: { ReminderSetting(isOn: $0.defaultReminderIsOn, minutes: $0.defaultReminderMinutes) },
+                apply: { module, setting in applied.withValue { $0.append((module, setting)) } }
+            )
+        }
+        store.exhaustivity = .off
+        await store.send(.onAppear)
+        await store.receive(\.loaded)
+        XCTAssertEqual(asked.value, 1)
+        XCTAssertTrue(store.state.setting.isOn)
+        XCTAssertEqual(applied.value.count, 1)
+        XCTAssertEqual(applied.value.first?.0, .wait)
+        XCTAssertEqual(applied.value.first?.1.isOn, true)
+
+        // 拒绝：关掉并保存，不再假装开着。
+        applied.setValue([])
+        status.setValue(.denied)
+        await store.send(.onAppear)
+        await store.receive(\.loaded)
+        XCTAssertFalse(store.state.setting.isOn)
+        XCTAssertEqual(applied.value.last?.1.isOn, false)
     }
 
     func testEveryStageUsesTheSameSentence() {

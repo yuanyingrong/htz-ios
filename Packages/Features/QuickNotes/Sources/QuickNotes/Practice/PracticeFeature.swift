@@ -1,6 +1,5 @@
 import ComposableArchitecture
 import DesignSystem
-import NetworkKit
 import QuickNotesCore
 import SwiftUI
 import UIKit
@@ -53,13 +52,7 @@ public struct PracticeFeature {
         case reflectionChanged(String)
         case syncCheckInSucceeded
         case syncCheckInFailed(String)
-        case monthTapped
         case reminder(ReminderSettingsFeature.Action)
-        case delegate(Delegate)
-
-        public enum Delegate: Equatable {
-            case openMonth
-        }
     }
 
     private enum CancelID { case syncCheckIn }
@@ -76,7 +69,7 @@ public struct PracticeFeature {
         Scope(state: \.reminder, action: \.reminder) { ReminderSettingsFeature() }
         Reduce { state, action in
             switch action {
-            case .reminder, .delegate:
+            case .reminder:
                 return .none
 
             case .onAppear:
@@ -120,6 +113,10 @@ public struct PracticeFeature {
                 state.waitStage = waitStage
                 state.listenMinutes = listenMinutes
                 state.isAutoSyncEnabled = autoSync
+                // 关着时清掉上次的成功/失败文案，避免和「同步已关闭」打架。
+                if !autoSync {
+                    state.syncStatusText = nil
+                }
                 return .none
 
             case .sleepFilled:
@@ -179,23 +176,14 @@ public struct PracticeFeature {
 
             case .syncCheckInSucceeded:
                 state.isSyncingCheckIn = false
-                let diet = PracticeCheckInSync.debugDietDigits(state.day)
-                state.syncStatusText = "已同步到十年持志 · 七分饱 \(diet)"
-                #if DEBUG
-                state.syncStatusText? += "（\(APIHost.checkIn.host ?? "?")）"
-                #endif
+                state.syncStatusText = "已同步到十年持志"
                 return .none
 
             case let .syncCheckInFailed(message):
                 state.isSyncingCheckIn = false
                 state.syncStatusText = "同步失败：\(message)"
-                #if DEBUG
-                state.syncStatusText? += "（\(APIHost.checkIn.host ?? "?")）"
-                #endif
                 return .none
 
-            case .monthTapped:
-                return .send(.delegate(.openMonth))
             }
         }
     }
@@ -248,11 +236,6 @@ public struct PracticeView: View {
                     autoSyncCard
                     ReminderSettingsView(store: store.scope(state: \.reminder, action: \.reminder))
                         .clipShape(RoundedRectangle(cornerRadius: HTZRadius.md, style: .continuous))
-                    Button { store.send(.monthTapped) } label: {
-                        HTZMenuRow(icon: "calendar", title: "本月")
-                    }
-                    .buttonStyle(.plain)
-                    .clipShape(RoundedRectangle(cornerRadius: HTZRadius.md, style: .continuous))
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 10)
@@ -353,9 +336,9 @@ public struct PracticeView: View {
             }
         case .zhan:
             VStack(alignment: .leading, spacing: 10) {
-                caption("两段累计 60 分钟满分")
-                minutesRow("第一段", .zhanFirst, store.day.zhanFirstMinutes)
-                minutesRow("第二段", .zhanSecond, store.day.zhanSecondMinutes)
+                caption("两次累计 60 分钟满分")
+                minutesRow("第一次", .zhanFirst, store.day.zhanFirstMinutes)
+                minutesRow("第二次", .zhanSecond, store.day.zhanSecondMinutes)
             }
         case .emotion:
             VStack(alignment: .leading, spacing: 6) {
@@ -369,24 +352,42 @@ public struct PracticeView: View {
             VStack(alignment: .leading, spacing: 10) {
                 caption("诵读与学习合计 60 分钟满分")
                 minutesRow("诵读", .classic, store.day.classicMinutes)
-                TextField("诵读的经典", text: Binding(
-                    get: { store.day.classicReadTitle ?? "" },
-                    set: { store.send(.classicReadTitleChanged($0)) }
-                ))
-                .font(.system(size: 14))
-                .padding(.horizontal, 12)
-                .frame(height: 38)
-                .background(HTZColor.page, in: RoundedRectangle(cornerRadius: HTZRadius.sm, style: .continuous))
-                HStack(spacing: 10) {
+                // 和上面分钟输入框同宽：左边标签位、右边「分钟」占位对齐。
+                HStack(spacing: 8) {
+                    Text("经典")
+                        .font(.system(size: 15))
+                        .foregroundColor(HTZColor.title)
+                        .frame(width: 52, alignment: .leading)
+                    TextField("诵读的经典", text: Binding(
+                        get: { store.day.classicReadTitle ?? "" },
+                        set: { store.send(.classicReadTitleChanged($0)) }
+                    ))
+                    .multilineTextAlignment(.center)
+                    .font(.system(size: 16))
+                    .padding(.horizontal, 10)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 40)
+                    .background(HTZColor.page, in: RoundedRectangle(cornerRadius: HTZRadius.sm, style: .continuous))
+                    Text("分钟")
+                        .font(.system(size: 13))
+                        .foregroundColor(.clear)
+                        .accessibilityHidden(true)
+                }
+                HStack(spacing: 8) {
                     Text("学习")
                         .font(.system(size: 15))
                         .foregroundColor(HTZColor.title)
                         .frame(width: 52, alignment: .leading)
-                    Spacer(minLength: 0)
-                    Text("\(Int(store.day.classicStudyMinutes.rounded())) 分钟")
-                        .font(.system(size: 15))
+                    Text("\(Int(store.day.classicStudyMinutes.rounded()))")
+                        .font(.system(size: 16))
                         .foregroundColor(HTZColor.secondary)
                         .monospacedDigit()
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 40)
+                        .background(HTZColor.page, in: RoundedRectangle(cornerRadius: HTZRadius.sm, style: .continuous))
+                    Text("分钟")
+                        .font(.system(size: 13))
+                        .foregroundColor(HTZColor.hint)
                 }
                 if !store.day.classicStudyAlbumNames.isEmpty {
                     Text(store.day.classicStudyAlbumNames.joined(separator: "、"))
@@ -438,19 +439,23 @@ public struct PracticeView: View {
         .clipShape(RoundedRectangle(cornerRadius: HTZRadius.md, style: .continuous))
     }
 
-    /// 同步状态。开关在「系统设置 → 同步到十年持志」，这里只告诉学员现在的情况。
+    /// 同步状态。开关在「系统设置 → 同步到十年持志」；这里用开关文案 + 呼吸灯提示开/关。
     private var autoSyncCard: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(store.isAutoSyncEnabled
-                ? "已开启同步：宽两秒、养气功课、善本一有记录就同步到十年持志"
-                : "同步到十年持志已关闭，可在「系统设置」里打开；打开前这些记录只存在本机")
-                .font(.system(size: 13))
-                .foregroundColor(HTZColor.secondary)
-            if store.isAutoSyncEnabled, let status = store.syncStatusText {
-                Text(status)
-                    .font(.system(size: 12))
-                    .foregroundColor(HTZColor.hint)
+        let on = store.isAutoSyncEnabled
+        return HStack(alignment: .center, spacing: 10) {
+            SyncBreathingDot(isOn: on)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(on ? "同步已开启" : "同步已关闭")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundColor(HTZColor.title)
+                Text(on
+                    ? (store.syncStatusText
+                        ?? "宽两秒、养气功课、善本一有记录就同步到十年持志")
+                    : "可在「系统设置」里打开；关闭时记录只存在本机")
+                    .font(.system(size: 13))
+                    .foregroundColor(HTZColor.secondary)
             }
+            Spacer(minLength: 0)
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -614,5 +619,29 @@ public struct PracticeView: View {
 
     static func formatScore(_ value: Double) -> String {
         abs(value.rounded() - value) < 0.05 ? String(Int(value.rounded())) : String(format: "%.1f", value)
+    }
+}
+
+/// 同步开关的呼吸灯：开启绿灯慢闪，关闭灰色常亮。
+private struct SyncBreathingDot: View {
+    var isOn: Bool
+    @State private var pulse = false
+
+    var body: some View {
+        Circle()
+            .fill(isOn ? Color.green : Color.gray.opacity(0.45))
+            .frame(width: 10, height: 10)
+            .opacity(isOn ? (pulse ? 1 : 0.35) : 1)
+            .onAppear { startPulseIfNeeded() }
+            .onChange(of: isOn) { _ in startPulseIfNeeded() }
+            .accessibilityHidden(true)
+    }
+
+    private func startPulseIfNeeded() {
+        pulse = false
+        guard isOn else { return }
+        withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) {
+            pulse = true
+        }
     }
 }

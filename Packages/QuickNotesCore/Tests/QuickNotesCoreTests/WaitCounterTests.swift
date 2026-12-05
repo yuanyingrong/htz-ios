@@ -10,9 +10,10 @@ final class WaitCounterTests: XCTestCase {
 
     func testIncrementAddsOneAndReturnsTheCounts() {
         let store = memoryStore()
-        XCTAssertEqual(WaitCounter.increment(now: noon, store: store, account: "alice"), NoteStats(today: 1, total: 1))
-        XCTAssertEqual(WaitCounter.increment(now: noon.addingTimeInterval(5), store: store, account: "alice"), NoteStats(today: 2, total: 2))
-        XCTAssertEqual(WaitCounter.stats(now: noon, store: store, account: "alice"), NoteStats(today: 2, total: 2))
+        // 宽两秒目标 20：不到目标时总次数归零（与十年持志一致）
+        XCTAssertEqual(WaitCounter.increment(now: noon, store: store, account: "alice"), NoteStats(today: 1, total: 0))
+        XCTAssertEqual(WaitCounter.increment(now: noon.addingTimeInterval(5), store: store, account: "alice"), NoteStats(today: 2, total: 0))
+        XCTAssertEqual(WaitCounter.stats(now: noon, store: store, account: "alice"), NoteStats(today: 2, total: 0))
     }
 
     func testSignedOutRecordsNothing() {
@@ -29,11 +30,51 @@ final class WaitCounterTests: XCTestCase {
         XCTAssertEqual(store.all().first?.stage, .daXiao)
     }
 
-    func testTodayResetsAtMidnightButTotalKeepsGrowing() {
+    func testTodayResetsAtMidnightAndCheckInTotalStaysZeroBelowGoal() {
         let store = memoryStore()
         WaitCounter.increment(now: noon, store: store, account: "alice")
         let tomorrow = noon.addingTimeInterval(86_400)
-        XCTAssertEqual(WaitCounter.stats(now: tomorrow, store: store, account: "alice"), NoteStats(today: 0, total: 1))
+        XCTAssertEqual(WaitCounter.stats(now: tomorrow, store: store, account: "alice"), NoteStats(today: 0, total: 0))
+    }
+
+    func testCheckInStyleTotalMatchesH5ThresholdAndChain() {
+        let store = memoryStore()
+        let day1 = noon
+        let day2 = noon.addingTimeInterval(86_400)
+        let day3 = noon.addingTimeInterval(86_400 * 2)
+        for i in 0..<20 {
+            WaitCounter.increment(now: day1.addingTimeInterval(Double(i)), store: store, account: "alice")
+        }
+        XCTAssertEqual(
+            WaitLogic.checkInStyleTotal(store.all(), stage: .wide, now: day1),
+            20,
+            "第一天到目标：总次数 = 当天"
+        )
+        for i in 0..<10 {
+            WaitCounter.increment(now: day2.addingTimeInterval(Double(i)), store: store, account: "alice")
+        }
+        XCTAssertEqual(
+            WaitLogic.checkInStyleTotal(store.all(), stage: .wide, now: day2),
+            0,
+            "第二天没到目标：归零"
+        )
+        for i in 0..<20 {
+            WaitCounter.increment(now: day3.addingTimeInterval(Double(i)), store: store, account: "alice")
+        }
+        XCTAssertEqual(
+            WaitLogic.checkInStyleTotal(store.all(), stage: .wide, now: day3),
+            20,
+            "第三天到目标：前一天空档按 0，总次数 = 当天"
+        )
+        let day4 = noon.addingTimeInterval(86_400 * 3)
+        for i in 0..<25 {
+            WaitCounter.increment(now: day4.addingTimeInterval(Double(i)), store: store, account: "alice")
+        }
+        XCTAssertEqual(
+            WaitLogic.checkInStyleTotal(store.all(), stage: .wide, now: day4),
+            45,
+            "连续两天都到目标：20 + 25"
+        )
     }
 
     /// The widget process and the app open the same file separately; each must see the other's writes.

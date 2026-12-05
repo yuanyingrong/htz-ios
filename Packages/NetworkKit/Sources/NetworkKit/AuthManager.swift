@@ -9,11 +9,6 @@ public class AuthManager {
     
     public var token: String? {
         get {
-            #if DEBUG
-            if let env = ProcessInfo.processInfo.environment["HTZ_TEST_TOKEN"], !env.isEmpty {
-                return env
-            }
-            #endif
             return KeychainHelper.shared.read(forKey: tokenKey)
         }
         set {
@@ -25,38 +20,24 @@ public class AuthManager {
         }
     }
     
+    /// 账号 id（微信 unionid / `apple:…`）。和 token 一样进 Keychain，避免只清了 UserDefaults
+    /// 后仍带着 token「已登录」、却开不了「同步到十年持志」这类按账号存的开关。
     public var unionid: String? {
-        get {
-            #if DEBUG
-            if let env = ProcessInfo.processInfo.environment["HTZ_TEST_UNIONID"], !env.isEmpty {
-                return env
-            }
-            #endif
-            return UserDefaults.standard.string(forKey: unionidKey)
-        }
-        set {
-            if let newValue = newValue {
-                UserDefaults.standard.set(newValue, forKey: unionidKey)
-            } else {
-                UserDefaults.standard.removeObject(forKey: unionidKey)
-            }
-        }
+        get { Self.readPersisted(key: unionidKey) }
+        set { Self.writePersisted(newValue, key: unionidKey) }
     }
     
     /// 通过 Apple 登录时记下的系统用户标识（ASAuthorizationAppleIDCredential.user）。仅本机保存，退出/注销时清除。
     public var appleUserId: String? {
-        get { UserDefaults.standard.string(forKey: appleUserIdKey) }
-        set {
-            if let newValue {
-                UserDefaults.standard.set(newValue, forKey: appleUserIdKey)
-            } else {
-                UserDefaults.standard.removeObject(forKey: appleUserIdKey)
-            }
-        }
+        get { Self.readPersisted(key: appleUserIdKey) }
+        set { Self.writePersisted(newValue, key: appleUserIdKey) }
     }
 
+    /// 有 token 且有账号 id 才算登录。只有 token、没有 unionid 时同步开关和日课分账号都会空跑。
     public var isLoggedIn: Bool {
-        return token != nil
+        guard token != nil else { return false }
+        guard let unionid, !unionid.isEmpty else { return false }
+        return true
     }
     
     private init() {}
@@ -79,5 +60,55 @@ public class AuthManager {
         WeChatProfileCache.clear()
         // The on-device history belongs to the account that just signed out.
         LocalHistory.shared.removeAll()
+    }
+
+    /// 清掉「有 token、没账号 id」的残缺会话。否则系统设置里开「同步到十年持志」会写不进去，开关一刷新又关。
+    public func sanitizeSession() {
+        guard token != nil else { return }
+        guard let unionid, !unionid.isEmpty else {
+            logout()
+            return
+        }
+    }
+
+    /// 从登录结果里取出账号 id。Apple 登录若服务端没带 `union_id`，用本机的 Apple user id 拼 `apple:…`。
+    public static func resolveUnionid(from loginModel: LoginModel, appleUserId: String? = nil) -> String? {
+        if let id = loginModel.unionId?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty {
+            return id
+        }
+        if let id = loginModel.wxLoginResp?.unionid?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty {
+            return id
+        }
+        if let id = loginModel.appleUserId?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty {
+            return id.hasPrefix("apple:") ? id : "apple:\(id)"
+        }
+        if let id = appleUserId?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty {
+            return id.hasPrefix("apple:") ? id : "apple:\(id)"
+        }
+        return nil
+    }
+
+    // MARK: - Keychain + UserDefaults
+
+    /// 先读 Keychain；没有再读 UserDefaults，并迁进 Keychain（旧安装只写在 UD 里）。
+    private static func readPersisted(key: String) -> String? {
+        if let value = KeychainHelper.shared.read(forKey: key), !value.isEmpty {
+            return value
+        }
+        if let value = UserDefaults.standard.string(forKey: key), !value.isEmpty {
+            KeychainHelper.shared.save(value, forKey: key)
+            return value
+        }
+        return nil
+    }
+
+    private static func writePersisted(_ value: String?, key: String) {
+        if let value, !value.isEmpty {
+            KeychainHelper.shared.save(value, forKey: key)
+            UserDefaults.standard.set(value, forKey: key)
+        } else {
+            KeychainHelper.shared.delete(forKey: key)
+            UserDefaults.standard.removeObject(forKey: key)
+        }
     }
 }

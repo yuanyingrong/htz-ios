@@ -85,6 +85,10 @@ struct WaitWidgetView: View {
                 }
                 ProgressView(value: progress.fraction)
                     .tint(accent)
+                Text("总 \(entry.total) 次")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
                 Button(intent: AddWaitIntent()) {
                     Text("+1")
                         .font(.system(size: 15, weight: .medium))
@@ -137,6 +141,10 @@ struct WaitWidgetView: View {
                 if let progress = entry.progress {
                     Text("今日 \(progress.today) / \(progress.goal) 次")
                         .font(.system(size: 12))
+                        .monospacedDigit()
+                    Text("总 \(entry.total) 次")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
                         .monospacedDigit()
                     Gauge(value: progress.fraction) { EmptyView() }
                         .gaugeStyle(.accessoryLinearCapacity)

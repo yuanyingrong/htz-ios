@@ -29,9 +29,9 @@ public struct CheckInContext: Equatable, Sendable {
 
 /// 把当天的记录映射成 `POST /saveReportInfo` 的表单。
 public enum CheckInPayload {
-    /// 服务端没返回模板时的兜底顺序（与十年持志默认模板一致）。
+    /// 服务端没返回模板时的兜底顺序（与十年持志默认模板 / 养气功课 + 善本一致）。
     public static let fallbackTitles = [
-        "静坐", "站桩", "诵读经典", "经典学习", "宽两秒", "早睡", "早起", "运动"
+        "早睡", "早起", "静坐", "站桩", "宽两秒", "诵读经典", "经典学习", "七分饱", "运动", "善本"
     ]
 
     /// 保留 `existing` 里当天已在十年持志填好的内容，只覆盖能从 App 记录算出来的那几项。
@@ -184,13 +184,9 @@ public enum CheckInPayload {
             return RestClock.didEarlyWake(day.wakeAt) ? "1" : "0"
         case "运动":
             return "\(Int(max(0, day.moveMinutes).rounded()))"
-        // 善本、家务、家人陪伴取自服务端；取不到（nil）就不动，保留十年持志里已有的值。
+        // 善本条数取自服务端；取不到（nil）就不动，保留十年持志里已有的值。
         case "善本":
             return deeds.map { "\(max(0, $0.total))" }
-        case "家务":
-            return deeds.map { "\(max(0, $0.housework))" }
-        case "家人陪伴":
-            return deeds.map { "\(max(0, $0.familyTime))" }
         default:
             return nil
         }
@@ -231,12 +227,16 @@ public enum CheckInSyncError: Error, Equatable, LocalizedError, Sendable {
     case signedOut
     case http(Int)
     case badTemplate
+    case saveRejected(String)
 
     public var errorDescription: String? {
         switch self {
         case .signedOut: return "请先登录"
         case let .http(code): return "十年持志服务暂时不可用（\(code)）"
         case .badTemplate: return "没取到你的打卡模板，稍后重试"
+        case let .saveRejected(detail):
+            let trimmed = detail.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? "十年持志保存失败" : "十年持志保存失败：\(trimmed)"
         }
     }
 }
@@ -259,11 +259,21 @@ public struct CheckInRemote: Sendable {
         self.session = URLSession(configuration: configuration)
     }
 
+    /// 拼路径时强制保留 base 的 path 前缀（如 `/htz-checkin/`），避免无尾斜杠时被 `appendingPathComponent` 吃掉。
+    private func endpoint(_ path: String) -> URL {
+        var base = baseURL.absoluteString
+        if !base.hasSuffix("/") { base += "/" }
+        let trimmed = path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        return URL(string: base + trimmed) ?? baseURL.appendingPathComponent(trimmed)
+    }
+
     private func get(_ path: String, _ query: [String: String]) async throws -> Data {
-        var components = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)
+        var components = URLComponents(url: endpoint(path), resolvingAgainstBaseURL: false)
         components?.queryItems = query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
         guard let url = components?.url else { throw URLError(.badURL) }
-        let (data, response) = try await session.data(from: url)
+        var request = URLRequest(url: url)
+        request.setValue("HTZNext-CheckIn/1", forHTTPHeaderField: "User-Agent")
+        let (data, response) = try await session.data(for: request)
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             throw CheckInSyncError.http(http.statusCode)
         }
@@ -271,9 +281,10 @@ public struct CheckInRemote: Sendable {
     }
 
     public func save(fields: [String: String]) async throws {
-        var request = URLRequest(url: baseURL.appendingPathComponent("saveReportInfo"))
+        var request = URLRequest(url: endpoint("saveReportInfo"))
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        request.setValue("HTZNext-CheckIn/1", forHTTPHeaderField: "User-Agent")
         var allowed = CharacterSet.alphanumerics
         allowed.insert(charactersIn: "-._~")
         request.httpBody = fields
@@ -285,9 +296,17 @@ public struct CheckInRemote: Sendable {
             }
             .joined(separator: "&")
             .data(using: .utf8)
-        let (_, response) = try await session.data(for: request)
+        let (data, response) = try await session.data(for: request)
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             throw CheckInSyncError.http(http.statusCode)
+        }
+        let text = String(data: data, encoding: .utf8)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            ?? ""
+        // 线上成功体是纯文本 `success`；空体也常见。其它内容当失败，避免「看起来成功其实没写入」。
+        if !text.isEmpty, text.caseInsensitiveCompare("success") != .orderedSame,
+           !text.contains("success") {
+            throw CheckInSyncError.saveRejected(String(text.prefix(80)))
         }
     }
 
@@ -305,19 +324,27 @@ public struct CheckInRemote: Sendable {
         let userObject = Self.object(from: await userData)
         let existing = Self.stringFields(Self.object(from: try await reportData))
 
-        var templateId = existing["templateId"] ?? ""
-        if templateId.isEmpty { templateId = Self.text(userObject["templateId"]) }
-
+        let reportTemplateId = existing["templateId"] ?? ""
+        let userTemplateId = Self.text(userObject["templateId"])
+        // 先试当天记录上的模板，再试用户档上的；某个 id 取不到标题就换下一个，避免 H5 改模板后旧 id 把同步卡死。
+        var templateId = ""
         var titles: [String] = []
-        if !templateId.isEmpty {
-            titles = Self.titles(from: try? await get("getReportTemplateById", ["id": templateId]))
-            if titles.isEmpty {
-                titles = Self.titles(from: try? await get("getReportTemplateById", ["id": templateId]))
+        for candidate in [reportTemplateId, userTemplateId] where !candidate.isEmpty {
+            let loaded = Self.titles(from: try? await get("getReportTemplateById", ["id": candidate]))
+            if !loaded.isEmpty {
+                templateId = candidate
+                titles = loaded
+                break
             }
-            // 有自己的模板却没取到：不退回默认模板，免得把值写进错位的格子。
-            if titles.isEmpty { throw CheckInSyncError.badTemplate }
-        } else {
+        }
+        if titles.isEmpty {
+            let hadNamedTemplate = !reportTemplateId.isEmpty || !userTemplateId.isEmpty
+            // 挂过模板却一个都取不到：不退默认，免得写进错位格子。
+            if hadNamedTemplate { throw CheckInSyncError.badTemplate }
             titles = Self.titles(from: try? await get("getAllDefaultTemplate2", [:]))
+            if titles.isEmpty { titles = CheckInPayload.fallbackTitles }
+            if titles.isEmpty { throw CheckInSyncError.badTemplate }
+            templateId = "2"
         }
         return CheckInContext(
             templateId: templateId,
@@ -418,7 +445,7 @@ public enum CheckInSync {
     /// 开关变了（系统设置里点的）。App 这边收到就把今天发一次。
     public static let enabledDidChange = Notification.Name("quicknotes.checkin.enabledDidChange")
 
-    /// 记录变了就自动同步到十年持志。开关在「系统设置」里，**默认关**；关着时宽两秒、养气功课、善本都不发，
+    /// 记录变了就自动同步到十年持志。开关在「系统设置」里，**默认开**；关着时宽两秒、养气功课、善本都不发，
     /// 小组件点一下也只记在本机。
     public static func isEnabled(account: String? = QuickNotesShared.account) -> Bool {
         guard let account, !account.isEmpty else { return false }
@@ -428,7 +455,7 @@ public enum CheckInSync {
         if let legacy = UserDefaults.standard.object(forKey: "quicknotes.practice.autosync_checkin.\(account)") as? Bool {
             return legacy
         }
-        return false
+        return true
     }
 
     public static func setEnabled(_ enabled: Bool, account: String? = QuickNotesShared.account) {

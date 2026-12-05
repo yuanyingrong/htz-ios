@@ -50,7 +50,7 @@ public enum WaitContent {
 
     /// Everything the student can read on these pages, for the wording check in tests.
     static var allText: [String] {
-        var text = [plusTitle, goalDone, goalLabel]
+        var text = [plusTitle, goalDone, goalLabel] + WaitReminderCopy.allText
         text += WaitStage.allCases.flatMap { stage in
             steps(for: stage).flatMap { [$0.title, $0.note ?? ""] } + [stage.title, tagline(stage), goalText(stage), goalShort(stage)]
         }
@@ -98,16 +98,20 @@ extension WaitStoreClient: DependencyKey {
                 store.add($0)
                 QuickNotesShared.reloadWidgets()
                 CheckInSyncCenter.shared.kick()
+                refreshReminders()
             },
             remove: {
                 store.remove(id: $0)
                 QuickNotesShared.reloadWidgets()
                 CheckInSyncCenter.shared.kick()
+                refreshReminders()
             },
             stage: { QuickNotesShared.stage(for: AuthManager.shared.unionid) },
             saveStage: {
                 QuickNotesShared.setStage($0, for: AuthManager.shared.unionid)
                 CheckInSyncCenter.shared.kick()
+                // 目标随阶段变，提醒要跟着重算。
+                refreshReminders()
             },
             note: { WaitNotes.text(on: $0, in: noteStore) ?? "" },
             saveNote: { text, day in
@@ -116,6 +120,11 @@ extension WaitStoreClient: DependencyKey {
             }
         )
     }()
+
+    /// 次数或阶段变了：重排归零提醒（练到目标就撤掉今天剩下的）。
+    private static func refreshReminders() {
+        Task { await WaitReminderNotifier.shared.reschedule() }
+    }
 
     /// A fresh in-memory store per test.
     public static var testValue: WaitStoreClient {

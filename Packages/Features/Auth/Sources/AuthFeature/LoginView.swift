@@ -71,9 +71,12 @@ public struct LoginView: View {
                             store.send(.wechatLoginTapped)
                         }) {
                             HStack(spacing: HTZSpacing.sm) {
-                                if store.isLoading {
+                                if store.isLoading && store.loginOrigin == .wechat {
                                     ProgressView()
                                         .tint(Color.htzBackground)
+                                    Text("正在登录…")
+                                        .font(.htzHeadline)
+                                        .bold()
                                 } else {
                                     Image("wechat", bundle: .main)
                                         .renderingMode(.template)
@@ -105,11 +108,19 @@ public struct LoginView: View {
                             store.send(.appleLoginTapped)
                         }) {
                             HStack(spacing: HTZSpacing.sm) {
-                                Image(systemName: "apple.logo")
-                                    .font(.system(size: 18, weight: .semibold))
-                                Text("通过 Apple 登录")
-                                    .font(.htzHeadline)
-                                    .bold()
+                                if store.isLoading && store.loginOrigin == .apple {
+                                    ProgressView()
+                                        .tint(Color.htzLabel)
+                                    Text("正在登录…")
+                                        .font(.htzHeadline)
+                                        .bold()
+                                } else {
+                                    Image(systemName: "apple.logo")
+                                        .font(.system(size: 18, weight: .semibold))
+                                    Text("通过 Apple 登录")
+                                        .font(.htzHeadline)
+                                        .bold()
+                                }
                             }
                             .foregroundColor(Color.htzLabel)
                             .frame(maxWidth: .infinity)

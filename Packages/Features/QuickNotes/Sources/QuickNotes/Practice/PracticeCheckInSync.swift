@@ -68,21 +68,35 @@ extension PracticeCheckInClient: DependencyKey {
                 fresh = stored
             }
             QuickNotesShared.setCheckInBaseURL(APIHost.checkIn)
-            let remote = CheckInRemote(baseURL: APIHost.checkIn)
+            let host = APIHost.checkIn
+            let remote = CheckInRemote(baseURL: host)
             #if DEBUG
-            print("[PracticeCheckInSync] checkIn host = \(APIHost.checkIn.absoluteString)")
+            print("[PracticeCheckInSync] checkIn host = \(host.absoluteString) account=\(userId)")
             #endif
             let deeds = await DeedCountsSource.counts(on: fresh.dayStart, account: userId)
-            try await CheckInSync.sync(
-                day: fresh,
-                waitCount: waitCount,
-                stage: stage,
-                deeds: deeds,
-                share: WaitNotes.text(on: fresh.dayStart),
-                now: now,
-                account: userId,
-                remote: remote
-            )
+            do {
+                try await CheckInSync.sync(
+                    day: fresh,
+                    waitCount: waitCount,
+                    stage: stage,
+                    deeds: deeds,
+                    share: WaitNotes.text(on: fresh.dayStart),
+                    now: now,
+                    account: userId,
+                    remote: remote
+                )
+            } catch {
+                #if DEBUG
+                let detail = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                throw NSError(
+                    domain: "PracticeCheckInSync",
+                    code: (error as NSError).code,
+                    userInfo: [NSLocalizedDescriptionKey: "\(detail) · \(host.host ?? host.absoluteString)"]
+                )
+                #else
+                throw error
+                #endif
+            }
             // 这一趟已经把今天发出去了，别让稍后的「记录有变化」再重复发一遍。
             await CheckInSyncCenter.shared.settle(day: fresh.dayStart)
         }

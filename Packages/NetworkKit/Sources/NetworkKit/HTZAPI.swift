@@ -23,6 +23,11 @@ public enum HTZAPI {
     case login(code: String)
     case loginWithUnionid(parameters: [String: Any])
     case loginWithApple(parameters: [String: Any])
+    /// sutra 手机号短信登录（Debug 固定码 / 网页短信同一条链路）。
+    case loginWithSms(mobile: String, code: String)
+    case sendLoginSms(mobile: String)
+    /// 十年持志：补登记用户（含默认模板），使打卡圈与同步能按 unionid 找到人。
+    case ensureCheckInUser(id: String, nickname: String)
     case deleteAccount
     case cancelDeleteAccount
     case addUserInfo(parameters: [String: Any])
@@ -92,12 +97,42 @@ public enum APIHost {
         return URL(string: "http://app.htzchina.org:8081/")!
     }
 
-    private static func debugOverride(_ key: String) -> URL? {
+    /// Debug 默认连广州测试机。Scheme 环境变量仍可覆盖；Xcode 常把 Scheme 写回旧局域网地址，所以主机不依赖 Scheme。
+    #if DEBUG
+    private static let debugHostDefaults: [String: String] = [
+        "HTZ_API_MAIN": "http://119.91.239.58/htz-api/",
+        "HTZ_API_CHECKIN": "http://119.91.239.58/htz-checkin/",
+        "HTZ_H5_BASE": "http://119.91.239.58/htz/",
+    ]
+
+    /// Debug 固定短信验证码。优先环境变量 `HTZ_SMS_DEV_CODE`；连广州测试机时默认 `123456`。
+    public static var debugSmsDevCode: String? {
+        if let value = ProcessInfo.processInfo.environment["HTZ_SMS_DEV_CODE"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !value.isEmpty {
+            return value
+        }
+        if isGuangzhouTest(main) { return "123456" }
+        return nil
+    }
+    #endif
+
+    fileprivate static func debugOverride(_ key: String) -> URL? {
         #if DEBUG
-        if let value = ProcessInfo.processInfo.environment[key], let url = URL(string: value) { return url }
+        if let value = ProcessInfo.processInfo.environment[key], let url = URL(string: value), !isStaleLocalLabHost(url) {
+            return url
+        }
+        if let value = debugHostDefaults[key], let url = URL(string: value) { return url }
         #endif
         return nil
     }
+
+    /// 本机联调栈已停；Scheme 里若还留着旧局域网地址，当作无效，改走 Debug 默认（广州机）。
+    #if DEBUG
+    private static func isStaleLocalLabHost(_ url: URL) -> Bool {
+        guard let host = url.host else { return false }
+        return host == "10.255.160.19" || host == "127.0.0.1" || host == "localhost"
+    }
+    #endif
     public static let legacyJSON = URL(string: "http://htzshanghai.top/resources/app_json/")!
     public static let sutraOSS = "https://htz-sutra.oss-cn-shanghai.aliyuncs.com/"
 }
@@ -120,11 +155,11 @@ public enum WebPage {
 
     private static func h5Override(path: String) -> URL? {
         #if DEBUG
-        if let base = ProcessInfo.processInfo.environment["HTZ_H5_BASE"], !base.isEmpty {
-            return URL(string: base.hasSuffix("/") ? base + path : base + "/" + path)
-        }
-        #endif
+        guard let base = APIHost.debugOverride("HTZ_H5_BASE")?.absoluteString, !base.isEmpty else { return nil }
+        return URL(string: base.hasSuffix("/") ? base + path : base + "/" + path)
+        #else
         return nil
+        #endif
     }
     public static let help = URL(string: "http://android.neixinchan.com/resources/apk/help.md")!
     public static let academy = URL(string: "https://htz.org.cn/htsy/purpose/")!
@@ -139,7 +174,7 @@ extension HTZAPI: TargetType {
              .markNotificationsRead, .feedbackAdd, .feedbackUpload, .studyDuration, .studyCompleted,
              .reportUsage, .reportStudyCompleted:
             return APIHost.personal
-        case .checkInUser, .checkInMonth, .checkInTemplate, .checkInDefaultTemplate, .checkInReportByDate, .saveCheckInReport:
+        case .checkInUser, .checkInMonth, .checkInTemplate, .checkInDefaultTemplate, .checkInReportByDate, .saveCheckInReport, .ensureCheckInUser:
             return APIHost.checkIn
         default:
             return APIHost.main
@@ -156,6 +191,9 @@ extension HTZAPI: TargetType {
         case .login: return "post/login"
         case .loginWithUnionid: return "post/login/unionid"
         case .loginWithApple: return "post/login/apple"
+        case .loginWithSms: return "post/login/sms"
+        case .sendLoginSms: return "post/login/sms/send"
+        case .ensureCheckInUser: return "save"
         case .deleteAccount: return "post/user/delete"
         case .cancelDeleteAccount: return "post/user/delete/cancel"
         case .addUserInfo: return "userinfo/add"
@@ -221,6 +259,25 @@ extension HTZAPI: TargetType {
             return json(["id": itemId])
         case let .login(code):
             return json(["code": code])
+        case let .loginWithSms(mobile, code):
+            return json(["mobile": mobile, "code": code])
+        case let .sendLoginSms(mobile):
+            return json(["mobile": mobile])
+        case let .ensureCheckInUser(id, nickname):
+            // 与广州测试默认模板（养气功课顺序 + 善本）对齐；open=1 才会进打卡圈。
+            return .requestParameters(
+                parameters: [
+                    "id": id,
+                    "unionid": id,
+                    "nickname": nickname,
+                    "name": nickname,
+                    "templateId": "2",
+                    "open": "1",
+                    "planInfoFlag": "1",
+                    "gender": "1"
+                ],
+                encoding: URLEncoding.httpBody
+            )
         case let .loginWithUnionid(parameters), let .loginWithApple(parameters), let .updateUserInfo(parameters),
              let .feedbackAdd(parameters), let .addUserInfo(parameters):
             return json(parameters)
@@ -308,7 +365,7 @@ extension HTZAPI: TargetType {
         switch self {
         case .feedbackUpload:
             break // multipart: Moya sets the boundary itself
-        case .saveCheckInReport:
+        case .saveCheckInReport, .ensureCheckInUser:
             headers["Content-Type"] = "application/x-www-form-urlencoded"
         default:
             headers["Content-Type"] = "application/json"

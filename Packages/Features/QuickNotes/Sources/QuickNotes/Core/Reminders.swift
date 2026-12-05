@@ -26,7 +26,7 @@ public enum NoteModule: String, CaseIterable, Equatable, Sendable {
     var reminderBody: String {
         switch self {
         case .deed: return "想起今天做的一件好事，就记一笔。"
-        case .wait: return "心情来的时候，宽两秒。"
+        case .wait: return WaitReminderCopy.daily
         case .observation: return "做一次观察，记下此刻心里有什么。"
         case .practice: return "九点将至。亥时将入，若能早歇，作息可满。"
         }
@@ -40,6 +40,12 @@ public enum NoteModule: String, CaseIterable, Equatable, Sendable {
         case .practice: return 21 * 60
         }
     }
+
+    /// 宽两秒的提醒默认开（时间固定，练到当天目标就不再发）；其余模块默认关。
+    var defaultReminderIsOn: Bool { self == .wait }
+
+    /// 宽两秒的三个时间是固定的，不让学员选。
+    var hasFixedTimes: Bool { self == .wait }
 
     var notificationID: String { "htz.quicknotes.\(rawValue)" }
 }
@@ -61,8 +67,8 @@ public enum ReminderAuthorization: Equatable, Sendable {
     case allowed
 }
 
-/// Local-notification access for the quick notes. A module's reminder is one repeating daily
-/// request, so the four modules use four of the app's 64 pending-notification slots.
+/// Local-notification access for the quick notes. 善本 / 观察表 / 养气功课各用一条每天重复的通知；
+/// 宽两秒走条件式归零提醒（`WaitReminderNotifier`），最多占 `WaitReminderPlanner.maxPending` 条。
 public struct ReminderClient: Sendable {
     public var authorization: @Sendable () async -> ReminderAuthorization
     public var requestAuthorization: @Sendable () async -> Bool
@@ -99,6 +105,11 @@ extension ReminderClient: DependencyKey {
         load: { module in ReminderStorage.load(module) },
         apply: { module, setting in
             ReminderStorage.save(setting, for: module)
+            // 宽两秒的提醒是条件式的（练到目标就不再发，累计还在时傍晚和睡前各加一次），不能用每天重复的通知。
+            if module == .wait {
+                await WaitReminderNotifier.shared.reschedule()
+                return
+            }
             let center = UNUserNotificationCenter.current()
             center.removePendingNotificationRequests(withIdentifiers: [module.notificationID])
             guard setting.isOn else { return }
@@ -117,7 +128,7 @@ extension ReminderClient: DependencyKey {
     public static let testValue = ReminderClient(
         authorization: { .allowed },
         requestAuthorization: { true },
-        load: { ReminderSetting(isOn: false, minutes: $0.defaultReminderMinutes) },
+        load: { ReminderSetting(isOn: $0.defaultReminderIsOn, minutes: $0.defaultReminderMinutes) },
         apply: { _, _ in }
     )
 }
@@ -129,7 +140,7 @@ extension DependencyValues {
     }
 }
 
-private enum ReminderStorage {
+enum ReminderStorage {
     static func key(_ module: NoteModule) -> String {
         let account = AuthManager.shared.unionid ?? ""
         return "quicknotes.reminder.\(module.rawValue).\(account.isEmpty ? "guest" : account)"
@@ -140,7 +151,7 @@ private enum ReminderStorage {
            let setting = try? JSONDecoder().decode(ReminderSetting.self, from: data) {
             return setting
         }
-        return ReminderSetting(isOn: false, minutes: module.defaultReminderMinutes)
+        return ReminderSetting(isOn: module.defaultReminderIsOn, minutes: module.defaultReminderMinutes)
     }
 
     static func save(_ setting: ReminderSetting, for module: NoteModule) {
@@ -161,7 +172,7 @@ public struct ReminderSettingsFeature {
 
         public init(module: NoteModule, setting: ReminderSetting? = nil) {
             self.module = module
-            self.setting = setting ?? ReminderSetting(isOn: false, minutes: module.defaultReminderMinutes)
+            self.setting = setting ?? ReminderSetting(isOn: module.defaultReminderIsOn, minutes: module.defaultReminderMinutes)
         }
     }
 
@@ -184,10 +195,21 @@ public struct ReminderSettingsFeature {
                 let module = state.module
                 return .run { send in
                     var setting = reminders.load(module)
-                    // The user may have switched notifications off in system settings since.
-                    if setting.isOn, await reminders.authorization() != .allowed {
-                        setting.isOn = false
-                        await reminders.apply(module, setting)
+                    if setting.isOn {
+                        var status = await reminders.authorization()
+                        // 默认开着的提醒（宽两秒）：第一次来到这一页时请求通知权限。
+                        if status == .notDetermined {
+                            _ = await reminders.requestAuthorization()
+                            status = await reminders.authorization()
+                        }
+                        if status != .allowed {
+                            // The user may have switched notifications off in system settings.
+                            setting.isOn = false
+                            await reminders.apply(module, setting)
+                        } else if module.defaultReminderIsOn {
+                            // 刚授权：把提醒排上（回到前台时也会重排，这里只是不用等）。
+                            await reminders.apply(module, setting)
+                        }
                     }
                     await send(.loaded(setting))
                 }
@@ -232,23 +254,28 @@ public struct ReminderSettingsFeature {
 
 public struct ReminderSettingsView: View {
     let store: StoreOf<ReminderSettingsFeature>
+    /// 想说得更具体的模块（宽两秒）用它换掉开关下面那行默认说明。
+    let subtitle: String?
 
-    public init(store: StoreOf<ReminderSettingsFeature>) {
+    public init(store: StoreOf<ReminderSettingsFeature>, subtitle: String? = nil) {
         self.store = store
+        self.subtitle = subtitle
     }
+
+    private var showsTimePicker: Bool { !store.module.hasFixedTimes }
 
     public var body: some View {
         WithPerceptionTracking {
             VStack(spacing: 0) {
                 HTZSwitchRow(
                     "每日提醒",
-                    subtitle: store.isDenied ? "通知未开启，请在系统设置里允许「黄庭书院」发送通知" : "每天固定时间轻轻提醒一次，不想要可以关掉",
+                    subtitle: store.isDenied ? "通知未开启，请在系统设置里允许「黄庭书院」发送通知" : (subtitle ?? "每天固定时间轻轻提醒一次，不想要可以关掉"),
                     isOn: Binding(
                         get: { store.setting.isOn },
                         set: { store.send(.toggled($0)) }
                     )
                 )
-                if store.setting.isOn {
+                if store.setting.isOn, showsTimePicker {
                     HTZDivider()
                     HStack {
                         Text("提醒时间")

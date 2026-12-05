@@ -25,7 +25,8 @@ public enum WaitCounter {
         )
         store.add(entry)
         QuickNotesShared.reloadWidgets()
-        return WaitLogic.stats(store.all(), now: now)
+        let current = entry.stage
+        return WaitLogic.stats(store.all(), stage: current, now: now)
     }
 
     /// Today's count against the goal of the stage the student chose (宽两秒 when none yet),
@@ -41,13 +42,15 @@ public enum WaitCounter {
         return WaitLogic.progress(store.all(), stage: current, now: now)
     }
 
-    /// Today's and the running count, or `nil` when nobody is signed in.
+    /// 今日次数 + 与十年持志同规则的「总次数」；没登录返回 `nil`。
     public static func stats(
         now: Date = Date(),
         store: RecordStore<WaitEntry> = sharedStore(),
-        account: String? = QuickNotesShared.account
+        account: String? = QuickNotesShared.account,
+        stage: WaitStage? = nil
     ) -> NoteStats? {
         guard let account, !account.isEmpty else { return nil }
-        return WaitLogic.stats(store.all(), now: now)
+        let current = stage ?? QuickNotesShared.stage(for: account) ?? .wide
+        return WaitLogic.stats(store.all(), stage: current, now: now)
     }
 }

@@ -51,13 +51,14 @@ public struct DebugHostBanner: View {
     }
 
     private var summaryTitle: String {
-        let mainLocal = APIHost.isLikelyLocal(APIHost.main)
-        let checkInLocal = APIHost.isLikelyLocal(APIHost.checkIn)
-        let h5Local = APIHost.isLikelyLocal(WebPage.tenYears)
-        if mainLocal && checkInLocal && h5Local {
+        let hosts = [APIHost.main, APIHost.checkIn, WebPage.tenYears]
+        if hosts.allSatisfy(APIHost.isLikelyLocal) {
             return "Debug · 主服务/打卡/H5 均为本地"
         }
-        if !mainLocal && !checkInLocal && !h5Local {
+        if hosts.allSatisfy(APIHost.isGuangzhouTest) {
+            return "Debug · 主服务/打卡/H5 均为广州测试机"
+        }
+        if hosts.allSatisfy({ !APIHost.isLikelyLocal($0) && !APIHost.isGuangzhouTest($0) }) {
             return "Debug · 主服务/打卡/H5 均为生产"
         }
         return "Debug · 混合（点开看地址）"
@@ -88,6 +89,11 @@ public extension APIHost {
             || host.hasPrefix("10.")
             || host.hasPrefix("192.168.")
             || host.hasPrefix("172.")
+    }
+
+    /// 广州单用户测试机（`yizhidao` / 119.91.239.58）。
+    static func isGuangzhouTest(_ url: URL) -> Bool {
+        url.host == "119.91.239.58"
     }
 }
 #endif
