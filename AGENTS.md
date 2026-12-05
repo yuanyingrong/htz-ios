@@ -32,9 +32,9 @@
 
 ## Current status (2026-12-06)
 - 分支 `feature/rf-zhihao`，已同步推送到 GitHub（`origin`）和 Gitee（`gitee`）。本机没有本地 `master` 分支（远端有 `origin/master`、`gitee/master`）。本地目录现为 `htz-ios`（与远程仓库名一致）。
-- 已提交：日课整包 / 底栏 / 封面缓存（11-29）、同步到十年持志 `CheckInSync`（`e44f687`，默认开）、微信 / Apple 绑定手机可跳过、善本全 H5 并删原生本机善本（`c75d16d`）。工作区还有未提交改动：宽两秒条件式归零提醒（`WaitReminder*`）、相关闹钟配额调整、Auth / NetworkKit / Web 媒体选择等。
+- 已提交：日课整包 / 底栏 / 封面缓存（11-29）、同步到十年持志 `CheckInSync`（`e44f687`，默认开）、微信 / Apple 绑定手机可跳过、善本全 H5 并删原生本机善本（`c75d16d`）、宽两秒条件式归零提醒与登录/同步加固（`0f89f2e`）。
 - 善本后续仍待：部署 sutra `api-server` + `storage-server` → H5 `deploy.sh` → App；真机验 WKWebView 选图/拍照。方案与清单见 `openspec/changes/shanben-circle/`（第 3 节原生本机优先已作废）。
-- 签名与发布：Bundle `cn.org.htz.next.HTZNext`（小组件 `cn.org.htz.next.HTZNext.widgets`）、团队 `QCGC77U855`、App Group `group.cn.org.htz.next.HTZNext`；已加 `PrivacyInfo.xcprivacy`、`ITSAppUsesNonExemptEncryption=false`、Associated Domains `applinks:app.neixinchan.com:9500`。⚠ 生产 `cert-server/apple-app-site-association` 的 `appID` 仍是 `cn.org.htz`，需加上 `QCGC77U855.cn.org.htz.next.HTZNext`（待确认）。Release 未签名编译通过（2026-11-29）；TestFlight / 外测仍待。
+- 签名与发布：Bundle `cn.org.htz.next.HTZNext`（小组件 `cn.org.htz.next.HTZNext.widgets`）、团队 `QCGC77U855`、App Group `group.cn.org.htz.next.HTZNext`；已加 `PrivacyInfo.xcprivacy`、`ITSAppUsesNonExemptEncryption=false`、Associated Domains `applinks:app.neixinchan.com:9500`。版本 `2.1.0`（build `1`，每次上传需递增）。仓库内 AASA 已含旧版 `QCGC77U855.cn.org.htz` 与新版 `QCGC77U855.cn.org.htz.next.HTZNext`，**生产 cert-server 仍待发布**。Release 未签名编译通过（2026-11-29）；TestFlight / 外测清单见`TESTFLIGHT-EXTERNAL.md`。
 - Apple 登录与注销：iOS `AppleSignInClient`；服务端 sutra `POST /post/login/apple`（分支 `feature/shanben` @ `f3924e5`）。本机联调过；**生产 `api-server` 未部署、`HTZ_APPLE_*` 未配置**；手册在 `~/Desktop/htz-apple-deploy/`（仓外）。
 - 进行中、未归档：`openspec/changes/quick-notes/`（打卡入口和底栏以该变更为准；`openspec/specs/` 里旧的首页打卡 / 三 Tab 合同已过时）。仍开着的项：善本微信卡片分享与四施文案复核、小组件真机验收、同步到十年持志真机联调（4g.4）、宽两秒归零提醒真机验收、Siri 短语、安卓打卡入口、社区 / 导出 / 换号提醒。
 - 闹钟真机测试通过（2026-11-29）。底栏返回与封面列表出图、日课小组件尚未真机验收。主机：`http://app.htzchina.org:9100`（fake-IP 代理会导致 9100 超时，需直连）。
