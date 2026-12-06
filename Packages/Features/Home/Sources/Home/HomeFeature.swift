@@ -207,13 +207,20 @@ public struct HomeFeature {
     private func loadRecentHistories() -> Effect<Action> {
         .run { send in
             let albums = try? await library.albums()
-            let allowed = albums?.libraryVisibleIDs
-            let recent = Array(
-                ((try? await library.histories()) ?? [])
-                    .aggregatedByLesson
-                    .filter { allowed?.contains($0.sutraId) ?? true }
-                    .prefix(3)
-            )
+            let histories = (try? await library.histories()) ?? []
+            let recent: [ListenHistoryItem]
+            if let albums {
+                let gate = await LibraryVisibility.gate(albums: albums) { id in
+                    (try? await library.items(id)) ?? library.cachedItems(id) ?? []
+                }
+                recent = Array(
+                    histories.aggregatedByLesson
+                        .filter { gate.allowsEpisode(sutraId: $0.sutraId, itemId: $0.itemId) }
+                        .prefix(3)
+                )
+            } else {
+                recent = Array(histories.aggregatedByLesson.prefix(3))
+            }
             let covers = await CoverLookup.signed(for: Set(recent.map(\.sutraId)), library: library)
             await send(.historiesLoaded(recent, covers: covers))
         }
@@ -384,9 +391,16 @@ public struct AlbumsFeature {
     private func loadRecent() -> Effect<Action> {
         .run { send in
             let albums = try? await library.albums()
-            let allowed = albums?.libraryVisibleIDs
-            let first = (try? await library.histories())?
-                .first { allowed?.contains($0.sutraId) ?? true }
+            let histories = (try? await library.histories()) ?? []
+            let first: ListenHistoryItem?
+            if let albums {
+                let gate = await LibraryVisibility.gate(albums: albums) { id in
+                    (try? await library.items(id)) ?? library.cachedItems(id) ?? []
+                }
+                first = histories.first { gate.allowsEpisode(sutraId: $0.sutraId, itemId: $0.itemId) }
+            } else {
+                first = histories.first
+            }
             await send(.recentLoaded(first))
         }
     }

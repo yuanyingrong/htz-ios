@@ -54,24 +54,30 @@ final class HomeTests: XCTestCase {
     }
 
     @MainActor
-    func testLockedEpisodeShowsAccessToastAndTrialPlays() async {
+    func testTeaserAlbumKeepsOnlyTrialEpisodesAndPlaysThem() async {
         let played = LockIsolated<[String]>([])
-        var state = AlbumDetailFeature.State(album: Album(id: "s", name: "专辑", imageUrl: nil))
-        state.items = [
-            SutraItem(id: "trial", lesson: 1, isTrial: 1),
-            SutraItem(id: "paid", lesson: 2)
-        ]
+        var state = AlbumDetailFeature.State(
+            album: Album(id: "s", name: "专辑", imageUrl: nil, isPaid: true, isPurchased: false, hasTrial: true)
+        )
         state.purchase = AlbumPurchase(isPaid: true, isPurchased: false, paidUrl: nil)
         let store = TestStore(initialState: state) {
             AlbumDetailFeature()
         } withDependencies: {
+            $0.library.histories = { [] }
             $0.playback.play = { tracks, index, _, _ in played.withValue { $0.append(tracks[index].id) } }
         }
-        await store.send(.trackTapped(state.items[1])) {
-            $0.toast = "暂无收听权限"
+        store.exhaustivity = .off
+        let all = [
+            SutraItem(id: "trial", lesson: 1, isTrial: 1),
+            SutraItem(id: "paid", lesson: 2)
+        ]
+        await store.send(.itemsLoaded(all)) {
+            $0.isLoading = false
+            $0.items = [SutraItem(id: "trial", lesson: 1, isTrial: 1)]
         }
-        await store.send(.trackTapped(state.items[0]))
+        await store.send(.trackTapped(store.state.items[0]))
         XCTAssertEqual(played.value, ["trial"])
+        XCTAssertEqual(AlbumDetailFeature.accessibleItems(all, needsPurchase: true).map(\.id), ["trial"])
     }
 
     @MainActor
@@ -140,14 +146,26 @@ final class HomeTests: XCTestCase {
     func testPurchaseRefreshUpdatesFlagsWithoutBuyToast() async {
         var state = AlbumDetailFeature.State(album: Album(id: "s", name: "专辑", imageUrl: nil))
         state.purchase = AlbumPurchase(isPaid: true, isPurchased: false, paidUrl: nil)
-        let store = TestStore(initialState: state) { AlbumDetailFeature() }
+        state.items = [SutraItem(id: "trial", lesson: 1, isTrial: 1)]
+        let full = [
+            SutraItem(id: "trial", lesson: 1, isTrial: 1),
+            SutraItem(id: "paid", lesson: 2)
+        ]
+        let store = TestStore(initialState: state) {
+            AlbumDetailFeature()
+        } withDependencies: {
+            $0.library.cachedItems = { _ in full }
+            $0.library.histories = { [] }
+        }
+        store.exhaustivity = .off
         await store.send(.purchaseLoaded(AlbumPurchase(isPaid: true, isPurchased: true, paidUrl: nil))) {
             $0.purchase = AlbumPurchase(isPaid: true, isPurchased: true, paidUrl: nil)
+            $0.items = full
         }
     }
 
     @MainActor
-    func testAlbumsLoadedHidesUnpurchasedPaid() async {
+    func testAlbumsLoadedKeepsTeasersHidesUnpurchasedWithoutTrial() async {
         let store = TestStore(initialState: HomeFeature.State()) {
             HomeFeature()
         } withDependencies: {
@@ -156,20 +174,23 @@ final class HomeTests: XCTestCase {
         store.exhaustivity = .off
         let free = Album(id: "f", name: "免费", imageUrl: nil, isPaid: false)
         let owned = Album(id: "o", name: "已购", imageUrl: nil, isPaid: true, isPurchased: true)
-        let locked = Album(id: "l", name: "未购", imageUrl: nil, isPaid: true, isPurchased: false)
-        await store.send(.albumsLoaded([free, owned, locked])) {
+        let locked = Album(id: "l", name: "未购无试听", imageUrl: nil, isPaid: true, isPurchased: false, hasTrial: false)
+        let teaser = Album(id: "t", name: "未购有试听", imageUrl: nil, isPaid: true, isPurchased: false, hasTrial: true)
+        await store.send(.albumsLoaded([free, owned, locked, teaser])) {
             $0.isLoading = false
             $0.libraryReady = true
-            $0.albums = [free, owned]
+            $0.albums = [free, owned, teaser]
         }
     }
 
     @MainActor
-    func testRecommendationsWaitForLibraryThenHideUnpurchased() async {
+    func testRecommendationsWaitForLibraryThenHideUnpurchasedWithoutTrial() async {
         let free = Album(id: "f", name: "免费", imageUrl: nil, isPaid: false)
-        let locked = Album(id: "l", name: "未购", imageUrl: nil, isPaid: true, isPurchased: false)
+        let locked = Album(id: "l", name: "未购", imageUrl: nil, isPaid: true, isPurchased: false, hasTrial: false)
+        let teaser = Album(id: "t", name: "试听", imageUrl: nil, isPaid: true, isPurchased: false, hasTrial: true)
         let freeBanner = Recommendation(sutraId: "f", name: "免费", imageUrl: nil, description: "")
         let paidBanner = Recommendation(sutraId: "l", name: "未购", imageUrl: nil, description: "")
+        let teaserBanner = Recommendation(sutraId: "t", name: "试听", imageUrl: nil, description: "")
         let store = TestStore(initialState: HomeFeature.State()) {
             HomeFeature()
         } withDependencies: {
@@ -177,15 +198,15 @@ final class HomeTests: XCTestCase {
         }
         store.exhaustivity = .off
 
-        await store.send(.recommendationsLoaded([freeBanner, paidBanner])) {
-            $0.pendingRecommendations = [freeBanner, paidBanner]
+        await store.send(.recommendationsLoaded([freeBanner, paidBanner, teaserBanner])) {
+            $0.pendingRecommendations = [freeBanner, paidBanner, teaserBanner]
             $0.recommendations = []
         }
-        await store.send(.albumsLoaded([free, locked])) {
+        await store.send(.albumsLoaded([free, locked, teaser])) {
             $0.isLoading = false
             $0.libraryReady = true
-            $0.albums = [free]
-            $0.recommendations = [freeBanner]
+            $0.albums = [free, teaser]
+            $0.recommendations = [freeBanner, teaserBanner]
         }
     }
 

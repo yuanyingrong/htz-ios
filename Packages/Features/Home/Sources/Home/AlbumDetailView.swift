@@ -182,8 +182,6 @@ public struct AlbumDetailView: View {
                         progress: store.progress[item.id],
                         isCurrent: playerStore.currentItem?.id == item.id,
                         isPlaying: playerStore.currentItem?.id == item.id && playerStore.isPlaying,
-                        isLocked: store.needsPurchase && !item.isTrialItem,
-                        showsTrial: store.needsPurchase && item.isTrialItem,
                         download: store.downloads[item.id],
                         selection: store.isSelecting ? store.selection.contains(item.id) : nil
                     )
@@ -233,8 +231,6 @@ private struct EpisodeRow: View {
     let isCurrent: Bool
     /// …and it is actually producing sound right now (drives the bar animation).
     let isPlaying: Bool
-    let isLocked: Bool
-    let showsTrial: Bool
     let download: DownloadRecord.State?
     let selection: Bool?
 
@@ -272,10 +268,10 @@ private struct EpisodeRow: View {
         .padding(.horizontal, 16)
         .frame(height: 64)
         .contentShape(Rectangle())
-        .opacity(selection != nil && (isLocked || download == .finished) ? 0.45 : 1)
+        .opacity(selection != nil && download == .finished ? 0.45 : 1)
     }
 
-    /// Right-hand cluster, same order as Android: animated bars, download state, trial badge.
+    /// Right-hand cluster: animated bars + download state (no lock / trial badge — teasers omit paid rows).
     private var trailing: some View {
         HStack(spacing: 10) {
             if isCurrent {
@@ -283,11 +279,7 @@ private struct EpisodeRow: View {
                     .frame(width: 30, height: 30)
                     .padding(.bottom, 5)
             }
-            if isLocked {
-                Image(systemName: "lock.fill")
-                    .font(.system(size: 14))
-                    .foregroundColor(HTZColor.hint)
-            } else if case let .downloading(fraction) = download {
+            if case let .downloading(fraction) = download {
                 ProgressView().scaleEffect(0.7).frame(width: 18, height: 18)
                 Text("\(Int(fraction * 100))%")
                     .font(.system(size: 10))
@@ -295,7 +287,6 @@ private struct EpisodeRow: View {
             } else if download == .finished {
                 HTZImage.downloaded.resizable().scaledToFit().frame(width: 18, height: 18)
             }
-            if showsTrial { HTZBadge(.trial) }
         }
         .padding(.trailing, 10)
     }

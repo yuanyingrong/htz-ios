@@ -953,7 +953,8 @@ private extension Album {
             isPaid: isPaid,
             price: price,
             isPurchased: isPurchased,
-            paidUrl: paidUrl
+            paidUrl: paidUrl,
+            hasTrial: hasTrial
         )
     }
 }

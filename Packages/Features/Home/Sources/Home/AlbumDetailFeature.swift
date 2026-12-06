@@ -30,7 +30,7 @@ public struct AlbumDetailFeature {
             // Paint chapters on the first frame when we already have a cache hit (no spinner flash).
             if let cached = LibraryAPI.cachedItems(sutraId: album.id), !cached.isEmpty {
                 let sorted = AlbumDetailFeature.sortedAscending(cached)
-                items = sorted
+                items = AlbumDetailFeature.accessibleItems(sorted, needsPurchase: purchase?.isPaid == true && purchase?.isPurchased != true)
                 isLoading = false
             }
         }
@@ -40,6 +40,7 @@ public struct AlbumDetailFeature {
             return purchase.isPaid && !purchase.isPurchased
         }
 
+        /// Unpurchased paid episodes are omitted from `items`; kept for defensive checks.
         public func isLocked(_ item: SutraItem) -> Bool {
             needsPurchase && !item.isTrialItem
         }
@@ -101,7 +102,8 @@ public struct AlbumDetailFeature {
                 // Cache-first: show stored chapters immediately, then refresh over the network.
                 if state.items.isEmpty, let cached = library.cachedItems(sutraId), !cached.isEmpty {
                     let sorted = Self.sortedAscending(cached)
-                    state.items = state.isAscending ? sorted : sorted.reversed()
+                    let ordered = state.isAscending ? sorted : sorted.reversed()
+                    state.items = Self.accessibleItems(ordered, needsPurchase: state.needsPurchase)
                 }
                 state.isLoading = state.items.isEmpty
                 let hadCachedItems = !state.items.isEmpty
@@ -144,7 +146,8 @@ public struct AlbumDetailFeature {
             case let .itemsLoaded(items):
                 state.isLoading = false
                 let sorted = Self.sortedAscending(items)
-                let next = state.isAscending ? sorted : sorted.reversed()
+                let ordered = state.isAscending ? sorted : sorted.reversed()
+                let next = Self.accessibleItems(ordered, needsPurchase: state.needsPurchase)
                 // Skip no-op writes so the nav chrome does not rebuild when cache == network.
                 if state.items != next {
                     state.items = next
@@ -204,8 +207,23 @@ public struct AlbumDetailFeature {
                 return .none
 
             case let .purchaseLoaded(purchase):
+                let wasTeaser = state.needsPurchase
                 if state.purchase != purchase {
                     state.purchase = purchase
+                }
+                // Purchased → restore full chapter list from cache; still teaser → keep trials only.
+                if wasTeaser && !state.needsPurchase {
+                    if let cached = library.cachedItems(state.album.id), !cached.isEmpty {
+                        let sorted = Self.sortedAscending(cached)
+                        state.items = state.isAscending ? sorted : sorted.reversed()
+                    }
+                    return loadProgress(state: state)
+                }
+                if state.needsPurchase {
+                    let next = Self.accessibleItems(state.items, needsPurchase: true)
+                    if state.items != next {
+                        state.items = next
+                    }
                 }
                 return .none
 
@@ -213,19 +231,12 @@ public struct AlbumDetailFeature {
                 if state.isSelecting {
                     return .send(.toggleSelection(item.id))
                 }
-                if state.isLocked(item) {
-                    state.toast = "暂无收听权限"
-                    return .none
-                }
                 // Like Android: an episode that was left midway continues from there.
                 return play(state: state, itemId: item.id, position: Double(state.resumePosition(of: item)))
 
             case .resumeTapped:
                 guard let resume = state.resume else { return .none }
-                if let item = state.items.first(where: { $0.id == resume.itemId }), state.isLocked(item) {
-                    state.toast = "暂无收听权限"
-                    return .none
-                }
+                guard state.items.contains(where: { $0.id == resume.itemId }) else { return .none }
                 return play(state: state, itemId: resume.itemId, position: Double(resume.lastPositionSeconds))
 
             case .toggleSort:
@@ -257,10 +268,6 @@ public struct AlbumDetailFeature {
                 return .none
 
             case let .downloadTapped(item):
-                if state.isLocked(item) {
-                    state.toast = "暂无收听权限"
-                    return .none
-                }
                 return download(state: state, items: [item])
 
             case .startSelecting:
@@ -274,8 +281,7 @@ public struct AlbumDetailFeature {
                 return .none
 
             case let .toggleSelection(id):
-                guard let item = state.items.first(where: { $0.id == id }),
-                      !state.isLocked(item),
+                guard state.items.contains(where: { $0.id == id }),
                       state.downloads[id] != .finished else { return .none }
                 if state.selection.contains(id) {
                     state.selection.remove(id)
@@ -286,7 +292,7 @@ public struct AlbumDetailFeature {
 
             case .selectAll:
                 let selectable = state.items
-                    .filter { !state.isLocked($0) && state.downloads[$0.id] != .finished }
+                    .filter { state.downloads[$0.id] != .finished }
                     .map(\.id)
                 state.selection = state.selection.count == selectable.count ? [] : Set(selectable)
                 return .none
@@ -364,6 +370,11 @@ public struct AlbumDetailFeature {
                 await send(.purchaseLoaded(purchase))
             }
         }
+    }
+
+    /// Unpurchased paid albums only keep trial episodes — the rest are treated as absent.
+    static func accessibleItems(_ items: [SutraItem], needsPurchase: Bool) -> [SutraItem] {
+        needsPurchase ? items.filter(\.isTrialItem) : items
     }
 
     static func sortedAscending(_ items: [SutraItem]) -> [SutraItem] {

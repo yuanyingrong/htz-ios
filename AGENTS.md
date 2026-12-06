@@ -17,7 +17,7 @@
 - Downloads：`\.downloads` / `DownloadCenter`；网络：`\.library` → `LibraryAPI`
 - Share：`\.shareClient`（`ShareClient`）；微信 SDK 只在 app target、真机分支注入（`#if !targetEnvironment(simulator)`），并链接随仓库提供的 `HTZNext/Vendor/WechatOpenSDK`（2.0.4，仅 arm64；模拟器不链接）。HTZNext 不再依赖 `htz/Pods`，真机编译不用先 `pod install`。升级 SDK 见该目录 `README.md`。
 - Dialogs：清空/退出等用 `htzConfirmSheet`；居中确认弹窗用 `htzCenterDialog`（勿再加系统 `confirmationDialog`/`alert` 做同类确认）
-- Library：HTZNext **不提供应用内购买**；只展示免费 + 其他平台已购专辑（`Album.isLibraryVisible`），登录/绑手机后重拉列表。播放无权限时提示「暂无收听权限」，不出现价格或第三方购买页。
+- Library：HTZNext **不提供应用内购买**；书架展示免费、其他平台已购，以及**未购但带试听集**的付费专辑（`Album.isLibraryVisible` = 免费 / 已购 / `hasTrial`）。未购付费专辑详情与播放队列**只保留 `is_trial` 集**，其余当不存在（无锁、无试听角标、无购买入口）。无试听的未购付费专辑整张不出现。登录/绑手机后重拉列表。服务端签名仍会拦非试听付费集；播放器若碰到拒绝仍可提示「暂无收听权限」。
 - Legacy：UIKit + CocoaPods + SnapKit；类型前缀 `HTZ`
 
 ## Layout & conventions

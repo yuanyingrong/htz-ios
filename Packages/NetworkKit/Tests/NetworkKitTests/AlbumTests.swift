@@ -69,15 +69,44 @@ final class AlbumTests: XCTestCase {
         XCTAssertFalse(album.isLibraryVisible)
     }
 
-    func testLibraryVisibleKeepsFreeAndPurchasedOnly() {
+    func testLibraryVisibleKeepsFreePurchasedAndTeasers() {
         let free = Album(id: "1", name: "免费", imageUrl: nil, isPaid: false)
         let owned = Album(id: "2", name: "已购", imageUrl: nil, isPaid: true, isPurchased: true)
-        let locked = Album(id: "3", name: "未购", imageUrl: nil, isPaid: true, isPurchased: false)
+        let locked = Album(id: "3", name: "未购无试听", imageUrl: nil, isPaid: true, isPurchased: false, hasTrial: false)
+        let teaser = Album(id: "4", name: "未购有试听", imageUrl: nil, isPaid: true, isPurchased: false, hasTrial: true)
         XCTAssertTrue(free.isLibraryVisible)
         XCTAssertTrue(owned.isLibraryVisible)
         XCTAssertFalse(locked.isLibraryVisible)
-        let visible = [free, owned, locked].libraryVisible
-        XCTAssertEqual(visible.map(\.id), ["1", "2"])
-        XCTAssertEqual([free, owned, locked].libraryVisibleIDs, Set(["1", "2"]))
+        XCTAssertTrue(teaser.isLibraryVisible)
+        XCTAssertTrue(teaser.showsAllEpisodes == false)
+        XCTAssertTrue(owned.showsAllEpisodes)
+        let visible = [free, owned, locked, teaser].libraryVisible
+        XCTAssertEqual(visible.map(\.id), ["1", "2", "4"])
+        XCTAssertEqual([free, owned, locked, teaser].libraryVisibleIDs, Set(["1", "2", "4"]))
+    }
+
+    func testHasTrialDecodesFromSnakeCaseKeyViaExplicitKey() throws {
+        let json = """
+        {
+            "id": "9",
+            "name": "付费",
+            "isPaid": true,
+            "isPurchased": false,
+            "hasTrial": true
+        }
+        """.data(using: .utf8)!
+        let album = try JSONDecoder().decode(Album.self, from: json)
+        XCTAssertTrue(album.hasTrial)
+        XCTAssertTrue(album.isLibraryVisible)
+    }
+
+    func testEpisodeGateAllowsTrialsOnlyOnTeasers() {
+        let teaser = Album(id: "t", name: "试听专辑", imageUrl: nil, isPaid: true, isPurchased: false, hasTrial: true)
+        let owned = Album(id: "o", name: "已购", imageUrl: nil, isPaid: true, isPurchased: true, hasTrial: true)
+        let gate = LibraryEpisodeGate(albums: [teaser, owned], trialItemIDs: ["trial-1"])
+        XCTAssertTrue(gate.allowsEpisode(sutraId: "t", itemId: "trial-1"))
+        XCTAssertFalse(gate.allowsEpisode(sutraId: "t", itemId: "paid-9"))
+        XCTAssertTrue(gate.allowsEpisode(sutraId: "o", itemId: "paid-9"))
+        XCTAssertFalse(gate.allowsAlbum("missing"))
     }
 }

@@ -107,8 +107,10 @@ public struct HistoryFeature {
                 // If albums cannot be loaded, keep the server list (do not wipe history).
                 let filtered: [ListenHistoryItem]
                 if let albums {
-                    let allowed = albums.libraryVisibleIDs
-                    filtered = items.filter { allowed.contains($0.sutraId) }
+                    let gate = await LibraryVisibility.gate(albums: albums) { id in
+                        (try? await library.items(id)) ?? library.cachedItems(id) ?? []
+                    }
+                    filtered = items.filter { gate.allowsEpisode(sutraId: $0.sutraId, itemId: $0.itemId) }
                 } else {
                     filtered = items
                 }
