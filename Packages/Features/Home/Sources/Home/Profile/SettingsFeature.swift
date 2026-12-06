@@ -9,8 +9,8 @@ import SwiftUI
 public struct SettingsFeature {
     @ObservableState
     public struct State: Equatable {
-        @Shared(.checkInEnabled) public var isCheckInEnabled = false
-        @Shared(.quickNotesEnabled) public var isQuickNotesEnabled = false
+        @Shared(.checkInEnabled) public var isCheckInEnabled = true
+        @Shared(.quickNotesEnabled) public var isQuickNotesEnabled = true
         /// 同步到十年持志：开了，宽两秒 / 养气功课 / 善本一有记录就同步；关了都不同步。存在 App Group（小组件也读）。
         public var isCheckInSyncEnabled = false
         public var isRestoreConfirmPresented = false
