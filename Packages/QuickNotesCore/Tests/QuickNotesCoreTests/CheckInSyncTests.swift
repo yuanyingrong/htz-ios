@@ -65,6 +65,15 @@ final class CheckInSyncTests: XCTestCase {
         XCTAssertEqual(fields["sutraRead"], "金刚经")
     }
 
+    func testTemplateTitlesSkipBlankSlots() {
+        let data = #"["站桩_分钟","陪伴家人_分钟","","","_","_分钟"]"#.data(using: .utf8)
+        XCTAssertEqual(
+            CheckInRemote.titles(from: data),
+            ["站桩", "陪伴家人"],
+            "空槽和只有单位的槽都不能占 valueN"
+        )
+    }
+
     // MARK: 心得体会 / 反省总结 / 精气神长养
 
     private func strongDay(_ day: Int) -> PracticeDay {

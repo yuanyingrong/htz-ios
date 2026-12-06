@@ -409,9 +409,14 @@ public struct CheckInRemote: Sendable {
         guard let data, let raw = try? JSONSerialization.jsonObject(with: data) else { return [] }
         func first(_ template: String) -> String? {
             let trimmed = template.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { return nil }
-            let head = trimmed.split(separator: "_", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? trimmed
-            return head.trimmingCharacters(in: .whitespacesAndNewlines)
+            // 线上模板常把未用槽位存成 "" 或 "_"；空标题不能占 valueN，否则和 H5 有效项错位。
+            guard !trimmed.isEmpty, trimmed != "_" else { return nil }
+            let head = trimmed.split(separator: "_", maxSplits: 1, omittingEmptySubsequences: false)
+                .first
+                .map(String.init)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !head.isEmpty else { return nil }
+            return head
         }
         if let strings = raw as? [String] {
             return strings.compactMap(first)
