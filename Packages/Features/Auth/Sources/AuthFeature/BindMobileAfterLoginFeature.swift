@@ -114,6 +114,7 @@ public struct BindMobileAfterLoginFeature {
                 return .run { send in
                     do {
                         let unified = try await LibraryAPI.bindMobileUnified(telephone: phone, code: code)
+                        AuthManager.shared.notifyLibraryShouldRefresh()
                         await send(.bound(unified))
                     } catch let NetworkError.apiError(message) {
                         await send(.failed(message))

@@ -345,7 +345,7 @@ public struct PlayerFeature {
                 return restoreAfterFailedAdvance(
                     state: &state,
                     revertTo: revertTo,
-                    message: "该内容为付费专栏，请订阅后收听。"
+                    message: "暂无收听权限"
                 )
 
             case let .playbackFailed(message, revertTo):

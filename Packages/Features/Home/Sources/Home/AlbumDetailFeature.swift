@@ -19,8 +19,6 @@ public struct AlbumDetailFeature {
         public var favorites: [String: String] = [:]
         public var downloads: [String: DownloadRecord.State] = [:]
         public var purchase: AlbumPurchase?
-        public var isPurchasePromptPresented = false
-        public var purchaseURL: URL?
         public var isSelecting = false
         public var selection: Set<String> = []
 
@@ -46,8 +44,6 @@ public struct AlbumDetailFeature {
             needsPurchase && !item.isTrialItem
         }
 
-        public var price: Double { album.priceInYuan }
-
         /// Seconds to start from: the saved position, unless there is none or the episode is
         /// (almost) finished — a position within the last 15s is a leftover from a cut-off stream.
         public func resumePosition(of item: SutraItem) -> Int {
@@ -71,7 +67,7 @@ public struct AlbumDetailFeature {
         case historyChanged
         case favoritesLoaded([FavoriteItem])
         case downloadsUpdated([DownloadRecord])
-        case purchaseLoaded(AlbumPurchase, announce: Bool)
+        case purchaseLoaded(AlbumPurchase)
         case trackTapped(SutraItem)
         case resumeTapped
         case toggleSort
@@ -83,9 +79,6 @@ public struct AlbumDetailFeature {
         case toggleSelection(String)
         case selectAll
         case downloadSelected
-        case purchaseTapped
-        case openPurchasePage
-        case purchasePageClosed
         case toast(String?)
     }
 
@@ -129,7 +122,7 @@ public struct AlbumDetailFeature {
                         let favorites = (try? await library.favorites()) ?? []
                         await send(.favoritesLoaded(favorites))
                     },
-                    refreshPurchase(sutraId: sutraId, announce: false),
+                    refreshPurchase(sutraId: sutraId),
                     .run { send in
                         for await records in downloads.updates() {
                             await send(.downloadsUpdated(records))
@@ -210,16 +203,9 @@ public struct AlbumDetailFeature {
                 }
                 return .none
 
-            case let .purchaseLoaded(purchase, announce):
-                let wasPurchased = state.purchase?.isPurchased == true
+            case let .purchaseLoaded(purchase):
                 if state.purchase != purchase {
                     state.purchase = purchase
-                }
-                guard announce else { return .none }
-                if !wasPurchased && purchase.isPurchased {
-                    state.toast = "购买成功，感谢您的支持！"
-                } else if !purchase.isPurchased {
-                    state.toast = "未检测到购买，如已付款请稍候刷新"
                 }
                 return .none
 
@@ -228,7 +214,7 @@ public struct AlbumDetailFeature {
                     return .send(.toggleSelection(item.id))
                 }
                 if state.isLocked(item) {
-                    state.isPurchasePromptPresented = true
+                    state.toast = "暂无收听权限"
                     return .none
                 }
                 // Like Android: an episode that was left midway continues from there.
@@ -237,7 +223,7 @@ public struct AlbumDetailFeature {
             case .resumeTapped:
                 guard let resume = state.resume else { return .none }
                 if let item = state.items.first(where: { $0.id == resume.itemId }), state.isLocked(item) {
-                    state.isPurchasePromptPresented = true
+                    state.toast = "暂无收听权限"
                     return .none
                 }
                 return play(state: state, itemId: resume.itemId, position: Double(resume.lastPositionSeconds))
@@ -272,7 +258,7 @@ public struct AlbumDetailFeature {
 
             case let .downloadTapped(item):
                 if state.isLocked(item) {
-                    state.isPurchasePromptPresented = true
+                    state.toast = "暂无收听权限"
                     return .none
                 }
                 return download(state: state, items: [item])
@@ -311,23 +297,6 @@ public struct AlbumDetailFeature {
                 state.selection = []
                 guard !items.isEmpty else { return .none }
                 return download(state: state, items: items)
-
-            case .purchaseTapped:
-                state.isPurchasePromptPresented = true
-                return .none
-
-            case .openPurchasePage:
-                state.isPurchasePromptPresented = false
-                guard let link = state.purchase?.paidUrl ?? state.album.paidUrl, let url = URL(string: link) else {
-                    state.toast = "购买链接不可用"
-                    return .none
-                }
-                state.purchaseURL = url
-                return .none
-
-            case .purchasePageClosed:
-                state.purchaseURL = nil
-                return refreshPurchase(sutraId: state.album.id, announce: true)
 
             case let .toast(message):
                 state.toast = message
@@ -389,10 +358,10 @@ public struct AlbumDetailFeature {
         }
     }
 
-    private func refreshPurchase(sutraId: String, announce: Bool) -> Effect<Action> {
+    private func refreshPurchase(sutraId: String) -> Effect<Action> {
         .run { send in
             if let purchase = try? await library.purchase(sutraId) {
-                await send(.purchaseLoaded(purchase, announce: announce))
+                await send(.purchaseLoaded(purchase))
             }
         }
     }

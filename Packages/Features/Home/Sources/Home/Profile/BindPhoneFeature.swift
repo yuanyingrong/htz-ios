@@ -91,6 +91,7 @@ public struct BindPhoneFeature {
                 return .run { send in
                     do {
                         try await library.bindTelephone(phone, code)
+                        AuthManager.shared.notifyLibraryShouldRefresh()
                         await send(.delegate(.bound(phone)))
                         await dismiss()
                     } catch let NetworkError.apiError(message) {

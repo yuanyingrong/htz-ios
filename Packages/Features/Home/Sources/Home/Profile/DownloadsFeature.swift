@@ -18,6 +18,8 @@ public struct DownloadsFeature {
 
         public var tab: Tab = .finished
         public var records: [DownloadRecord] = []
+        /// Album ids the signed-in account may see (free + purchased). `nil` = not loaded yet.
+        public var visibleAlbumIDs: Set<String>?
         /// 「选择」模式：专辑头与单曲前出现单选圈，底部出现「删除 / 取消」。
         public var isEditing = false
         public var selection: Set<String> = []
@@ -34,8 +36,20 @@ public struct DownloadsFeature {
 
         public init() {}
 
-        public var finished: [DownloadRecord] { records.filter { $0.isFinished && !hiddenIDs.contains($0.id) } }
-        public var active: [DownloadRecord] { records.filter { !$0.isFinished } }
+        public var finished: [DownloadRecord] {
+            records.filter { record in
+                guard record.isFinished, !hiddenIDs.contains(record.id) else { return false }
+                guard let allowed = visibleAlbumIDs else { return true }
+                return allowed.contains(record.sutraId)
+            }
+        }
+        public var active: [DownloadRecord] {
+            records.filter { record in
+                guard !record.isFinished else { return false }
+                guard let allowed = visibleAlbumIDs else { return true }
+                return allowed.contains(record.sutraId)
+            }
+        }
 
         public var albums: [AlbumGroup] {
             var order: [String] = []
@@ -64,6 +78,7 @@ public struct DownloadsFeature {
         case onAppear
         case onDisappear
         case recordsUpdated([DownloadRecord])
+        case visibleAlbumsLoaded(Set<String>?)
         case play(DownloadRecord)
         case playAll
         case toggleEditing
@@ -105,12 +120,20 @@ public struct DownloadsFeature {
                 return .none
 
             case .onAppear:
-                return .run { send in
-                    for await records in downloads.updates() {
-                        await send(.recordsUpdated(records))
+                return .merge(
+                    .run { send in
+                        // nil = albums unavailable → show all until we know; empty = none visible.
+                        if let albums = try? await library.albums() {
+                            await send(.visibleAlbumsLoaded(albums.libraryVisibleIDs))
+                        }
+                    },
+                    .run { send in
+                        for await records in downloads.updates() {
+                            await send(.recordsUpdated(records))
+                        }
                     }
-                }
-                .cancellable(id: ObservationID.records, cancelInFlight: true)
+                    .cancellable(id: ObservationID.records, cancelInFlight: true)
+                )
 
             case .onDisappear:
                 state.isEditing = false
@@ -121,6 +144,10 @@ public struct DownloadsFeature {
                 state.records = records
                 state.selection = state.selection.intersection(records.map(\.id))
                 HTZImageCache.prefetch(records.compactMap { $0.imageURL.flatMap(URL.init(string:)) })
+                return .none
+
+            case let .visibleAlbumsLoaded(ids):
+                state.visibleAlbumIDs = ids
                 return .none
 
             case let .play(record):

@@ -16,7 +16,8 @@
 - Playback：`HTZAudio.AudioEngine`（`@MainActor` + `AVPlayer`）；TCA 经 `\.playerClient`、`\.playback`（`PlayerRelay`）
 - Downloads：`\.downloads` / `DownloadCenter`；网络：`\.library` → `LibraryAPI`
 - Share：`\.shareClient`（`ShareClient`）；微信 SDK 只在 app target、真机分支注入（`#if !targetEnvironment(simulator)`），并链接随仓库提供的 `HTZNext/Vendor/WechatOpenSDK`（2.0.4，仅 arm64；模拟器不链接）。HTZNext 不再依赖 `htz/Pods`，真机编译不用先 `pod install`。升级 SDK 见该目录 `README.md`。
-- Dialogs：清空/退出等用 `htzConfirmSheet`；居中付费弹窗用 `htzCenterDialog`（勿再加系统 `confirmationDialog`/`alert` 做同类确认）
+- Dialogs：清空/退出等用 `htzConfirmSheet`；居中确认弹窗用 `htzCenterDialog`（勿再加系统 `confirmationDialog`/`alert` 做同类确认）
+- Library：HTZNext **不提供应用内购买**；只展示免费 + 其他平台已购专辑（`Album.isLibraryVisible`），登录/绑手机后重拉列表。播放无权限时提示「暂无收听权限」，不出现价格或第三方购买页。
 - Legacy：UIKit + CocoaPods + SnapKit；类型前缀 `HTZ`
 
 ## Layout & conventions

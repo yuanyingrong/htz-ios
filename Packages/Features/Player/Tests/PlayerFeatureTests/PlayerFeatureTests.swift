@@ -104,7 +104,7 @@ final class PlayerFeatureTests: XCTestCase {
         await store.skipReceivedActions()
         XCTAssertEqual(store.state.index, 0)
         XCTAssertEqual(store.state.currentItem?.id, "a")
-        XCTAssertEqual(store.state.toast, "该内容为付费专栏，请订阅后收听。")
+        XCTAssertEqual(store.state.toast, "暂无收听权限")
     }
 
     func testManualNextInShuffleStaysSequential() async {

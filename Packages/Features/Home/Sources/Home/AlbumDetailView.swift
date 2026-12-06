@@ -50,35 +50,6 @@ public struct AlbumDetailView: View {
                 SearchView(albumName: store.album.name)
             }
             .htzToast($store.toast)
-            .htzCenterDialog(isPresented: $store.isPurchasePromptPresented) { [name = store.album.name, price = store.price, showTip = showsThirdPartyTip] in
-                PurchasePromptDialog(
-                    albumName: name,
-                    price: price,
-                    showsThirdPartyTip: showTip,
-                    onPurchase: { store.send(.openPurchasePage) },
-                    onCancel: { store.send(.binding(.set(\.isPurchasePromptPresented, false))) }
-                )
-            }
-            .onChange(of: store.purchaseURL) { url in
-                if let host = url?.host { UserDefaults.standard.set(true, forKey: Self.visitedKey(host)) }
-            }
-            .sheet(
-                isPresented: Binding(
-                    get: { store.purchaseURL != nil },
-                    set: { if !$0 { store.send(.purchasePageClosed) } }
-                )
-            ) {
-                if let url = store.purchaseURL {
-                    NavigationStack {
-                        HTZWebPage(title: "购买 - \(store.album.name)", url: url)
-                            .toolbar {
-                                ToolbarItem(placement: .topBarTrailing) {
-                                    Button("完成") { store.send(.purchasePageClosed) }
-                                }
-                            }
-                    }
-                }
-            }
             .task(id: store.album.id) {
                 // `.task` cancels if the user pops quickly; start loads immediately so cache-miss
                 // albums are not delayed. Nav jitter is addressed by stable tab pages + UIKit title.
@@ -91,16 +62,6 @@ public struct AlbumDetailView: View {
             .onDisappear { $hidesChrome.withLock { $0 = false } }
         }
     }
-
-    /// The purchase page is a third-party site with its own login. Only the first visit per host needs
-    /// the hint (same rule as Android's `ThirdPartyPurchaseTip`, minus the cookie check).
-    private var showsThirdPartyTip: Bool {
-        let link = store.purchase?.paidUrl ?? store.album.paidUrl
-        guard let link, let host = URL(string: link)?.host else { return true }
-        return !UserDefaults.standard.bool(forKey: Self.visitedKey(host))
-    }
-
-    private static func visitedKey(_ host: String) -> String { "third_party_purchase_visited_\(host)" }
 
     @ViewBuilder
     private var trailingItems: some View {
@@ -128,12 +89,6 @@ public struct AlbumDetailView: View {
         HStack(alignment: .top, spacing: 14) {
             HTZRemoteImage(store.album.imageUrl, radius: 4)
                 .frame(width: 90, height: 90)
-                .overlay(alignment: .topLeading) {
-                    // Prefer album flags so the badge does not pop in after purchase API returns.
-                    if store.album.isPaid || store.purchase?.isPaid == true {
-                        HTZBadge(store.needsPurchase ? .paid : .purchased).padding(4)
-                    }
-                }
 
             VStack(alignment: .leading, spacing: 6) {
                 Text(store.album.name)
@@ -145,17 +100,6 @@ public struct AlbumDetailView: View {
                     .foregroundColor(HTZColor.hint)
                     .lineSpacing(3)
                     .lineLimit(3)
-                if store.needsPurchase {
-                    HStack {
-                        Text("¥\(String(format: "%.2f", store.price))")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundColor(HTZColor.price)
-                        Spacer()
-                        Button("立即购买") { store.send(.purchaseTapped) }
-                            .buttonStyle(HTZPillButtonStyle())
-                    }
-                    .padding(.top, 2)
-                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -412,71 +356,3 @@ private struct EpisodePicker: View {
     }
 }
 
-// MARK: - 付费内容弹窗
-
-/// Android `dialog_purchase`: title, divider, album name, price, hint, optional third-party login tip.
-private struct PurchasePromptDialog: View {
-    let albumName: String
-    let price: Double
-    let showsThirdPartyTip: Bool
-    let onPurchase: () -> Void
-    let onCancel: () -> Void
-
-    var body: some View {
-        VStack(spacing: 0) {
-            Text("付费内容")
-                .font(.system(size: 18, weight: .bold))
-                .foregroundColor(Color(hex: 0x333333))
-            Rectangle()
-                .fill(Color(hex: 0xEEEEEE))
-                .frame(height: 1)
-                .padding(.vertical, 15)
-            Text(albumName)
-                .font(.system(size: 16))
-                .foregroundColor(Color(hex: 0x666666))
-                .multilineTextAlignment(.center)
-            Text(verbatim: String(format: "¥%.2f", price))
-                .font(.system(size: 24, weight: .bold))
-                .foregroundColor(HTZColor.price)
-                .padding(.top, 10)
-            Text("此专辑为付费内容，购买后即可收听全部音频")
-                .font(.system(size: 13))
-                .foregroundColor(HTZColor.hint)
-                .multilineTextAlignment(.center)
-                .padding(.top, 15)
-            if showsThirdPartyTip {
-                Text("购买页面由第三方平台提供，首次购买需在该页面单独登录一次（与本应用账号相互独立），之后再来无需重复登录。购买完成后请返回本页面。")
-                    .font(.system(size: 12))
-                    .foregroundColor(Color(hex: 0xB06B00))
-                    .lineSpacing(3)
-                    .padding(10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color(hex: 0xFFF7E6), in: RoundedRectangle(cornerRadius: 6))
-                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: 0xFFE0A3), lineWidth: 1))
-                    .padding(.top, 15)
-            }
-            HStack(spacing: 12) {
-                Button(action: onPurchase) {
-                    Text("立即购买")
-                        .font(.system(size: 15))
-                        .foregroundColor(.white)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 44)
-                        .background(HTZColor.cta, in: Capsule())
-                }
-                Button(action: onCancel) {
-                    Text("取消")
-                        .font(.system(size: 15))
-                        .foregroundColor(HTZColor.title)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 44)
-                        .background(Color(hex: 0xEDEDED), in: Capsule())
-                }
-            }
-            .buttonStyle(.plain)
-            .padding(.top, 20)
-        }
-        .padding(20)
-        .background(HTZColor.page, in: RoundedRectangle(cornerRadius: 12))
-    }
-}

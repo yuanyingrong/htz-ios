@@ -66,5 +66,18 @@ final class AlbumTests: XCTestCase {
         let kept = album.replacingImageUrl("https://signed")
         XCTAssertEqual(kept.imageUrl, "https://signed")
         XCTAssertTrue(kept.isPaid)
+        XCTAssertFalse(album.isLibraryVisible)
+    }
+
+    func testLibraryVisibleKeepsFreeAndPurchasedOnly() {
+        let free = Album(id: "1", name: "免费", imageUrl: nil, isPaid: false)
+        let owned = Album(id: "2", name: "已购", imageUrl: nil, isPaid: true, isPurchased: true)
+        let locked = Album(id: "3", name: "未购", imageUrl: nil, isPaid: true, isPurchased: false)
+        XCTAssertTrue(free.isLibraryVisible)
+        XCTAssertTrue(owned.isLibraryVisible)
+        XCTAssertFalse(locked.isLibraryVisible)
+        let visible = [free, owned, locked].libraryVisible
+        XCTAssertEqual(visible.map(\.id), ["1", "2"])
+        XCTAssertEqual([free, owned, locked].libraryVisibleIDs, Set(["1", "2"]))
     }
 }

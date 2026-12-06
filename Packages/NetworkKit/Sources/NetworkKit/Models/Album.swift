@@ -12,6 +12,9 @@ public struct Album: Codable, Identifiable, Equatable {
     public let isPurchased: Bool
     public let paidUrl: String?
 
+    /// HTZNext is a reader for free + already-purchased albums (no in-app purchase).
+    public var isLibraryVisible: Bool { !isPaid || isPurchased }
+
     public enum CodingKeys: String, CodingKey {
         case id
         case albumId
@@ -107,4 +110,11 @@ public struct Album: Codable, Identifiable, Equatable {
         if let value = try? container.decode(String.self, forKey: key), let number = Double(value) { return number }
         return 0
     }
+}
+
+extension Sequence where Element == Album {
+    /// Free albums plus ones the signed-in account already owns elsewhere.
+    public var libraryVisible: [Album] { filter(\.isLibraryVisible) }
+
+    public var libraryVisibleIDs: Set<String> { Set(libraryVisible.map(\.id)) }
 }

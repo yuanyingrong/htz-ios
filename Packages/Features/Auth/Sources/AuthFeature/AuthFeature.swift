@@ -418,6 +418,7 @@ public struct AuthFeature {
         // 凭证已落盘就进主界面；资料同步放后台，避免 userInfo / 十年持志 卡住时一直「正在登录」。
         state.isLoading = false
         state.isLoggedIn = true
+        AuthManager.shared.notifyLibraryShouldRefresh()
 
         return .run { send in
             do {
@@ -429,6 +430,8 @@ public struct AuthFeature {
             } catch {
                 // 同步失败不影响已登录；下次进「我的」还会再拉资料。
             }
+            // Purchase flags may only appear after profile sync links 小鹅通; refresh again.
+            AuthManager.shared.notifyLibraryShouldRefresh()
             await send(.syncResponse(Swift.Result<Bool, NetworkError>.success(true)))
         }
     }

@@ -1001,4 +1001,7 @@ extension Array where Element == ListenHistoryItem {
 public extension Notification.Name {
     /// Posted after a listen-history entry was written to the server, so history lists can refresh.
     static let htzHistoryDidChange = Notification.Name("htz.history.didChange")
+    /// Posted after login / logout / bind-mobile so Home and Album tabs re-fetch `get/sutras`
+    /// (purchase flags are per account).
+    static let htzLibraryShouldRefresh = Notification.Name("htz.library.shouldRefresh")
 }

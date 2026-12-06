@@ -71,6 +71,7 @@ extension HistoryFeatureTests {
         let store = TestStore(initialState: HistoryFeature.State()) {
             HistoryFeature()
         } withDependencies: {
+            $0.library.albums = { [Album(id: "s", name: "A", imageUrl: nil)] }
             $0.library.cachedHistories = { cached }
             $0.library.coverURL = { _ in nil }
             $0.library.histories = {
@@ -95,6 +96,7 @@ extension HistoryFeatureTests {
         let store = TestStore(initialState: HistoryFeature.State()) {
             HistoryFeature()
         } withDependencies: {
+            $0.library.albums = { [Album(id: "s", name: "A", imageUrl: nil)] }
             $0.library.cachedHistories = { [] }
             $0.library.histories = {
                 calls.withValue { $0 += 1 }

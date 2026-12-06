@@ -102,7 +102,17 @@ public struct HistoryFeature {
     private func reload() -> Effect<Action> {
         .run { send in
             do {
-                await send(.loaded(try await library.histories()))
+                let albums = try? await library.albums()
+                let items = try await library.histories()
+                // If albums cannot be loaded, keep the server list (do not wipe history).
+                let filtered: [ListenHistoryItem]
+                if let albums {
+                    let allowed = albums.libraryVisibleIDs
+                    filtered = items.filter { allowed.contains($0.sutraId) }
+                } else {
+                    filtered = items
+                }
+                await send(.loaded(filtered))
             } catch {
                 await send(.failed)
             }
@@ -140,6 +150,7 @@ public struct HistoryFeature {
 
             case let .loaded(items):
                 state.isLoading = false
+                // Filter happens in reload(); keep assignment for tests that send `.loaded` directly.
                 state.records = items
                 CoverLookup.prefetch(signed: state.covers, fallbacks: items.map(\.cover))
                 let missing = Set(items.map(\.sutraId)).subtracting(state.covers.keys)

@@ -280,7 +280,7 @@ public struct HTZPrimaryButtonStyle: ButtonStyle {
     }
 }
 
-/// Small gradient pill used for inline actions such as 续播 / 立即购买.
+/// Small gradient pill used for inline actions such as 续播.
 public struct HTZPillButtonStyle: ButtonStyle {
     public init() {}
 

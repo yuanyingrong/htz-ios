@@ -116,11 +116,6 @@ private struct AlbumGridCell: View {
             Color.clear
                 .aspectRatio(1, contentMode: .fit)
                 .overlay(HTZRemoteImage(album.imageUrl, radius: 8))
-                .overlay(alignment: .topTrailing) {
-                    if album.isPaid {
-                        HTZBadge(album.isPurchased ? .purchased : .paid).padding(4)
-                    }
-                }
             Text(album.name)
                 .font(.system(size: 13))
                 .foregroundColor(HTZColor.title)

@@ -60,6 +60,12 @@ public class AuthManager {
         WeChatProfileCache.clear()
         // The on-device history belongs to the account that just signed out.
         LocalHistory.shared.removeAll()
+        NotificationCenter.default.post(name: .htzLibraryShouldRefresh, object: nil)
+    }
+
+    /// Call after a successful login (or bind that merges purchased access) so album lists refresh.
+    public func notifyLibraryShouldRefresh() {
+        NotificationCenter.default.post(name: .htzLibraryShouldRefresh, object: nil)
     }
 
     /// 清掉「有 token、没账号 id」的残缺会话。否则系统设置里开「同步到十年持志」会写不进去，开关一刷新又关。

@@ -61,13 +61,9 @@ Opening a track from album detail SHALL give the player the whole chapter list, 
 - **WHEN** the signed audio URL for the tapped chapter is returned
 - **THEN** album detail SHALL send that chapter plus the current chapter list to the player.
 
-### Requirement: Paid Album Badge
-Album detail SHALL show whether the album is paid and whether the current user has purchased it.
+### Requirement: No in-app purchase (reader mode)
+HTZNext SHALL NOT sell albums inside the app. Library surfaces SHALL only present free albums and albums already purchased elsewhere (`!isPaid || isPurchased`). Detail SHALL NOT show price, purchase buttons, or third-party checkout.
 
-#### Scenario: Unpurchased paid album
-- **WHEN** the album is paid and not purchased
-- **THEN** the detail header SHALL show 付费.
-
-#### Scenario: Purchased paid album
-- **WHEN** the album is paid and purchased
-- **THEN** the detail header SHALL show 已购.
+#### Scenario: Locked leftover chapter
+- **WHEN** a chapter belongs to a paid album the account has not purchased
+- **THEN** the app SHALL refuse playback with a neutral message (no subscription / buy CTA).

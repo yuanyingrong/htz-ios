@@ -15,7 +15,11 @@ public struct HomeFeature {
     @ObservableState
     public struct State: Equatable {
         public var recommendations: [Recommendation] = []
+        /// Latest recommendation payload; applied only after the library list is ready.
+        public var pendingRecommendations: [Recommendation] = []
         public var albums: [Album] = []
+        /// True after the first albums load attempt (success or failure).
+        public var libraryReady = false
         public var recentHistories: [ListenHistoryItem] = []
         public var historyCovers: [String: String] = [:]
         public var study = HomeStats.study(durations: [:], completed: 0)
@@ -63,7 +67,8 @@ public struct HomeFeature {
                 return .merge(
                     state.albums.isEmpty ? loadLibrary(state: &state) : .none,
                     loadDashboard(),
-                    watchHistory()
+                    watchHistory(),
+                    watchLibraryRefresh()
                 )
 
             case .historyChanged:
@@ -73,20 +78,26 @@ public struct HomeFeature {
                 return .merge(loadLibrary(state: &state), loadDashboard())
 
             case let .recommendationsLoaded(items):
-                state.recommendations = Array(items.prefix(3))
+                state.pendingRecommendations = items
+                Self.applyVisibleRecommendations(&state)
                 return .none
 
             case let .albumsLoaded(albums):
                 state.isLoading = false
-                state.albums = albums
-                HTZImageCache.prefetch(albums.compactMap { $0.imageUrl.flatMap(URL.init(string:)) })
-                let ids = albums.map(\.id)
+                state.libraryReady = true
+                let visible = albums.libraryVisible
+                state.albums = visible
+                Self.applyVisibleRecommendations(&state)
+                HTZImageCache.prefetch(visible.compactMap { $0.imageUrl.flatMap(URL.init(string:)) })
+                let ids = visible.map(\.id)
                 return .run { [library] _ in
                     await library.prefetchItems(ids)
                 }
 
             case .albumsFailed:
                 state.isLoading = false
+                state.libraryReady = true
+                Self.applyVisibleRecommendations(&state)
                 if state.albums.isEmpty { state.errorMessage = "专辑加载失败" }
                 return .none
 
@@ -116,8 +127,10 @@ public struct HomeFeature {
                 return .none
 
             case let .recommendationTapped(item):
-                let album = state.albums.first { $0.id == item.sutraId }
-                    ?? Album(id: item.sutraId, name: item.name, imageUrl: item.imageUrl, description: item.description)
+                // Never invent a free Album from banner metadata — that skipped purchase flags.
+                guard let album = state.albums.first(where: { $0.id == item.sutraId }) else {
+                    return .none
+                }
                 state.path.append(.albumDetail(AlbumDetailFeature.State(album: album)))
                 return .none
 
@@ -145,6 +158,18 @@ public struct HomeFeature {
         return HomeStats.study(durations: durations, completed: study.completedLessons)
     }
 
+    /// Banners stay hidden until the library list is ready, then only free / purchased albums remain.
+    static func applyVisibleRecommendations(_ state: inout State) {
+        guard state.libraryReady else {
+            state.recommendations = []
+            return
+        }
+        let allowed = Set(state.albums.map(\.id))
+        state.recommendations = Array(
+            state.pendingRecommendations.filter { allowed.contains($0.sutraId) }.prefix(3)
+        )
+    }
+
     private func loadLibrary(state: inout State) -> Effect<Action> {
         state.isLoading = state.albums.isEmpty
         state.errorMessage = nil
@@ -166,7 +191,14 @@ public struct HomeFeature {
 
     private func loadRecentHistories() -> Effect<Action> {
         .run { send in
-            let recent = Array(((try? await library.histories()) ?? []).aggregatedByLesson.prefix(3))
+            let albums = try? await library.albums()
+            let allowed = albums?.libraryVisibleIDs
+            let recent = Array(
+                ((try? await library.histories()) ?? [])
+                    .aggregatedByLesson
+                    .filter { allowed?.contains($0.sutraId) ?? true }
+                    .prefix(3)
+            )
             let covers = await CoverLookup.signed(for: Set(recent.map(\.sutraId)), library: library)
             await send(.historiesLoaded(recent, covers: covers))
         }
@@ -182,6 +214,15 @@ public struct HomeFeature {
         .cancellable(id: HomeHistoryWatchID.id, cancelInFlight: true)
     }
 
+    private func watchLibraryRefresh() -> Effect<Action> {
+        .run { send in
+            for await _ in NotificationCenter.default.notifications(named: .htzLibraryShouldRefresh) {
+                await send(.refresh)
+            }
+        }
+        .cancellable(id: HomeLibraryWatchID.id, cancelInFlight: true)
+    }
+
     private func loadDashboard() -> Effect<Action> {
         .merge(
             loadRecentHistories(),
@@ -193,7 +234,9 @@ public struct HomeFeature {
 }
 
 enum HomeHistoryWatchID: Hashable { case id }
+enum HomeLibraryWatchID: Hashable { case id }
 enum AlbumsHistoryWatchID: Hashable { case id }
+enum AlbumsLibraryWatchID: Hashable { case id }
 
 @Reducer
 public struct AlbumsFeature {
@@ -242,7 +285,13 @@ public struct AlbumsFeature {
                             await send(.historyChanged)
                         }
                     }
-                    .cancellable(id: AlbumsHistoryWatchID.id, cancelInFlight: true)
+                    .cancellable(id: AlbumsHistoryWatchID.id, cancelInFlight: true),
+                    .run { send in
+                        for await _ in NotificationCenter.default.notifications(named: .htzLibraryShouldRefresh) {
+                            await send(.refresh)
+                        }
+                    }
+                    .cancellable(id: AlbumsLibraryWatchID.id, cancelInFlight: true)
                 )
 
             case .historyChanged:
@@ -264,9 +313,10 @@ public struct AlbumsFeature {
 
             case let .albumsLoaded(albums):
                 state.isLoading = false
-                state.albums = albums
-                HTZImageCache.prefetch(albums.compactMap { $0.imageUrl.flatMap(URL.init(string:)) })
-                let ids = albums.map(\.id)
+                let visible = albums.libraryVisible
+                state.albums = visible
+                HTZImageCache.prefetch(visible.compactMap { $0.imageUrl.flatMap(URL.init(string:)) })
+                let ids = visible.map(\.id)
                 return .run { [library] _ in
                     await library.prefetchItems(ids)
                 }
@@ -305,7 +355,11 @@ public struct AlbumsFeature {
 
     private func loadRecent() -> Effect<Action> {
         .run { send in
-            await send(.recentLoaded((try? await library.histories())?.first))
+            let albums = try? await library.albums()
+            let allowed = albums?.libraryVisibleIDs
+            let first = (try? await library.histories())?
+                .first { allowed?.contains($0.sutraId) ?? true }
+            await send(.recentLoaded(first))
         }
     }
 }

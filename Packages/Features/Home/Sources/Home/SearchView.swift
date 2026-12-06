@@ -15,6 +15,8 @@ public struct SearchFeature {
         public var hits: [SearchHit] = []
         public var matchedAlbums: [Album] = []
         public var allAlbums: [Album] = []
+        /// Set after the first albums fetch so empty `allAlbums` means "none visible", not "not loaded".
+        public var albumsReady = false
         public var recent: [String] = SearchHistoryStore.load()
         public var isLoading = false
         public var isLoadingMore = false
@@ -115,10 +117,19 @@ public struct SearchFeature {
                 return .none
 
             case .onAppear:
-                guard state.allAlbums.isEmpty else { return .none }
-                return .run { send in
-                    await send(.albumsLoaded((try? await library.albums()) ?? []))
-                }
+                return .merge(
+                    state.allAlbums.isEmpty
+                        ? .run { send in
+                            await send(.albumsLoaded((try? await library.albums()) ?? []))
+                        }
+                        : .none,
+                    .run { send in
+                        for await _ in NotificationCenter.default.notifications(named: .htzLibraryShouldRefresh) {
+                            await send(.albumsLoaded((try? await library.albums()) ?? []))
+                        }
+                    }
+                    .cancellable(id: SearchLibraryWatch.id, cancelInFlight: true)
+                )
 
             case .onDisappear:
                 if state.isSearching {
@@ -128,9 +139,18 @@ public struct SearchFeature {
                 return .none
 
             case let .albumsLoaded(albums):
-                state.allAlbums = albums
+                let firstLoad = !state.albumsReady
+                state.albumsReady = true
+                let visible = albums.libraryVisible
+                state.allAlbums = visible
+                let allowedNames = Set(visible.map(\.name))
+                state.hits = state.hits.filter { allowedNames.contains($0.sutraTitle) }
                 if state.isSearching {
-                    state.matchedAlbums = Self.match(albums, keyword: state.keyword)
+                    state.matchedAlbums = Self.match(visible, keyword: state.keyword)
+                    // Search may have finished before albums; re-run so hits are not stuck empty.
+                    if firstLoad {
+                        return startSearch(&state, keyword: state.keyword)
+                    }
                 }
                 return .none
 
@@ -182,8 +202,15 @@ public struct SearchFeature {
                 state.offset += state.requestSize
                 // The server drops hits with empty highlights, so only an empty raw page means the end.
                 state.hasMore = rawCount > 0
-                let explanations = hits.filter { $0.lrcType.isEmpty || $0.lrcType == "explanation" }
+                let allowedNames = Set(state.allAlbums.map(\.name))
+                let explanations = hits
+                    .filter { $0.lrcType.isEmpty || $0.lrcType == "explanation" }
+                    // Strict once ready; before that keep hits empty and re-search in albumsLoaded.
+                    .filter { state.albumsReady && allowedNames.contains($0.sutraTitle) }
                 state.hits = reset ? explanations : state.hits + explanations
+
+                // Library list not ready yet — albumsLoaded will restart the search.
+                guard state.albumsReady else { return .none }
 
                 // Filtering may leave less than a screenful; keep paging (bounded) like Android.
                 if state.hasMore, state.visibleHits.count < Self.pageSize, state.autoFillPages < Self.maxAutoFillPages {
@@ -258,6 +285,7 @@ public struct SearchFeature {
 
 private enum SearchRequest: Hashable { case id }
 private enum SearchDebounce: Hashable { case id }
+private enum SearchLibraryWatch: Hashable { case id }
 
 enum SearchHistoryStore {
     private static let key = "htz.search.history"

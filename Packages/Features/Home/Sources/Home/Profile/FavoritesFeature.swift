@@ -48,7 +48,16 @@ public struct FavoritesFeature {
                 state.isLoading = state.items.isEmpty
                 return .run { send in
                     do {
-                        await send(.loaded(try await library.favorites()))
+                        let albums = try? await library.albums()
+                        let items = try await library.favorites()
+                        let filtered: [FavoriteItem]
+                        if let albums {
+                            let allowed = albums.libraryVisibleIDs
+                            filtered = items.filter { allowed.contains($0.sutraId) }
+                        } else {
+                            filtered = items
+                        }
+                        await send(.loaded(filtered))
                     } catch {
                         await send(.failed)
                     }
