@@ -39,11 +39,28 @@ public struct AlbumTabView: View {
                                 ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
                             } else if let error = store.errorMessage, store.albums.isEmpty {
                                 VStack(spacing: 12) {
-                                    Text(error).foregroundColor(HTZColor.hint)
+                                    Text(error)
+                                        .font(.system(size: 14))
+                                        .foregroundColor(HTZColor.hint)
+                                        .multilineTextAlignment(.center)
                                     Button("重试") { store.send(.refresh) }
                                         .buttonStyle(HTZPillButtonStyle())
                                 }
                                 .frame(maxWidth: .infinity)
+                                .padding(.horizontal, 24)
+                                .padding(.top, 40)
+                            } else if store.albums.isEmpty {
+                                VStack(spacing: 8) {
+                                    Text("暂无可用专辑")
+                                        .font(.system(size: 15))
+                                        .foregroundColor(HTZColor.title)
+                                    Text("免费与已购内容会显示在这里。若其他平台已购买，请绑定同一手机号后下拉刷新。")
+                                        .font(.system(size: 13))
+                                        .foregroundColor(HTZColor.hint)
+                                        .multilineTextAlignment(.center)
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.horizontal, 24)
                                 .padding(.top, 40)
                             } else {
                                 LazyVGrid(columns: columns, spacing: 16) {

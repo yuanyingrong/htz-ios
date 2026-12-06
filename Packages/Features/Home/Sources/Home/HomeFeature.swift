@@ -25,6 +25,8 @@ public struct HomeFeature {
         public var study = HomeStats.study(durations: [:], completed: 0)
         public var isLoading = false
         public var errorMessage: String?
+        /// One silent retry after cold-start / post-login network blips.
+        public var didAutoRetryAlbumLoad = false
         public var toast: String?
         public var path = StackState<LibraryPath.State>()
 
@@ -85,6 +87,8 @@ public struct HomeFeature {
             case let .albumsLoaded(albums):
                 state.isLoading = false
                 state.libraryReady = true
+                state.didAutoRetryAlbumLoad = false
+                state.errorMessage = nil
                 let visible = albums.libraryVisible
                 state.albums = visible
                 Self.applyVisibleRecommendations(&state)
@@ -98,7 +102,18 @@ public struct HomeFeature {
                 state.isLoading = false
                 state.libraryReady = true
                 Self.applyVisibleRecommendations(&state)
-                if state.albums.isEmpty { state.errorMessage = "专辑加载失败" }
+                guard state.albums.isEmpty else { return .none }
+                // Cold start / just-logged-in often fails once; retry once before showing an error.
+                if !state.didAutoRetryAlbumLoad {
+                    state.didAutoRetryAlbumLoad = true
+                    state.errorMessage = nil
+                    state.isLoading = true
+                    return .run { send in
+                        try await Task.sleep(nanoseconds: 800_000_000)
+                        await send(.refresh)
+                    }
+                }
+                state.errorMessage = "暂时无法加载专辑，请检查网络后重试"
                 return .none
 
             case let .historiesLoaded(items, covers):
@@ -246,6 +261,7 @@ public struct AlbumsFeature {
         public var recent: ListenHistoryItem?
         public var isLoading = false
         public var errorMessage: String?
+        public var didAutoRetryAlbumLoad = false
         public var path = StackState<LibraryPath.State>()
 
         public init() {}
@@ -313,6 +329,8 @@ public struct AlbumsFeature {
 
             case let .albumsLoaded(albums):
                 state.isLoading = false
+                state.didAutoRetryAlbumLoad = false
+                state.errorMessage = nil
                 let visible = albums.libraryVisible
                 state.albums = visible
                 HTZImageCache.prefetch(visible.compactMap { $0.imageUrl.flatMap(URL.init(string:)) })
@@ -323,7 +341,17 @@ public struct AlbumsFeature {
 
             case .albumsFailed:
                 state.isLoading = false
-                if state.albums.isEmpty { state.errorMessage = "专辑加载失败" }
+                guard state.albums.isEmpty else { return .none }
+                if !state.didAutoRetryAlbumLoad {
+                    state.didAutoRetryAlbumLoad = true
+                    state.errorMessage = nil
+                    state.isLoading = true
+                    return .run { send in
+                        try await Task.sleep(nanoseconds: 800_000_000)
+                        await send(.refresh)
+                    }
+                }
+                state.errorMessage = "暂时无法加载专辑，请检查网络后重试"
                 return .none
 
             case let .recentLoaded(item):
