@@ -113,6 +113,9 @@ public struct AuthFeature {
         case keepDeletionPending
         case deletionCancelled
         case deletionCancelFailed(String)
+        /// 启动时订阅主 API 的 token 失效通知，把界面退回登录页。
+        case watchSession
+        case sessionCleared
     }
     
     @Dependency(\.weChatClient) var weChatClient
@@ -204,6 +207,22 @@ public struct AuthFeature {
                 
             case .logout:
                 return handleLogout(state: &state)
+
+            case .watchSession:
+                return .run { send in
+                    for await _ in NotificationCenter.default.notifications(named: .htzSessionCleared) {
+                        await send(.sessionCleared)
+                    }
+                }
+                .cancellable(id: AuthSessionWatchID.id, cancelInFlight: true)
+
+            case .sessionCleared:
+                state.isLoggedIn = false
+                state.isLoading = false
+                state.errorMessage = nil
+                state.bindMobile = nil
+                state.phoneLogin = nil
+                return .none
                 
             case .clearError:
                 return handleClearError(state: &state)
@@ -473,3 +492,5 @@ public struct AuthFeature {
         return .none
     }
 }
+
+private enum AuthSessionWatchID: Hashable { case id }

@@ -162,22 +162,16 @@ public struct LibraryEpisodeGate: Equatable, Sendable {
 
 public enum LibraryVisibility {
     /// Build a gate: load chapter lists for teaser albums so non-trial rows can be dropped.
+    /// Sequential on purpose: `addTask` cannot capture a non-escaping `loadItems`.
     public static func gate(
         albums: [Album],
-        loadItems: @escaping @Sendable (String) async -> [SutraItem]
+        loadItems: @Sendable (String) async -> [SutraItem]
     ) async -> LibraryEpisodeGate {
         let teasers = albums.filter { $0.isPaid && !$0.isPurchased && $0.hasTrial }
         var trialIDs = Set<String>()
-        await withTaskGroup(of: Set<String>.self) { group in
-            for album in teasers {
-                group.addTask {
-                    let items = await loadItems(album.id)
-                    return Set(items.filter(\.isTrialItem).map(\.id))
-                }
-            }
-            for await ids in group {
-                trialIDs.formUnion(ids)
-            }
+        for album in teasers {
+            let items = await loadItems(album.id)
+            trialIDs.formUnion(items.filter(\.isTrialItem).map(\.id))
         }
         return LibraryEpisodeGate(albums: albums, trialItemIDs: trialIDs)
     }

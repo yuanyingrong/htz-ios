@@ -61,4 +61,21 @@ final class AuthManagerSessionTests: XCTestCase {
         XCTAssertEqual(UserDefaults.standard.string(forKey: "auth_unionid"), "apple:mirror")
         XCTAssertEqual(AuthManager.shared.unionid, "apple:mirror")
     }
+
+    func testOnTokenRejectedClearsOnlyMatchingToken() throws {
+        AuthManager.shared.logout()
+        AuthManager.shared.token = "live-token"
+        AuthManager.shared.unionid = "u1"
+        guard AuthManager.shared.token == "live-token" else {
+            throw XCTSkip("Keychain unavailable in test host")
+        }
+
+        AuthManager.shared.onTokenRejected("stale-token")
+        XCTAssertEqual(AuthManager.shared.token, "live-token")
+        XCTAssertTrue(AuthManager.shared.isLoggedIn)
+
+        AuthManager.shared.onTokenRejected("live-token")
+        XCTAssertNil(AuthManager.shared.token)
+        XCTAssertFalse(AuthManager.shared.isLoggedIn)
+    }
 }

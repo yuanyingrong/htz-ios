@@ -65,8 +65,9 @@
 ## 5. 联调与上线
 
 - [ ] 5.1 部署 `sutra` 的 `api-server`、`admin-server`；H5 用 `deploy.sh` 发布；确认上线顺序：先后端，再 H5，最后 App。
-  - Apache 的 `app.htzchina.org`（80 和 443 两个 vhost）加一条 `ProxyPass /main-admin/ http://127.0.0.1:9200/` 与对应的 `ProxyPassReverse`（`/main-api/` 已经有）；`htzclass.com` 如果也要用，同样处理。
-  - 两个服务的线上配置里确认已经能正常启动（会自动建善本的索引和默认分类）。
+  - **完整操作手册（仓外）**：`~/Desktop/htz-apple-deploy/DEPLOY_SHANBEN.md`（含现网探测、storage、Apache、验收与回滚）。
+  - Apache 的 `app.htzchina.org`（80 和 443 两个 vhost）加一条 `ProxyPass /main-admin/ http://127.0.0.1:9200/` 与对应的 `ProxyPassReverse`（`/main-api/` 已经有）；`htzclass.com` 如果也要用，同样处理。**2026-12-06 外网 `/main-admin/` 仍 404。**
+  - 两个服务的线上配置里确认已经能正常启动（会自动建善本的索引和默认分类）；**`storage-server` 也要发**（上传 / 注销删文件）。
   - `admin_users` 里要有运营的账号；后台默认账号密码见 `sutra` 的 README，上线前必须改掉。
 - [ ] 5.2 真机验收：登录态注入、换号清缓存、发布 / 点赞 / 评论 / 举报、上传、扫码上传、旧记录导入、断网重试。
 - [ ] 5.3 运营培训：后台分类配置、内容管理、举报处理。
@@ -77,7 +78,7 @@
 - [x] 6.1 后端：关键词 / 公开私密检索；只传图片不写字也能记（纸质善本 = 记录里的图片，`source=paper`）；行事历计划（增删改、完成记入善本且每轮幂等、删了善本计划恢复未完成）与月历汇总（每天条数 / 图片 / 计划）。
 - [x] 6.2 H5：记录弹窗（图片、分类、标签、公开开关、补记提示、记录原则）、我的善本（统计、关键词 / 分类 / 标签 / 公开筛选、每周小结可复制）、行事历（月历、点某天、规划善行、一键记入、当天记录与图片）、首次进入的「立善本」引导；旧的纸质善本扫码链接转到记录弹窗。
 - [x] 6.3 iOS：删原生善本页和同步；`ShanbenService` 只留 `stats` 与 `dayCounts`；善本页是 H5 + 「提醒」；删善本小组件及工程引用；十年持志同步的善本条数取自服务端（取不到不覆盖）。
-- [ ] 6.4 部署：后端 `api-server` + `storage-server`（新接口；家务 / 家人陪伴标签已停用）→ H5 `deploy.sh` → App。
+- [ ] 6.4 部署：后端 `api-server` + `storage-server`（新接口；家务 / 家人陪伴标签已停用）→ H5 `deploy.sh` → App。手册：`~/Desktop/htz-apple-deploy/DEPLOY_SHANBEN.md`。
 - [ ] 6.5 真机：WKWebView 里选图 / 拍照、行事历手势、`htz_token` 注入、换号、提醒；十年持志里善本条数。
   真机核对清单（部署完成后）：
   1. 打开日课 → 善本，三个页签能进；右上角「提醒」能开。

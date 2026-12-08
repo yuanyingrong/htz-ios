@@ -170,6 +170,7 @@ struct RootView: View {
             .onOpenURL { openQuickNotesLink($0) }
             // The 宽两秒 widget cannot read the Keychain, so tell it who is signed in.
             .onAppear {
+                authStore.send(.watchSession)
                 QuickNotesApp.syncAccount()
                 Task { await QuickNotesApp.rescheduleAlarms() }
             }

@@ -63,6 +63,15 @@ public class AuthManager {
         NotificationCenter.default.post(name: .htzLibraryShouldRefresh, object: nil)
     }
 
+    /// 主服务端明确拒绝了本地 token（HTTP 401 + token invalid）时的自愈。
+    /// `usedToken` 是发起那次请求时带的 token：请求在路上时用户可能已经重新登录，
+    /// 拿旧 token 的 401 去清新登录态会把刚登上的账号又踢掉。
+    public func onTokenRejected(_ usedToken: String) {
+        guard !usedToken.isEmpty, token == usedToken else { return }
+        logout()
+        NotificationCenter.default.post(name: .htzSessionCleared, object: nil)
+    }
+
     /// Call after a successful login (or bind that merges purchased access) so album lists refresh.
     public func notifyLibraryShouldRefresh() {
         NotificationCenter.default.post(name: .htzLibraryShouldRefresh, object: nil)

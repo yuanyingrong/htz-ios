@@ -19,7 +19,9 @@
 - [ ] 确认生产已加载 `HTZ_APPLE_*`（见 `~/Desktop/htz-apple-deploy/`），并用真机走一遍 Apple 登录 / 注销
 - [ ] 确认生产 `api-server` + `storage-server` 已是含善本缩略图/注销清文件的版本（`feature/shanben` ≥ `39119b8`）
 - [ ] 确认善本 H5 已是当前 `TenYeas-Vue` `feature/shanben`（必要时再跑 `deploy.sh`）
-- [ ] 真机：善本三个页签、选图/拍照
+- [ ] 确认 Apache 已加 `/main-admin/` → `:9200`（现网曾 404）
+- [ ] 真机：善本三个页签、选图/拍照  
+  完整步骤见 `~/Desktop/htz-apple-deploy/DEPLOY_SHANBEN.md`
 
 ## 2. Universal Link / 微信（**运维专人**）
 
@@ -34,7 +36,8 @@
 - `QCGC77U855.cn.org.htz`
 - `QCGC77U855.cn.org.htz.next.HTZNext`  
 代码在 Gitee `htzchina/sutra` 分支 `feature/shanben`，提交 `39119b8`。  
-后端 / Apple 环境变量 / storage-server / 善本 H5 若尚未按 `~/Desktop/htz-apple-deploy/DEPLOY_APPLE_LOGIN.md` 与善本清单部署，也一并请运维确认。
+后端 / Apple 环境变量 / storage-server / 善本 H5 / `/main-admin` 反代若尚未按  
+`~/Desktop/htz-apple-deploy/DEPLOY_APPLE_LOGIN.md` 与 `DEPLOY_SHANBEN.md` 部署，也一并请运维确认。
 
 ## 3. 开发者后台 & App Store Connect ← **当前可做**
 
