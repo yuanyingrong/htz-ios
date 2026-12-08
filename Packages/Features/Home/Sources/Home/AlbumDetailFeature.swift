@@ -19,8 +19,6 @@ public struct AlbumDetailFeature {
         public var favorites: [String: String] = [:]
         public var downloads: [String: DownloadRecord.State] = [:]
         public var purchase: AlbumPurchase?
-        public var isPurchasePromptPresented = false
-        public var purchaseURL: URL?
         public var isSelecting = false
         public var selection: Set<String> = []
 
@@ -32,7 +30,7 @@ public struct AlbumDetailFeature {
             // Paint chapters on the first frame when we already have a cache hit (no spinner flash).
             if let cached = LibraryAPI.cachedItems(sutraId: album.id), !cached.isEmpty {
                 let sorted = AlbumDetailFeature.sortedAscending(cached)
-                items = sorted
+                items = AlbumDetailFeature.accessibleItems(sorted, needsPurchase: purchase?.isPaid == true && purchase?.isPurchased != true)
                 isLoading = false
             }
         }
@@ -42,11 +40,10 @@ public struct AlbumDetailFeature {
             return purchase.isPaid && !purchase.isPurchased
         }
 
+        /// Unpurchased paid episodes are omitted from `items`; kept for defensive checks.
         public func isLocked(_ item: SutraItem) -> Bool {
             needsPurchase && !item.isTrialItem
         }
-
-        public var price: Double { album.priceInYuan }
 
         /// Seconds to start from: the saved position, unless there is none or the episode is
         /// (almost) finished — a position within the last 15s is a leftover from a cut-off stream.
@@ -71,7 +68,7 @@ public struct AlbumDetailFeature {
         case historyChanged
         case favoritesLoaded([FavoriteItem])
         case downloadsUpdated([DownloadRecord])
-        case purchaseLoaded(AlbumPurchase, announce: Bool)
+        case purchaseLoaded(AlbumPurchase)
         case trackTapped(SutraItem)
         case resumeTapped
         case toggleSort
@@ -83,9 +80,6 @@ public struct AlbumDetailFeature {
         case toggleSelection(String)
         case selectAll
         case downloadSelected
-        case purchaseTapped
-        case openPurchasePage
-        case purchasePageClosed
         case toast(String?)
     }
 
@@ -108,7 +102,8 @@ public struct AlbumDetailFeature {
                 // Cache-first: show stored chapters immediately, then refresh over the network.
                 if state.items.isEmpty, let cached = library.cachedItems(sutraId), !cached.isEmpty {
                     let sorted = Self.sortedAscending(cached)
-                    state.items = state.isAscending ? sorted : sorted.reversed()
+                    let ordered = state.isAscending ? sorted : sorted.reversed()
+                    state.items = Self.accessibleItems(ordered, needsPurchase: state.needsPurchase)
                 }
                 state.isLoading = state.items.isEmpty
                 let hadCachedItems = !state.items.isEmpty
@@ -129,7 +124,7 @@ public struct AlbumDetailFeature {
                         let favorites = (try? await library.favorites()) ?? []
                         await send(.favoritesLoaded(favorites))
                     },
-                    refreshPurchase(sutraId: sutraId, announce: false),
+                    refreshPurchase(sutraId: sutraId),
                     .run { send in
                         for await records in downloads.updates() {
                             await send(.downloadsUpdated(records))
@@ -151,7 +146,8 @@ public struct AlbumDetailFeature {
             case let .itemsLoaded(items):
                 state.isLoading = false
                 let sorted = Self.sortedAscending(items)
-                let next = state.isAscending ? sorted : sorted.reversed()
+                let ordered = state.isAscending ? sorted : sorted.reversed()
+                let next = Self.accessibleItems(ordered, needsPurchase: state.needsPurchase)
                 // Skip no-op writes so the nav chrome does not rebuild when cache == network.
                 if state.items != next {
                     state.items = next
@@ -210,16 +206,24 @@ public struct AlbumDetailFeature {
                 }
                 return .none
 
-            case let .purchaseLoaded(purchase, announce):
-                let wasPurchased = state.purchase?.isPurchased == true
+            case let .purchaseLoaded(purchase):
+                let wasTeaser = state.needsPurchase
                 if state.purchase != purchase {
                     state.purchase = purchase
                 }
-                guard announce else { return .none }
-                if !wasPurchased && purchase.isPurchased {
-                    state.toast = "购买成功，感谢您的支持！"
-                } else if !purchase.isPurchased {
-                    state.toast = "未检测到购买，如已付款请稍候刷新"
+                // Purchased → restore full chapter list from cache; still teaser → keep trials only.
+                if wasTeaser && !state.needsPurchase {
+                    if let cached = library.cachedItems(state.album.id), !cached.isEmpty {
+                        let sorted = Self.sortedAscending(cached)
+                        state.items = state.isAscending ? sorted : sorted.reversed()
+                    }
+                    return loadProgress(state: state)
+                }
+                if state.needsPurchase {
+                    let next = Self.accessibleItems(state.items, needsPurchase: true)
+                    if state.items != next {
+                        state.items = next
+                    }
                 }
                 return .none
 
@@ -227,19 +231,12 @@ public struct AlbumDetailFeature {
                 if state.isSelecting {
                     return .send(.toggleSelection(item.id))
                 }
-                if state.isLocked(item) {
-                    state.isPurchasePromptPresented = true
-                    return .none
-                }
                 // Like Android: an episode that was left midway continues from there.
                 return play(state: state, itemId: item.id, position: Double(state.resumePosition(of: item)))
 
             case .resumeTapped:
                 guard let resume = state.resume else { return .none }
-                if let item = state.items.first(where: { $0.id == resume.itemId }), state.isLocked(item) {
-                    state.isPurchasePromptPresented = true
-                    return .none
-                }
+                guard state.items.contains(where: { $0.id == resume.itemId }) else { return .none }
                 return play(state: state, itemId: resume.itemId, position: Double(resume.lastPositionSeconds))
 
             case .toggleSort:
@@ -271,10 +268,6 @@ public struct AlbumDetailFeature {
                 return .none
 
             case let .downloadTapped(item):
-                if state.isLocked(item) {
-                    state.isPurchasePromptPresented = true
-                    return .none
-                }
                 return download(state: state, items: [item])
 
             case .startSelecting:
@@ -288,8 +281,7 @@ public struct AlbumDetailFeature {
                 return .none
 
             case let .toggleSelection(id):
-                guard let item = state.items.first(where: { $0.id == id }),
-                      !state.isLocked(item),
+                guard state.items.contains(where: { $0.id == id }),
                       state.downloads[id] != .finished else { return .none }
                 if state.selection.contains(id) {
                     state.selection.remove(id)
@@ -300,7 +292,7 @@ public struct AlbumDetailFeature {
 
             case .selectAll:
                 let selectable = state.items
-                    .filter { !state.isLocked($0) && state.downloads[$0.id] != .finished }
+                    .filter { state.downloads[$0.id] != .finished }
                     .map(\.id)
                 state.selection = state.selection.count == selectable.count ? [] : Set(selectable)
                 return .none
@@ -311,23 +303,6 @@ public struct AlbumDetailFeature {
                 state.selection = []
                 guard !items.isEmpty else { return .none }
                 return download(state: state, items: items)
-
-            case .purchaseTapped:
-                state.isPurchasePromptPresented = true
-                return .none
-
-            case .openPurchasePage:
-                state.isPurchasePromptPresented = false
-                guard let link = state.purchase?.paidUrl ?? state.album.paidUrl, let url = URL(string: link) else {
-                    state.toast = "购买链接不可用"
-                    return .none
-                }
-                state.purchaseURL = url
-                return .none
-
-            case .purchasePageClosed:
-                state.purchaseURL = nil
-                return refreshPurchase(sutraId: state.album.id, announce: true)
 
             case let .toast(message):
                 state.toast = message
@@ -389,12 +364,17 @@ public struct AlbumDetailFeature {
         }
     }
 
-    private func refreshPurchase(sutraId: String, announce: Bool) -> Effect<Action> {
+    private func refreshPurchase(sutraId: String) -> Effect<Action> {
         .run { send in
             if let purchase = try? await library.purchase(sutraId) {
-                await send(.purchaseLoaded(purchase, announce: announce))
+                await send(.purchaseLoaded(purchase))
             }
         }
+    }
+
+    /// Unpurchased paid albums only keep trial episodes — the rest are treated as absent.
+    static func accessibleItems(_ items: [SutraItem], needsPurchase: Bool) -> [SutraItem] {
+        needsPurchase ? items.filter(\.isTrialItem) : items
     }
 
     static func sortedAscending(_ items: [SutraItem]) -> [SutraItem] {

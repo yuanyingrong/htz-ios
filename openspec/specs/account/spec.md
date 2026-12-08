@@ -1,5 +1,19 @@
 ## ADDED Requirements
 
+> 工作区变更 `openspec/changes/quick-notes/`（未归档，2026-11-11）把十年持志页改到日课的打卡圈进入，「我的」不再列每日打卡。实现以该变更的 `specs/account/spec.md` 为准。下面「Ten-Year Check-In」是变更前的合同。
+
+### Requirement: Server Avatar Wins After First Write
+Phone login and WeChat login SHALL share the same `unionid` profile. After the server has a non-empty `headimgurl`, a later WeChat login SHALL NOT overwrite it with a newer WeChat `qlogo` URL. The first WeChat login MAY create the profile (including avatar) when no server record exists, or fill an empty `headimgurl`.
+
+#### Scenario: WeChat login after phone login
+- **WHEN** the user already has a server `headimgurl` and signs in with WeChat again
+- **THEN** the app SHALL leave the server avatar unchanged
+- **AND** profile screens SHALL show that same avatar for both login methods.
+
+#### Scenario: Empty server avatar
+- **WHEN** the server profile has no `headimgurl` and WeChat returns one
+- **THEN** the app SHALL write that WeChat avatar to the server once.
+
 ### Requirement: Bind Phone Number
 A logged-in user SHALL bind a phone number with an SMS code.
 

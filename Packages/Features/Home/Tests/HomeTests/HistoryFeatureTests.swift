@@ -65,11 +65,39 @@ extension HistoryFeatureTests {
 }
 
 extension HistoryFeatureTests {
+    func testOpeningShowsTheCachedListBeforeTheServerAnswers() async {
+        let cached = [record("1", item: "a", position: 9)]
+        let gate = AsyncStream<Void>.makeStream()
+        let store = TestStore(initialState: HistoryFeature.State()) {
+            HistoryFeature()
+        } withDependencies: {
+            $0.library.albums = { [Album(id: "s", name: "A", imageUrl: nil)] }
+            $0.library.cachedHistories = { cached }
+            $0.library.coverURL = { _ in nil }
+            $0.library.histories = {
+                for await _ in gate.stream { break }
+                return cached
+            }
+        }
+        store.exhaustivity = .off
+
+        await store.send(.onAppear)
+        // Rows and no spinner while the server request is still pending.
+        XCTAssertEqual(store.state.records, cached)
+        XCTAssertFalse(store.state.isLoading)
+
+        gate.continuation.yield()
+        await store.skipReceivedActions()
+        await store.skipInFlightEffects()
+    }
+
     func testHistoryPageRefreshesWhenPlaybackWritesHistory() async {
         let calls = LockIsolated(0)
         let store = TestStore(initialState: HistoryFeature.State()) {
             HistoryFeature()
         } withDependencies: {
+            $0.library.albums = { [Album(id: "s", name: "A", imageUrl: nil)] }
+            $0.library.cachedHistories = { [] }
             $0.library.histories = {
                 calls.withValue { $0 += 1 }
                 return []

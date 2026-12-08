@@ -20,6 +20,12 @@ enum AliyunSms {
     private static let cache = KeyCache()
 
     static func send(to phone: String, fetchKeys: () async throws -> (String, String)) async throws {
+        #if DEBUG
+        if APIHost.debugSmsDevCode != nil {
+            // 固定码模式：不调阿里云，任意手机号可点「获取验证码」。
+            return
+        }
+        #endif
         let response = try await call([
             "Action": "SendSmsVerifyCode",
             "PhoneNumber": phone,
@@ -37,6 +43,14 @@ enum AliyunSms {
 
     /// Throws `NetworkError.apiError("验证码错误或已过期")` for a wrong/expired code.
     static func check(phone: String, code: String, fetchKeys: () async throws -> (String, String)) async throws {
+        #if DEBUG
+        if let fixed = APIHost.debugSmsDevCode {
+            guard code.trimmingCharacters(in: .whitespacesAndNewlines) == fixed else {
+                throw NetworkError.apiError("验证码错误或已过期")
+            }
+            return
+        }
+        #endif
         let response = try await call([
             "Action": "CheckSmsVerifyCode",
             "PhoneNumber": phone,

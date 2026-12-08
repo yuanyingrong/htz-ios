@@ -79,6 +79,11 @@ Tapping the now-playing bar SHALL open a full-screen player for the current item
 - **WHEN** the user taps the now-playing bar
 - **THEN** a sheet SHALL show artwork, title, progress, play/pause, previous, next, and rate controls bound to the same player state.
 
+#### Scenario: Playlist covers
+- **WHEN** the user opens the playlist from the full-screen player
+- **THEN** row covers SHALL render through `HTZRemoteImage` / `HTZImageCache`
+- **AND** SHALL NOT use `AsyncImage`.
+
 ### Requirement: System Now Playing
 The player SHALL publish now-playing info and handle remote commands while audio is active.
 

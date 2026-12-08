@@ -5,12 +5,18 @@ import NetworkKit
 
 public struct AlbumTabView: View {
     @Perception.Bindable var store: StoreOf<AlbumsFeature>
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     public init(store: StoreOf<AlbumsFeature>) {
         self.store = store
     }
 
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 12), count: 3)
+    private var columns: [GridItem] {
+        if horizontalSizeClass == .regular {
+            return [GridItem(.adaptive(minimum: 150, maximum: 200), spacing: 16)]
+        }
+        return Array(repeating: GridItem(.flexible(), spacing: 12), count: 3)
+    }
 
     public var body: some View {
         WithPerceptionTracking {
@@ -19,7 +25,7 @@ public struct AlbumTabView: View {
                     LibrarySearchBar { store.send(.historyTapped) }
                     ScrollView {
                         VStack(alignment: .leading, spacing: 12) {
-                            HTZSectionHeader("所有专辑", actionTitle: "播放历史") { store.send(.historyTapped) }
+                            HTZSectionHeader("所有专辑")
 
                             if let recent = store.recent, let album = store.recentAlbum {
                                 RecentListenCard(album: album, itemTitle: recent.title) {
@@ -33,11 +39,28 @@ public struct AlbumTabView: View {
                                 ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
                             } else if let error = store.errorMessage, store.albums.isEmpty {
                                 VStack(spacing: 12) {
-                                    Text(error).foregroundColor(HTZColor.hint)
+                                    Text(error)
+                                        .font(.system(size: 14))
+                                        .foregroundColor(HTZColor.hint)
+                                        .multilineTextAlignment(.center)
                                     Button("重试") { store.send(.refresh) }
                                         .buttonStyle(HTZPillButtonStyle())
                                 }
                                 .frame(maxWidth: .infinity)
+                                .padding(.horizontal, 24)
+                                .padding(.top, 40)
+                            } else if store.albums.isEmpty {
+                                VStack(spacing: 8) {
+                                    Text("暂无可用专辑")
+                                        .font(.system(size: 15))
+                                        .foregroundColor(HTZColor.title)
+                                    Text("免费与已购内容会显示在这里。若其他平台已购买，请绑定同一手机号后下拉刷新。")
+                                        .font(.system(size: 13))
+                                        .foregroundColor(HTZColor.hint)
+                                        .multilineTextAlignment(.center)
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.horizontal, 24)
                                 .padding(.top, 40)
                             } else {
                                 LazyVGrid(columns: columns, spacing: 16) {
@@ -58,7 +81,7 @@ public struct AlbumTabView: View {
                     }
                     .refreshable { store.send(.refresh) }
                 }
-                .background(HTZColor.page.ignoresSafeArea())
+                .htzTabRoot()
                 .toolbar(.hidden, for: .navigationBar)
                 .onAppear { store.send(.onAppear) }
             } destination: { store in
@@ -110,11 +133,6 @@ private struct AlbumGridCell: View {
             Color.clear
                 .aspectRatio(1, contentMode: .fit)
                 .overlay(HTZRemoteImage(album.imageUrl, radius: 8))
-                .overlay(alignment: .topTrailing) {
-                    if album.isPaid {
-                        HTZBadge(album.isPurchased ? .purchased : .paid).padding(4)
-                    }
-                }
             Text(album.name)
                 .font(.system(size: 13))
                 .foregroundColor(HTZColor.title)

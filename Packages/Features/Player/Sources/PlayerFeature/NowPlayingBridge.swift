@@ -53,6 +53,10 @@ private final class NowPlayingBridge: @unchecked Sendable {
     private let lock = NSLock()
     private var continuation: AsyncStream<RemoteCommand>.Continuation?
     private var didRegister = false
+    /// Cover of the track currently shown on the lock screen, kept so later updates can reuse it.
+    private var artworkURL: URL?
+    private var artwork: MPMediaItemArtwork?
+    private var loadingURL: URL?
 
     func commands() -> AsyncStream<RemoteCommand> {
         AsyncStream { continuation in
@@ -65,6 +69,10 @@ private final class NowPlayingBridge: @unchecked Sendable {
 
     func update(item: PlayerItem?, time: Double, duration: Double, rate: Double, isPlaying: Bool) async {
         guard item != nil else {
+            lock.lock()
+            artworkURL = nil
+            artwork = nil
+            lock.unlock()
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
             return
         }
@@ -80,17 +88,45 @@ private final class NowPlayingBridge: @unchecked Sendable {
                 info[MPMediaItemPropertyAlbumTitle] = artist
             }
         }
+        // Every play/pause/progress update replaces the whole dictionary, so the cover must be
+        // part of it each time; otherwise the lock screen drops the cover until it is re-downloaded.
+        let url = item?.imageUrl
+        lock.lock()
+        if artworkURL != url {
+            artworkURL = url
+            artwork = nil
+        }
+        let current = artwork
+        lock.unlock()
+        if let current { info[MPMediaItemPropertyArtwork] = current }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
-        if let url = item?.imageUrl {
+        if let url, current == nil {
             Task { await loadArtwork(url) }
         }
     }
 
     private func loadArtwork(_ url: URL) async {
+        lock.lock()
+        let alreadyLoading = loadingURL == url
+        if !alreadyLoading { loadingURL = url }
+        lock.unlock()
+        guard !alreadyLoading else { return }
+        defer {
+            lock.lock()
+            if loadingURL == url { loadingURL = nil }
+            lock.unlock()
+        }
         guard let (data, _) = try? await URLSession.shared.data(from: url),
               let image = UIImage(data: data) else { return }
+        let loaded = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+        lock.lock()
+        // The track may have changed while the image was downloading.
+        let stillCurrent = artworkURL == url
+        if stillCurrent { artwork = loaded }
+        lock.unlock()
+        guard stillCurrent else { return }
         var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
-        info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+        info[MPMediaItemPropertyArtwork] = loaded
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 

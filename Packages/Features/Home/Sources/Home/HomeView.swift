@@ -23,9 +23,6 @@ public struct HomeView: View {
                             if !store.recentHistories.isEmpty {
                                 historyCard
                             }
-                            if store.isCheckInEnabled {
-                                checkInCard
-                            }
                             studyCard
                         }
                         .padding(.horizontal, 20)
@@ -34,7 +31,7 @@ public struct HomeView: View {
                     }
                     .refreshable { store.send(.refresh) }
                 }
-                .background(HTZColor.page.ignoresSafeArea())
+                .htzTabRoot()
                 .toolbar(.hidden, for: .navigationBar)
                 .onAppear { store.send(.onAppear) }
                 .htzToast($store.toast)
@@ -126,49 +123,6 @@ public struct HomeView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 7)
         }
-    }
-
-    private var checkInCard: some View {
-        NavigationLink {
-            CheckInPage()
-        } label: {
-            HTZCard {
-                VStack(spacing: 12) {
-                    HomeModuleHeader(
-                        title: "打卡统计",
-                        icon: Image(systemName: "calendar").font(.system(size: 16)).foregroundColor(HTZColor.secondary),
-                        actionTitle: "去打卡",
-                        actionColor: HTZColor.statsAccent,
-                        actionSize: 13
-                    )
-                    HStack {
-                        StatNumber(value: "\(store.checkIn.continuousDays)", unit: "天", caption: "连续打卡", tint: HTZColor.statsAccent)
-                        StatNumber(value: "\(store.checkIn.monthDays)", unit: "天", caption: "本月打卡", tint: HTZColor.title)
-                        StatNumber(value: "\(store.checkIn.totalDays)", unit: "天", caption: "累计打卡", tint: HTZColor.title)
-                    }
-                    HTZDivider(leading: 0)
-                    HStack {
-                        ForEach(store.checkIn.recent) { day in
-                            VStack(spacing: 6) {
-                                Circle()
-                                    .fill(day.checked ? HTZColor.statsAccent : HTZColor.statsTrack)
-                                    .frame(width: 8, height: 8)
-                                Text(day.label)
-                                    .font(.system(size: 12))
-                                    .foregroundColor(HTZColor.hint)
-                            }
-                            .frame(maxWidth: .infinity)
-                        }
-                    }
-                    Text(store.checkIn.checkedInToday ? "今日已打卡，继续保持" : "今日还未打卡，点击去打卡")
-                        .font(.system(size: 12))
-                        .foregroundColor(HTZColor.hint)
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 14)
-            }
-        }
-        .buttonStyle(.plain)
     }
 
     private var studyCard: some View {
@@ -409,7 +363,7 @@ private struct HomeHistoryRow: View {
     }
 }
 
-private struct StatNumber: View {
+struct StatNumber: View {
     let value: String
     let unit: String
     let caption: String

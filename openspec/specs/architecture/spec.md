@@ -4,12 +4,13 @@
 The application shall be structured as a modular system using Swift Package Manager (SPM) for internal business logic and The Composable Architecture (TCA) for state management.
 
 ### 1. Modularity (SPM)
-- **App Layer**: Entry point, assembly of features, and global navigation.
-- **Packages/Features**: Domain-specific UI and logic (Home, Album, Player, etc.).
-- **Packages/CoreAudio**: Audio engine and queue management.
+- **App Layer**: `HTZNext/HTZNext/` — entry point, assembly of features, and global navigation. Widget extension: `HTZNext/HTZNextWidgets/`.
+- **Packages/Features**: Home, PlayerFeature, AuthFeature, QuickNotes.
+- **Packages/HTZAudio**: Playback (`AudioEngine`, one `AVPlayer` on `@MainActor`).
+- **Packages/QuickNotesCore**: Dependency-free records and 宽两秒 counting, shared by the app and the widget extension.
 - **Packages/DesignSystem**: Shared UI components and tokens.
 - **Packages/NetworkKit**: Unified networking layer (Moya + Codable).
-- **Packages/CoreData**: Persistence services.
+- There is no `Packages/CoreData` or `Packages/CoreAudio`. Core Data remains in the legacy `htz/` app.
 
 ### 2. State Management (TCA)
 - Every feature must implement `Reducer`, `State`, and `Action`.

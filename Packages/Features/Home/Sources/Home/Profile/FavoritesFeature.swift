@@ -48,7 +48,18 @@ public struct FavoritesFeature {
                 state.isLoading = state.items.isEmpty
                 return .run { send in
                     do {
-                        await send(.loaded(try await library.favorites()))
+                        let albums = try? await library.albums()
+                        let items = try await library.favorites()
+                        let filtered: [FavoriteItem]
+                        if let albums {
+                            let gate = await LibraryVisibility.gate(albums: albums) { id in
+                                (try? await library.items(id)) ?? library.cachedItems(id) ?? []
+                            }
+                            filtered = items.filter { gate.allowsEpisode(sutraId: $0.sutraId, itemId: $0.itemId) }
+                        } else {
+                            filtered = items
+                        }
+                        await send(.loaded(filtered))
                     } catch {
                         await send(.failed)
                     }
@@ -57,6 +68,7 @@ public struct FavoritesFeature {
             case let .loaded(items):
                 state.isLoading = false
                 state.items = items
+                CoverLookup.prefetch(signed: state.covers, fallbacks: items.map(\.cover))
                 let missing = Set(items.map(\.sutraId)).subtracting(state.covers.keys)
                 return .run { send in
                     await send(.coversLoaded(await CoverLookup.signed(for: missing, library: library)))
@@ -64,6 +76,7 @@ public struct FavoritesFeature {
 
             case let .coversLoaded(covers):
                 state.covers.merge(covers) { _, new in new }
+                CoverLookup.prefetch(signed: covers)
                 return .none
 
             case .failed:
@@ -157,13 +170,9 @@ struct FavoritesView: View {
                 }
             }
             .refreshable { store.send(.onAppear) }
-            .htzPage("我的收藏")
-            .toolbar {
+            .htzPage("我的收藏") {
                 if !store.items.isEmpty {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button("清空") { store.send(.clearAllTapped) }
-                            .foregroundColor(HTZColor.title)
-                    }
+                    Button("清空") { store.send(.clearAllTapped) }
                 }
             }
             .htzConfirmSheet(

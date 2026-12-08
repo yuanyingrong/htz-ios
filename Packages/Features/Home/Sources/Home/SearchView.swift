@@ -15,6 +15,10 @@ public struct SearchFeature {
         public var hits: [SearchHit] = []
         public var matchedAlbums: [Album] = []
         public var allAlbums: [Album] = []
+        /// Set after the first albums fetch so empty `allAlbums` means "none visible", not "not loaded".
+        public var albumsReady = false
+        /// Trial episode ids for unpaid paid (teaser) albums — other hits from those albums are hidden.
+        public var teaserItemIDs: Set<String> = []
         public var recent: [String] = SearchHistoryStore.load()
         public var isLoading = false
         public var isLoadingMore = false
@@ -65,7 +69,7 @@ public struct SearchFeature {
         case binding(BindingAction<State>)
         case onAppear
         case onDisappear
-        case albumsLoaded([Album])
+        case albumsLoaded([Album], trialItemIDs: Set<String>)
         case liveSearch
         case submit
         case useRecent(String)
@@ -115,10 +119,19 @@ public struct SearchFeature {
                 return .none
 
             case .onAppear:
-                guard state.allAlbums.isEmpty else { return .none }
-                return .run { send in
-                    await send(.albumsLoaded((try? await library.albums()) ?? []))
-                }
+                return .merge(
+                    state.allAlbums.isEmpty
+                        ? .run { send in
+                            await send(await Self.fetchAlbums(library: library))
+                        }
+                        : .none,
+                    .run { send in
+                        for await _ in NotificationCenter.default.notifications(named: .htzLibraryShouldRefresh) {
+                            await send(await Self.fetchAlbums(library: library))
+                        }
+                    }
+                    .cancellable(id: SearchLibraryWatch.id, cancelInFlight: true)
+                )
 
             case .onDisappear:
                 if state.isSearching {
@@ -127,10 +140,19 @@ public struct SearchFeature {
                 }
                 return .none
 
-            case let .albumsLoaded(albums):
-                state.allAlbums = albums
+            case let .albumsLoaded(albums, trialItemIDs):
+                let firstLoad = !state.albumsReady
+                state.albumsReady = true
+                let visible = albums.libraryVisible
+                state.allAlbums = visible
+                state.teaserItemIDs = trialItemIDs
+                state.hits = state.hits.filter { Self.allowsHit($0, albums: visible, trialItemIDs: trialItemIDs) }
                 if state.isSearching {
-                    state.matchedAlbums = Self.match(albums, keyword: state.keyword)
+                    state.matchedAlbums = Self.match(visible, keyword: state.keyword)
+                    // Search may have finished before albums; re-run so hits are not stuck empty.
+                    if firstLoad {
+                        return startSearch(&state, keyword: state.keyword)
+                    }
                 }
                 return .none
 
@@ -182,8 +204,17 @@ public struct SearchFeature {
                 state.offset += state.requestSize
                 // The server drops hits with empty highlights, so only an empty raw page means the end.
                 state.hasMore = rawCount > 0
-                let explanations = hits.filter { $0.lrcType.isEmpty || $0.lrcType == "explanation" }
+                let explanations = hits
+                    .filter { $0.lrcType.isEmpty || $0.lrcType == "explanation" }
+                    // Strict once ready; before that keep hits empty and re-search in albumsLoaded.
+                    .filter {
+                        state.albumsReady
+                            && Self.allowsHit($0, albums: state.allAlbums, trialItemIDs: state.teaserItemIDs)
+                    }
                 state.hits = reset ? explanations : state.hits + explanations
+
+                // Library list not ready yet — albumsLoaded will restart the search.
+                guard state.albumsReady else { return .none }
 
                 // Filtering may leave less than a screenful; keep paging (bounded) like Android.
                 if state.hasMore, state.visibleHits.count < Self.pageSize, state.autoFillPages < Self.maxAutoFillPages {
@@ -210,9 +241,11 @@ public struct SearchFeature {
                     state.toast = "未找到对应专辑"
                     return .none
                 }
+                let teaserOnly = album.isPaid && !album.isPurchased
                 return .run { send in
-                    let items = AlbumDetailFeature.sortedAscending((try? await library.items(album.id)) ?? [])
-                    guard let index = items.firstIndex(where: { $0.title == hit.title }) else {
+                    let loaded = AlbumDetailFeature.sortedAscending((try? await library.items(album.id)) ?? [])
+                    let items = AlbumDetailFeature.accessibleItems(loaded, needsPurchase: teaserOnly)
+                    guard let index = items.firstIndex(where: { $0.title == hit.title || $0.id == hit.id }) else {
                         await send(.toast("未找到对应章节"))
                         return
                     }
@@ -254,10 +287,25 @@ public struct SearchFeature {
     static func match(_ albums: [Album], keyword: String) -> [Album] {
         albums.filter { $0.name.localizedCaseInsensitiveContains(keyword) }
     }
+
+    static func allowsHit(_ hit: SearchHit, albums: [Album], trialItemIDs: Set<String>) -> Bool {
+        guard let album = albums.first(where: { $0.name == hit.sutraTitle }) else { return false }
+        if album.showsAllEpisodes { return true }
+        return trialItemIDs.contains(hit.id)
+    }
+
+    static func fetchAlbums(library: LibraryClient) async -> Action {
+        let albums = (try? await library.albums()) ?? []
+        let gate = await LibraryVisibility.gate(albums: albums) { id in
+            (try? await library.items(id)) ?? library.cachedItems(id) ?? []
+        }
+        return .albumsLoaded(albums, trialItemIDs: gate.trialItemIDs)
+    }
 }
 
 private enum SearchRequest: Hashable { case id }
 private enum SearchDebounce: Hashable { case id }
+private enum SearchLibraryWatch: Hashable { case id }
 
 enum SearchHistoryStore {
     private static let key = "htz.search.history"
@@ -386,7 +434,7 @@ public struct SearchView: View {
             }
             .searchable(text: $store.query, placement: .navigationBarDrawer(displayMode: .always), prompt: hint)
             .onSubmit(of: .search) { store.send(.submit) }
-            .htzPage("搜索")
+            .htzSystemPage("搜索")
             .htzToast($store.toast)
             .onAppear { store.send(.onAppear) }
             .onDisappear { store.send(.onDisappear) }

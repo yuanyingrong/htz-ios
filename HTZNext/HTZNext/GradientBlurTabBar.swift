@@ -1,3 +1,4 @@
+import DesignSystem
 import SwiftUI
 
 // MARK: - Tab Configuration
@@ -23,56 +24,49 @@ struct CustomTabView<Content: View>: View {
     let tabs: [TabConfig]
     var tabBarHeight: CGFloat
     var selectedColor: Color
-    var showsTabBar: Bool
     @ViewBuilder let content: (Int) -> Content
 
     init(
         selection: Binding<Int>,
         tabs: [TabConfig],
-        tabBarHeight: CGFloat = 58,
+        tabBarHeight: CGFloat = HTZMetric.tabBarHeight,
         selectedColor: Color = .accentColor,
-        showsTabBar: Bool = true,
         @ViewBuilder content: @escaping (Int) -> Content
     ) {
         self._selection = selection
         self.tabs = tabs
         self.tabBarHeight = tabBarHeight
         self.selectedColor = selectedColor
-        self.showsTabBar = showsTabBar
         self.content = content
     }
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            // Keep tab pages out of the `showsTabBar` dependency so hiding the bar during a
-            // push does not rebuild the active NavigationStack (nav title/buttons were jittering).
-            TabPages(selection: selection, tabs: tabs, content: content)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // The bar is drawn on each tab's NavigationStack root (via `htzTabRoot`), not as a
+        // sibling overlay. A pushed page then covers it; popping reveals it with the root.
+        TabPages(selection: selection, tabs: tabs, content: content)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .environment(\.htzTabBarAccessory, AnyView(tabBar))
+    }
 
-            VStack(spacing: 0) {
-                Rectangle()
-                    .fill(Color(red: 238 / 255, green: 238 / 255, blue: 238 / 255))
-                    .frame(height: 0.5)
-                HStack(spacing: 0) {
-                    ForEach(tabs) { tab in
-                        TabBarItemView(
-                            title: tab.title,
-                            icon: tab.icon,
-                            isSelected: selection == tab.id,
-                            accentColor: selectedColor
-                        )
-                        .onTapGesture { selection = tab.id }
-                    }
+    private var tabBar: some View {
+        VStack(spacing: 0) {
+            Rectangle()
+                .fill(Color(red: 238 / 255, green: 238 / 255, blue: 238 / 255))
+                .frame(height: 0.5)
+            HStack(spacing: 0) {
+                ForEach(tabs) { tab in
+                    TabBarItemView(
+                        title: tab.title,
+                        icon: tab.icon,
+                        isSelected: selection == tab.id,
+                        accentColor: selectedColor
+                    )
+                    .onTapGesture { selection = tab.id }
                 }
-                .frame(height: tabBarHeight)
             }
-            .background(Color.white.ignoresSafeArea(edges: .bottom))
-            .opacity(showsTabBar ? 1 : 0)
-            .allowsHitTesting(showsTabBar)
-            .offset(y: showsTabBar ? 0 : tabBarHeight + 40)
-            // 收起/展现不要动画，瞬间切换（也屏蔽导航转场带下来的动画）。
-            .transaction { $0.animation = nil }
+            .frame(height: tabBarHeight)
         }
+        .background(Color.white.ignoresSafeArea(edges: .bottom))
     }
 }
 

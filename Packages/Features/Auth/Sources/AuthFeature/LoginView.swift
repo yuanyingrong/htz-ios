@@ -71,9 +71,12 @@ public struct LoginView: View {
                             store.send(.wechatLoginTapped)
                         }) {
                             HStack(spacing: HTZSpacing.sm) {
-                                if store.isLoading {
+                                if store.isLoading && store.loginOrigin == .wechat {
                                     ProgressView()
                                         .tint(Color.htzBackground)
+                                    Text("正在登录…")
+                                        .font(.htzHeadline)
+                                        .bold()
                                 } else {
                                     Image("wechat", bundle: .main)
                                         .renderingMode(.template)
@@ -99,6 +102,40 @@ public struct LoginView: View {
                         .buttonStyle(PremiumButtonStyle())
                         .disabled(store.isLoading)
                         .padding(.horizontal, 40)
+
+                        // 通过 Apple 登录（审核要求：提供第三方登录时必须同时提供）
+                        Button(action: {
+                            store.send(.appleLoginTapped)
+                        }) {
+                            HStack(spacing: HTZSpacing.sm) {
+                                if store.isLoading && store.loginOrigin == .apple {
+                                    ProgressView()
+                                        .tint(Color.htzLabel)
+                                    Text("正在登录…")
+                                        .font(.htzHeadline)
+                                        .bold()
+                                } else {
+                                    Image(systemName: "apple.logo")
+                                        .font(.system(size: 18, weight: .semibold))
+                                    Text("通过 Apple 登录")
+                                        .font(.htzHeadline)
+                                        .bold()
+                                }
+                            }
+                            .foregroundColor(Color.htzLabel)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 56)
+                            .background(Color.htzBackground)
+                            .cornerRadius(20)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 20)
+                                    .stroke(Color.htzLabel.opacity(0.2), lineWidth: 0.5)
+                            )
+                        }
+                        .buttonStyle(PremiumButtonStyle())
+                        .disabled(store.isLoading)
+                        .padding(.horizontal, 40)
+                        .padding(.top, HTZSpacing.sm)
 
                         Button("手机号登录") {
                             store.send(.phoneLoginTapped)
@@ -129,6 +166,7 @@ public struct LoginView: View {
                     .padding(.horizontal, 24)
                     .padding(.bottom, HTZSpacing.lg)
                 }
+                .htzReadableWidth(480)
             }
             .alert(
                 "提示",
@@ -149,8 +187,22 @@ public struct LoginView: View {
                     Text(store.errorMessage ?? "")
                 }
             )
+            .overlay {
+                if let pending = store.pendingDeletion {
+                    DeletionPendingCard(
+                        dueAt: pending.dueAt,
+                        isLoading: store.isLoading,
+                        errorMessage: store.errorMessage,
+                        onCancelDeletion: { store.send(.cancelDeletionAndLogin) },
+                        onKeep: { store.send(.keepDeletionPending) }
+                    )
+                }
+            }
             .sheet(item: $store.scope(state: \.phoneLogin, action: \.phoneLogin)) { store in
                 PhoneLoginView(store: store)
+            }
+            .sheet(item: $store.scope(state: \.bindMobile, action: \.bindMobile)) { store in
+                BindMobileAfterLoginView(store: store)
             }
             .sheet(item: $legalPage) { page in
                 NavigationStack {
@@ -175,6 +227,81 @@ public struct LoginView: View {
                     }
                 }
             }
+        }
+    }
+}
+
+// MARK: - DeletionPendingCard
+
+/// 账号已申请注销时的提示：让学员决定撤销注销并登录，还是暂不撤销（回到登录页，期限到后删除）。
+private struct DeletionPendingCard: View {
+    let dueAt: Int64
+    let isLoading: Bool
+    let errorMessage: String?
+    let onCancelDeletion: () -> Void
+    let onKeep: () -> Void
+
+    private static let dateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "yyyy年M月d日"
+        return formatter
+    }()
+
+    private var dueText: String {
+        Self.dateFormatter.string(from: Date(timeIntervalSince1970: TimeInterval(dueAt)))
+    }
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.35)
+                .ignoresSafeArea()
+
+            VStack(spacing: HTZSpacing.md) {
+                Text("账号已申请注销")
+                    .font(.htzHeadline)
+                    .bold()
+                    .foregroundStyle(Color.htzLabel)
+
+                Text("该账号将于 \(dueText) 删除，删除后无法恢复。撤销注销后即可继续使用。")
+                    .font(.htzSubheadline)
+                    .foregroundStyle(Color.secondary)
+                    .multilineTextAlignment(.center)
+
+                if let errorMessage, !errorMessage.isEmpty {
+                    Text(errorMessage)
+                        .font(.system(size: 13))
+                        .foregroundStyle(.red)
+                        .multilineTextAlignment(.center)
+                }
+
+                Button(action: onCancelDeletion) {
+                    HStack(spacing: HTZSpacing.sm) {
+                        if isLoading {
+                            ProgressView().tint(Color.htzBackground)
+                        }
+                        Text("撤销注销并登录")
+                            .font(.htzHeadline)
+                            .bold()
+                    }
+                    .foregroundColor(Color.htzBackground)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 50)
+                    .background(Color.htzLabel)
+                    .cornerRadius(20)
+                }
+                .buttonStyle(PremiumButtonStyle())
+                .disabled(isLoading)
+
+                Button("暂不撤销", action: onKeep)
+                    .font(.htzSubheadline)
+                    .foregroundStyle(Color.secondary)
+                    .disabled(isLoading)
+            }
+            .padding(HTZSpacing.lg)
+            .frame(maxWidth: 320)
+            .background(Color.htzBackground, in: RoundedRectangle(cornerRadius: HTZRadius.md))
+            .padding(.horizontal, 32)
         }
     }
 }

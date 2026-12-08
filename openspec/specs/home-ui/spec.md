@@ -1,5 +1,7 @@
 ## ADDED Requirements
 
+> 工作区变更 `openspec/changes/quick-notes/`（未归档，2026-11-11）已把打卡统计移出首页。实现以该变更的 `specs/home-ui/spec.md` 为准。下面「Check-in and study stats」是变更前的合同。
+
 ### Requirement: SwiftUI View Integration
 The HomeFeature SHALL provide a SwiftUI `HomeView` that is initialized with a `StoreOf<HomeFeature>`.
 
@@ -53,13 +55,9 @@ The album tab SHALL list the same albums as home and open the existing album det
 - **WHEN** the user taps an album on the album tab
 - **THEN** the existing album detail screen SHALL open for that album.
 
-### Requirement: Paid Badge On Album List
-Album rows SHALL show a paid or purchased badge.
+### Requirement: Library visibility (reader mode)
+Home and album-tab lists SHALL only include free albums and albums already purchased for the signed-in account. Rows SHALL NOT show paid/purchased badges or prices.
 
-#### Scenario: Unpurchased paid album
-- **WHEN** an album is paid and not purchased
-- **THEN** its row SHALL show 付费.
-
-#### Scenario: Purchased album
-- **WHEN** an album is paid and purchased
-- **THEN** its row SHALL show 已购.
+#### Scenario: Unpurchased paid album omitted
+- **WHEN** `get/sutras` returns a paid album with `is_purchased` false
+- **THEN** that album SHALL NOT appear in home, album tab, search, history, favorites, or downloads.

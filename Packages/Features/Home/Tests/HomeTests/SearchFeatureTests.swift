@@ -45,10 +45,19 @@ final class SearchFeatureTests: XCTestCase {
     func testTypingSearchesAfterDebounceAndShortQueryClears() async {
         let clock = TestClock()
         let calls = LockIsolated<[[Int]]>([])
-        let store = TestStore(initialState: SearchFeature.State()) {
+        let albums = [
+            Album(id: "a", name: "A", imageUrl: nil),
+            Album(id: "b", name: "B", imageUrl: nil),
+        ]
+        var initial = SearchFeature.State()
+        // Reader-mode search keeps hits empty until library-visible albums are ready.
+        initial.albumsReady = true
+        initial.allAlbums = albums
+        let store = TestStore(initialState: initial) {
             SearchFeature()
         } withDependencies: {
             $0.continuousClock = clock
+            $0.library.albums = { albums }
             $0.library.search = { _, offset, limit in
                 calls.withValue { $0.append([offset, limit]) }
                 return offset == 0 ? [SearchHit(id: "1", sutraTitle: "A", title: "t", time: "00:01", content: "c", lrcType: "explanation")] : []
@@ -71,13 +80,20 @@ final class SearchFeatureTests: XCTestCase {
 
     func testSelectingAlbumFilterRestartsSearchWithLargePageAndAutoFills() async {
         let calls = LockIsolated<[[Int]]>([])
+        let albums = [
+            Album(id: "a", name: "A", imageUrl: nil),
+            Album(id: "b", name: "B", imageUrl: nil),
+        ]
         var initial = SearchFeature.State()
         initial.keyword = "金刚"
         initial.query = "金刚"
         initial.hits = [hit("A", "1")]
+        initial.albumsReady = true
+        initial.allAlbums = albums
         let store = TestStore(initialState: initial) {
             SearchFeature()
         } withDependencies: {
+            $0.library.albums = { albums }
             $0.library.search = { _, offset, limit in
                 calls.withValue { $0.append([offset, limit]) }
                 // Only the second page contains the filtered album.

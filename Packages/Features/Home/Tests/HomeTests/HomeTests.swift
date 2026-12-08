@@ -19,24 +19,6 @@ final class HomeTests: XCTestCase {
         XCTAssertEqual(AlbumDetailFeature.sortedAscending(items).map(\.id), ["a", "b", "c"])
     }
 
-    func testCheckInStreakSkipsTodayWhenNotChecked() {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
-        let now = date("2026-10-16", calendar: calendar)
-        let stats = HomeStats.checkIn(
-            dates: ["2026-10-15", "2026-10-14", "2026-10-01"],
-            now: now,
-            calendar: calendar
-        )
-        XCTAssertEqual(stats.continuousDays, 2)
-        XCTAssertEqual(stats.monthDays, 3)
-        XCTAssertEqual(stats.totalDays, 3)
-        XCTAssertFalse(stats.checkedInToday)
-        XCTAssertEqual(stats.recent.map(\.label), ["六", "日", "一", "二", "三", "四", "五"])
-        XCTAssertEqual(stats.recent.last?.checked, false)
-        XCTAssertEqual(stats.recent.dropLast().last?.checked, true)
-    }
-
     func testStudyDurationBuckets() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
@@ -72,24 +54,30 @@ final class HomeTests: XCTestCase {
     }
 
     @MainActor
-    func testLockedEpisodeShowsPurchasePromptAndTrialPlays() async {
+    func testTeaserAlbumKeepsOnlyTrialEpisodesAndPlaysThem() async {
         let played = LockIsolated<[String]>([])
-        var state = AlbumDetailFeature.State(album: Album(id: "s", name: "专辑", imageUrl: nil))
-        state.items = [
-            SutraItem(id: "trial", lesson: 1, isTrial: 1),
-            SutraItem(id: "paid", lesson: 2)
-        ]
+        var state = AlbumDetailFeature.State(
+            album: Album(id: "s", name: "专辑", imageUrl: nil, isPaid: true, isPurchased: false, hasTrial: true)
+        )
         state.purchase = AlbumPurchase(isPaid: true, isPurchased: false, paidUrl: nil)
         let store = TestStore(initialState: state) {
             AlbumDetailFeature()
         } withDependencies: {
+            $0.library.histories = { [] }
             $0.playback.play = { tracks, index, _, _ in played.withValue { $0.append(tracks[index].id) } }
         }
-        await store.send(.trackTapped(state.items[1])) {
-            $0.isPurchasePromptPresented = true
+        store.exhaustivity = .off
+        let all = [
+            SutraItem(id: "trial", lesson: 1, isTrial: 1),
+            SutraItem(id: "paid", lesson: 2)
+        ]
+        await store.send(.itemsLoaded(all)) {
+            $0.isLoading = false
+            $0.items = [SutraItem(id: "trial", lesson: 1, isTrial: 1)]
         }
-        await store.send(.trackTapped(state.items[0]))
+        await store.send(.trackTapped(store.state.items[0]))
         XCTAssertEqual(played.value, ["trial"])
+        XCTAssertEqual(AlbumDetailFeature.accessibleItems(all, needsPurchase: true).map(\.id), ["trial"])
     }
 
     @MainActor
@@ -155,14 +143,89 @@ final class HomeTests: XCTestCase {
     }
 
     @MainActor
-    func testPurchaseRefreshAnnouncesSuccess() async {
+    func testPurchaseRefreshUpdatesFlagsWithoutBuyToast() async {
         var state = AlbumDetailFeature.State(album: Album(id: "s", name: "专辑", imageUrl: nil))
         state.purchase = AlbumPurchase(isPaid: true, isPurchased: false, paidUrl: nil)
-        let store = TestStore(initialState: state) { AlbumDetailFeature() }
-        await store.send(.purchaseLoaded(AlbumPurchase(isPaid: true, isPurchased: true, paidUrl: nil), announce: true)) {
-            $0.purchase = AlbumPurchase(isPaid: true, isPurchased: true, paidUrl: nil)
-            $0.toast = "购买成功，感谢您的支持！"
+        state.items = [SutraItem(id: "trial", lesson: 1, isTrial: 1)]
+        let full = [
+            SutraItem(id: "trial", lesson: 1, isTrial: 1),
+            SutraItem(id: "paid", lesson: 2)
+        ]
+        let store = TestStore(initialState: state) {
+            AlbumDetailFeature()
+        } withDependencies: {
+            $0.library.cachedItems = { _ in full }
+            $0.library.histories = { [] }
         }
+        store.exhaustivity = .off
+        await store.send(.purchaseLoaded(AlbumPurchase(isPaid: true, isPurchased: true, paidUrl: nil))) {
+            $0.purchase = AlbumPurchase(isPaid: true, isPurchased: true, paidUrl: nil)
+            $0.items = full
+        }
+    }
+
+    @MainActor
+    func testAlbumsLoadedKeepsTeasersHidesUnpurchasedWithoutTrial() async {
+        let store = TestStore(initialState: HomeFeature.State()) {
+            HomeFeature()
+        } withDependencies: {
+            $0.library.prefetchItems = { _ in }
+        }
+        store.exhaustivity = .off
+        let free = Album(id: "f", name: "免费", imageUrl: nil, isPaid: false)
+        let owned = Album(id: "o", name: "已购", imageUrl: nil, isPaid: true, isPurchased: true)
+        let locked = Album(id: "l", name: "未购无试听", imageUrl: nil, isPaid: true, isPurchased: false, hasTrial: false)
+        let teaser = Album(id: "t", name: "未购有试听", imageUrl: nil, isPaid: true, isPurchased: false, hasTrial: true)
+        await store.send(.albumsLoaded([free, owned, locked, teaser])) {
+            $0.isLoading = false
+            $0.libraryReady = true
+            $0.albums = [free, owned, teaser]
+        }
+    }
+
+    @MainActor
+    func testRecommendationsWaitForLibraryThenHideUnpurchasedWithoutTrial() async {
+        let free = Album(id: "f", name: "免费", imageUrl: nil, isPaid: false)
+        let locked = Album(id: "l", name: "未购", imageUrl: nil, isPaid: true, isPurchased: false, hasTrial: false)
+        let teaser = Album(id: "t", name: "试听", imageUrl: nil, isPaid: true, isPurchased: false, hasTrial: true)
+        let freeBanner = Recommendation(sutraId: "f", name: "免费", imageUrl: nil, description: "")
+        let paidBanner = Recommendation(sutraId: "l", name: "未购", imageUrl: nil, description: "")
+        let teaserBanner = Recommendation(sutraId: "t", name: "试听", imageUrl: nil, description: "")
+        let store = TestStore(initialState: HomeFeature.State()) {
+            HomeFeature()
+        } withDependencies: {
+            $0.library.prefetchItems = { _ in }
+        }
+        store.exhaustivity = .off
+
+        await store.send(.recommendationsLoaded([freeBanner, paidBanner, teaserBanner])) {
+            $0.pendingRecommendations = [freeBanner, paidBanner, teaserBanner]
+            $0.recommendations = []
+        }
+        await store.send(.albumsLoaded([free, locked, teaser])) {
+            $0.isLoading = false
+            $0.libraryReady = true
+            $0.albums = [free, teaser]
+            $0.recommendations = [freeBanner, teaserBanner]
+        }
+    }
+
+    @MainActor
+    func testRecommendationTapRequiresVisibleAlbum() async {
+        let free = Album(id: "f", name: "免费", imageUrl: nil, isPaid: false)
+        var state = HomeFeature.State()
+        state.libraryReady = true
+        state.albums = [free]
+        let store = TestStore(initialState: state) { HomeFeature() }
+        store.exhaustivity = .off
+
+        let orphan = Recommendation(sutraId: "missing", name: "幽灵", imageUrl: nil, description: "")
+        await store.send(.recommendationTapped(orphan))
+        XCTAssertTrue(store.state.path.isEmpty)
+
+        let ok = Recommendation(sutraId: "f", name: "免费", imageUrl: nil, description: "")
+        await store.send(.recommendationTapped(ok))
+        XCTAssertEqual(store.state.path.count, 1)
     }
 
     @MainActor
@@ -180,21 +243,24 @@ final class HomeTests: XCTestCase {
         XCTAssertEqual(info.profile.mobile, "13800000000")
     }
 
-    func testCheckInStorageMatchesAndroidAndIsJSONEncoded() throws {
-        let profile = UserProfile(nickname: "张'三", avatar: "https://a/b.png", sex: 2, province: "上海", city: "浦东")
-        let storage = CheckInPage.storage(unionid: "u1", profile: profile)
-        XCTAssertEqual(storage["unionid"], "u1")
-        XCTAssertEqual(storage["htz_gender"], "2")
-        XCTAssertTrue(CheckInPage.storage(unionid: "", profile: profile).isEmpty)
+    @MainActor
+    func testProfileShowsTheStudyNumbersAndOpensFeedback() async {
+        let store = TestStore(initialState: ProfileFeature.State()) {
+            ProfileFeature()
+        }
+        store.exhaustivity = .off
 
-        let script = try XCTUnwrap(HTZWebView.storageScript(["unionid": "u1", "htz_nickname": "张'三"]))
-        XCTAssertTrue(script.contains(#"localStorage.setItem("unionid", JSON.stringify("u1"));"#))
-        XCTAssertTrue(script.contains(#"JSON.stringify("张'三")"#))
-    }
+        let study = HomeStats.study(durations: ["2026-10-16": 90 * 60 * 1000], completed: 4)
+        await store.send(.studyLoaded(study))
+        XCTAssertEqual(store.state.study.completedLessons, 4)
+        XCTAssertEqual(store.state.study.totalParts.0, "1.5")
+        XCTAssertEqual(store.state.study.totalParts.1, "小时")
 
-    func testAlbumPriceIsStoredInFen() {
-        let album = Album(id: "s", name: "专辑", imageUrl: nil, isPaid: true, price: 9900)
-        XCTAssertEqual(AlbumDetailFeature.State(album: album).price, 99)
+        await store.send(.feedbackTapped)
+        XCTAssertEqual(store.state.path.count, 1)
+        guard case .feedback = store.state.path[id: store.state.path.ids.first!] else {
+            return XCTFail("expected feedback on the stack")
+        }
     }
 
     func testSearchHitStartSeconds() {

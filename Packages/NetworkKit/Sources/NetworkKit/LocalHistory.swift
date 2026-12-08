@@ -170,6 +170,27 @@ public final class LocalHistory: @unchecked Sendable {
         return snapshot.cache.map(Self.item(from:))
     }
 
+    /// Fills title / album / cover that a server row omits from what this device already knows
+    /// about the episode (earlier lists and plays), so those rows need no lookup over the network.
+    func fillingGaps(in rows: [ListenHistoryItem]) -> [ListenHistoryItem] {
+        lock.lock()
+        let meta = snapshot.meta
+        let cache = Dictionary(snapshot.cache.map { ($0.itemId, $0) }, uniquingKeysWith: { first, _ in first })
+        lock.unlock()
+        guard !meta.isEmpty || !cache.isEmpty else { return rows }
+        return rows.map { row in
+            let itemId = row.itemId
+            let known = meta[itemId]
+            let cached = cache[itemId]
+            var row = row
+            if row.title.isEmpty { row.title = known?.title ?? cached?.title ?? "" }
+            if row.sutraName.isEmpty { row.sutraName = known?.sutraName ?? cached?.sutraName ?? "" }
+            if row.sutraId.isEmpty { row.sutraId = known?.sutraId ?? cached?.sutraId ?? "" }
+            if row.cover.isEmpty { row.cover = cached?.cover ?? "" }
+            return row
+        }
+    }
+
     /// Server rows plus the plays the server has not listed yet. Those are the newest plays by
     /// definition, so they go on top whatever the server clock says.
     func merged(with rows: [ListenHistoryItem]) -> [ListenHistoryItem] {

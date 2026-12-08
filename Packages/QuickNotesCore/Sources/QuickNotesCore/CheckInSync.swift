@@ -1,0 +1,618 @@
+import Foundation
+
+// 把宽两秒、养气功课、善本同步到「十年持志」（8081 `saveReportInfo`）的全部逻辑。
+//
+// 放在无依赖的 Core 里，是为了 App 和小组件扩展用同一份：桌面小组件 / 控制中心点一下宽两秒，
+// 扩展自己就能把当天的打卡补发出去，不必等 App 打开。这里只用 Foundation，不碰 Keychain、TCA 和 Moya
+// （十年持志的接口只认 `userId`，不要 token，和 H5 一样）。
+
+/// 十年持志里「这一天」同步前要读的东西：用户的模板、当天已有的记录、前一天的宽两秒累计。
+public struct CheckInContext: Equatable, Sendable {
+    public var templateId: String
+    public var titles: [String]
+    public var existing: [String: String]
+    /// 前一天已存的「宽两秒当日练习总数」。`nil` = 没取到，沿用当天已有的值，不乱写。
+    public var previousKuanTotal: Int?
+
+    public init(
+        templateId: String,
+        titles: [String],
+        existing: [String: String],
+        previousKuanTotal: Int? = nil
+    ) {
+        self.templateId = templateId
+        self.titles = titles
+        self.existing = existing
+        self.previousKuanTotal = previousKuanTotal
+    }
+}
+
+/// 把当天的记录映射成 `POST /saveReportInfo` 的表单。
+public enum CheckInPayload {
+    /// 服务端没返回模板时的兜底顺序（与十年持志默认模板 / 养气功课 + 善本一致）。
+    public static let fallbackTitles = [
+        "早睡", "早起", "静坐", "站桩", "宽两秒", "诵读经典", "经典学习", "七分饱", "运动", "善本"
+    ]
+
+    /// 保留 `existing` 里当天已在十年持志填好的内容，只覆盖能从 App 记录算出来的那几项。
+    public static func build(
+        userId: String,
+        day: PracticeDay,
+        waitCount: Int,
+        stage: WaitStage,
+        deeds: DeedDayCounts? = nil,
+        share: String? = nil,
+        waitGoal: Int? = nil,
+        context: CheckInContext,
+        now: Date = Date()
+    ) -> [String: String] {
+        let titles = context.titles.isEmpty ? fallbackTitles : context.titles
+        var fields: [String: String] = [:]
+
+        // 后端 `saveReportInfo` 是整条覆盖保存：没提交的字段会被清空。所以先把当天已有的全部字段原样带上，
+        // 再只覆盖养气功课对应的那几项（包括超出模板项数的 value21… 等）。
+        for (key, value) in context.existing {
+            fields[key] = value
+        }
+        fields["userId"] = userId
+        // 打卡圈用 templateId 取文案。优先用户模板 → 当天已有记录的模板 → 默认 1。
+        // 不可在已有自定义模板时强行写 1，否则 H5 加项保存后再被 App 同步盖回去。
+        if !context.templateId.isEmpty {
+            fields["templateId"] = context.templateId
+        } else if let existingTid = context.existing["templateId"], !existingTid.isEmpty {
+            fields["templateId"] = existingTid
+        } else {
+            fields["templateId"] = "1"
+        }
+        fields["date"] = day.id
+        fields["kuanLiangMiao"] = stage.title
+        fields["createTime"] = timestampString(now)
+
+        // 宽两秒「当日练习总数」：和 H5 一样，当天次数没到阶段目标就归零，到了就累加前一天的总数。
+        if waitCount < stage.dailyGoal {
+            fields["kuanLiangMiaoCount"] = "0"
+        } else if let previous = context.previousKuanTotal {
+            fields["kuanLiangMiaoCount"] = String(previous + waitCount)
+        } else if let old = context.existing["kuanLiangMiaoCount"] {
+            fields["kuanLiangMiaoCount"] = old
+        }
+
+        // 心得体会（宽两秒页）→ `share`；每日反省总结（养气功课页）→ `note`。
+        // 没在 App 里写过（nil）就保留十年持志里已有的；写过再清空就一起清掉。
+        if let share { fields["share"] = share }
+        if let reflection = day.reflection {
+            fields["note"] = String(reflection.prefix(PracticeDay.reflectionLimit))
+        }
+        // 精气神长养：养气功课得分到 50 分自动选「得到长养」(1)；这一天过去了仍没到 50 分（但记过东西）
+        // 选「没有长养」(0)。当天还没过、分数不到 50 时不动，保留已有的。
+        let score = day.record(kuanCount: waitCount, kuanGoal: waitGoal ?? stage.dailyGoal).breakdown.displayTotal
+        if let state = growthState(score: score, day: day, now: now) {
+            fields["state"] = state
+        }
+
+        // 早睡 / 早起时间
+        if let sleepAt = day.sleepAt {
+            fields["zaoShuiTime"] = NoteCalendar.timeText(sleepAt)
+            fields["zaoShuiTimeVisible"] = "1"
+        } else {
+            if let old = context.existing["zaoShuiTime"] { fields["zaoShuiTime"] = old }
+            fields["zaoShuiTimeVisible"] = context.existing["zaoShuiTimeVisible"] ?? "0"
+        }
+        if let wakeAt = day.wakeAt {
+            fields["zaoQiTime"] = NoteCalendar.timeText(wakeAt)
+            fields["zaoQiTimeVisible"] = "1"
+        } else {
+            if let old = context.existing["zaoQiTime"] { fields["zaoQiTime"] = old }
+            fields["zaoQiTimeVisible"] = context.existing["zaoQiTimeVisible"] ?? "0"
+        }
+
+        // 按模板顺序填入 value1...valueN。
+        // 「七分饱」一行：早/午/晚饱腹档位拼成数字，如 7+8+9 → "789"；未记的餐位写 0。
+        for (index, rawTitle) in titles.enumerated() {
+            let key = "value\(index + 1)"
+            let title = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+            let mapped: String?
+            if title == "七分饱" || title.hasPrefix("七分饱") {
+                mapped = dietDigits(day)
+            } else {
+                mapped = mappedValue(for: title, day: day, waitCount: waitCount, deeds: deeds)
+            }
+            if let mapped {
+                fields[key] = mapped
+            } else if let existingValue = context.existing[key] {
+                fields[key] = existingValue
+            } else {
+                fields[key] = "0"
+            }
+        }
+
+        // 「诵读经典」分钟在 valueN；诵读的专辑名写到独立字段 sutraRead（H5「诵读的经典」）。
+        if let readTitle = day.classicReadTitle {
+            fields["sutraRead"] = readTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        // 「经典学习」分钟在 valueN；专辑名写到独立字段 sutraStudy（H5「学习的经典」）。
+        let albumNames = day.classicStudyAlbumNames
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        if !albumNames.isEmpty {
+            fields["sutraStudy"] = albumNames.joined(separator: "、")
+        }
+        return fields
+    }
+
+    /// 养气功课得分达到这个数，当天就算「精气神得到长养」。
+    public static let growthScore = 50
+
+    /// 自动选的「精气神长养」：`"1"` 得到长养，`"0"` 没有长养，`nil` = 不动。
+    /// 一分都没记（score 为 0）的日子不碰：可能这天是在十年持志里填的，不能拿 App 的空记录去覆盖。
+    public static func growthState(score: Int, day: PracticeDay, now: Date) -> String? {
+        if score >= growthScore { return "1" }
+        let dayIsOver = now >= NoteCalendar.endOfDay(day.dayStart)
+        if dayIsOver, score > 0 { return "0" }
+        return nil
+    }
+
+    /// 这份表单里有没有任何一项是「真的记过」的。全是 0 / 空、当天在十年持志也没有记录时，不去凭空建一条空打卡。
+    public static func hasContent(_ fields: [String: String], titleCount: Int) -> Bool {
+        for index in 1...max(titleCount, 1) {
+            let value = (fields["value\(index)"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !value.isEmpty, value != "0" { return true }
+        }
+        return ["sutraRead", "sutraStudy", "note", "share"].contains { !(fields[$0] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
+
+    private static func mappedValue(
+        for title: String, day: PracticeDay, waitCount: Int, deeds: DeedDayCounts?
+    ) -> String? {
+        switch title {
+        case "静坐", "禅坐", "打坐":
+            return twoSegmentValue(day.zuoFirstMinutes, day.zuoSecondMinutes)
+        case "站桩":
+            return twoSegmentValue(day.zhanFirstMinutes, day.zhanSecondMinutes)
+        case "宽两秒", "成人成己", "大小先后":
+            return "\(max(0, waitCount))"
+        case "诵读经典", "读经典":
+            return "\(Int(max(0, day.classicMinutes).rounded()))"
+        case "经典学习":
+            return "\(Int(max(0, day.classicStudyMinutes).rounded()))"
+        case "早睡":
+            // 22:00 及以前睡做到；之后 / 过零点 / 未填 → 未做到
+            return RestClock.didEarlySleep(day.sleepAt) ? "1" : "0"
+        case "早起":
+            // 06:00 及以前起做到；之后 / 未填 → 未做到
+            return RestClock.didEarlyWake(day.wakeAt) ? "1" : "0"
+        case "运动":
+            return "\(Int(max(0, day.moveMinutes).rounded()))"
+        // 善本条数取自服务端；取不到（nil）就不动，保留十年持志里已有的值。
+        case "善本":
+            return deeds.map { "\(max(0, $0.total))" }
+        default:
+            return nil
+        }
+    }
+
+    /// 早/午/晚 → 「789」这种三位数字；七分=7、八分=8、九分=9，未记餐位=0。三餐都未记时整项写「0」。
+    public static func dietDigits(_ day: PracticeDay) -> String {
+        let meals = [day.breakfast, day.lunch, day.dinner]
+        if meals.allSatisfy({ $0 == .unset }) { return "0" }
+        return meals.map(dietDigit(for:)).joined()
+    }
+
+    private static func dietDigit(for meal: MealFullness) -> String {
+        switch meal {
+        case .unset: return "0"
+        case .seven: return "7"
+        case .eight: return "8"
+        case .ninePlus: return "9"
+        }
+    }
+
+    private static func twoSegmentValue(_ first: Double, _ second: Double) -> String {
+        let a = Int(max(0, first).rounded())
+        let b = Int(max(0, second).rounded())
+        return b > 0 ? "\(a)+\(b)" : "\(a)"
+    }
+
+    private static func timestampString(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.calendar = NoteCalendar.calendar
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        return formatter.string(from: date)
+    }
+}
+
+public enum CheckInSyncError: Error, Equatable, LocalizedError, Sendable {
+    case signedOut
+    case http(Int)
+    case badTemplate
+    case saveRejected(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .signedOut: return "请先登录"
+        case let .http(code): return "十年持志服务暂时不可用（\(code)）"
+        case .badTemplate: return "没取到你的打卡模板，稍后重试"
+        case let .saveRejected(detail):
+            let trimmed = detail.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? "十年持志保存失败" : "十年持志保存失败：\(trimmed)"
+        }
+    }
+}
+
+/// 十年持志（8081）的最小客户端：只有同步用得到的那几个接口。
+public struct CheckInRemote: Sendable {
+    public var baseURL: URL
+    private let session: URLSession
+
+    public init(
+        baseURL: URL = QuickNotesShared.checkInBaseURL,
+        timeout: TimeInterval = 10,
+        protocolClasses: [AnyClass]? = nil
+    ) {
+        self.baseURL = baseURL
+        let configuration = URLSessionConfiguration.ephemeral
+        if let protocolClasses { configuration.protocolClasses = protocolClasses }
+        configuration.timeoutIntervalForRequest = timeout
+        configuration.timeoutIntervalForResource = timeout * 2
+        self.session = URLSession(configuration: configuration)
+    }
+
+    /// 拼路径时强制保留 base 的 path 前缀（如 `/htz-checkin/`），避免无尾斜杠时被 `appendingPathComponent` 吃掉。
+    private func endpoint(_ path: String) -> URL {
+        var base = baseURL.absoluteString
+        if !base.hasSuffix("/") { base += "/" }
+        let trimmed = path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        return URL(string: base + trimmed) ?? baseURL.appendingPathComponent(trimmed)
+    }
+
+    private func get(_ path: String, _ query: [String: String]) async throws -> Data {
+        var components = URLComponents(url: endpoint(path), resolvingAgainstBaseURL: false)
+        components?.queryItems = query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
+        guard let url = components?.url else { throw URLError(.badURL) }
+        var request = URLRequest(url: url)
+        request.setValue("HTZNext-CheckIn/1", forHTTPHeaderField: "User-Agent")
+        let (data, response) = try await session.data(for: request)
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            throw CheckInSyncError.http(http.statusCode)
+        }
+        return data
+    }
+
+    public func save(fields: [String: String]) async throws {
+        var request = URLRequest(url: endpoint("saveReportInfo"))
+        request.httpMethod = "POST"
+        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        request.setValue("HTZNext-CheckIn/1", forHTTPHeaderField: "User-Agent")
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~")
+        request.httpBody = fields
+            .sorted { $0.key < $1.key }
+            .map { key, value in
+                let k = key.addingPercentEncoding(withAllowedCharacters: allowed) ?? key
+                let v = value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
+                return "\(k)=\(v)"
+            }
+            .joined(separator: "&")
+            .data(using: .utf8)
+        let (data, response) = try await session.data(for: request)
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            throw CheckInSyncError.http(http.statusCode)
+        }
+        let text = String(data: data, encoding: .utf8)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            ?? ""
+        // 线上成功体是纯文本 `success`；空体也常见。其它内容当失败，避免「看起来成功其实没写入」。
+        if !text.isEmpty, text.caseInsensitiveCompare("success") != .orderedSame,
+           !text.contains("success") {
+            throw CheckInSyncError.saveRejected(String(text.prefix(80)))
+        }
+    }
+
+    /// 读取这一天要用的模板、已有记录和前一天的累计。
+    /// 取不到「当天已有记录」或「用户自己的模板」时直接抛错：整条覆盖保存，凭空猜会把别处填的内容写坏。
+    public func context(userId: String, day: Date) async throws -> CheckInContext {
+        let date = NoteCalendar.dayKey(day)
+        let previousDate = NoteCalendar.calendar.date(byAdding: .day, value: -1, to: day)
+            .map(NoteCalendar.dayKey)
+
+        async let userData = try? get("getById", ["id": userId])
+        async let reportData = get("getReportInfoByUserIdAndDate", ["userId": userId, "date": date])
+        async let previous = previousTotal(userId: userId, date: previousDate)
+
+        let userObject = Self.object(from: await userData)
+        let existing = Self.stringFields(Self.object(from: try await reportData))
+
+        let reportTemplateId = existing["templateId"] ?? ""
+        let userTemplateId = Self.text(userObject["templateId"])
+        // 先试当天记录上的模板，再试用户档上的；某个 id 取不到标题就换下一个，避免 H5 改模板后旧 id 把同步卡死。
+        var templateId = ""
+        var titles: [String] = []
+        for candidate in [reportTemplateId, userTemplateId] where !candidate.isEmpty {
+            let loaded = Self.titles(from: try? await get("getReportTemplateById", ["id": candidate]))
+            if !loaded.isEmpty {
+                templateId = candidate
+                titles = loaded
+                break
+            }
+        }
+        if titles.isEmpty {
+            let hadNamedTemplate = !reportTemplateId.isEmpty || !userTemplateId.isEmpty
+            // 挂过模板却一个都取不到：不退默认，免得写进错位格子。
+            if hadNamedTemplate { throw CheckInSyncError.badTemplate }
+            titles = Self.titles(from: try? await get("getAllDefaultTemplate2", [:]))
+            if titles.isEmpty { titles = CheckInPayload.fallbackTitles }
+            if titles.isEmpty { throw CheckInSyncError.badTemplate }
+            templateId = "2"
+        }
+        return CheckInContext(
+            templateId: templateId,
+            titles: titles,
+            existing: existing,
+            previousKuanTotal: await previous
+        )
+    }
+
+    /// 前一天已存的宽两秒总数：没有记录 = 0；请求失败 = nil（不知道，别乱写）。
+    private func previousTotal(userId: String, date: String?) async -> Int? {
+        guard let date else { return nil }
+        guard let data = try? await get("getReportInfoByUserIdAndDate", ["userId": userId, "date": date]) else {
+            return nil
+        }
+        let fields = Self.stringFields(Self.object(from: data))
+        guard let raw = fields["kuanLiangMiaoCount"], let value = Int(raw.trimmingCharacters(in: .whitespaces)), value >= 0 else {
+            return 0
+        }
+        return value
+    }
+
+    // MARK: Parsing
+
+    /// 后端有时直接给对象，有时包一层 `data`（对象或 JSON 字符串）；没有记录时是空串 / null。
+    static func object(from data: Data?) -> [String: Any] {
+        guard let data, !data.isEmpty,
+              let raw = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [:] }
+        return unwrap(raw)
+    }
+
+    private static func unwrap(_ json: [String: Any]) -> [String: Any] {
+        if let object = json["data"] as? [String: Any] { return object }
+        if let text = json["data"] as? String,
+           let data = text.data(using: .utf8),
+           let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            return object
+        }
+        return json
+    }
+
+    static func stringFields(_ object: [String: Any]) -> [String: String] {
+        var result: [String: String] = [:]
+        for (key, value) in object {
+            if let string = value as? String {
+                result[key] = string
+            } else if let number = value as? NSNumber {
+                result[key] = number.stringValue
+            }
+        }
+        return result
+    }
+
+    private static func text(_ value: Any?) -> String {
+        if let string = value as? String { return string }
+        if let number = value as? NSNumber { return number.stringValue }
+        return ""
+    }
+
+    /// 模板返回字符串数组 `["静坐_分钟", …]`；默认模板可能是 `[{template: "静坐_分钟"}]` 或包了一层 `data`。
+    static func titles(from data: Data?) -> [String] {
+        guard let data, let raw = try? JSONSerialization.jsonObject(with: data) else { return [] }
+        func first(_ template: String) -> String? {
+            let trimmed = template.trimmingCharacters(in: .whitespacesAndNewlines)
+            // 线上模板常把未用槽位存成 "" 或 "_"；空标题不能占 valueN，否则和 H5 有效项错位。
+            guard !trimmed.isEmpty, trimmed != "_" else { return nil }
+            let head = trimmed.split(separator: "_", maxSplits: 1, omittingEmptySubsequences: false)
+                .first
+                .map(String.init)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !head.isEmpty else { return nil }
+            return head
+        }
+        if let strings = raw as? [String] {
+            return strings.compactMap(first)
+        }
+        var rows: [[String: Any]] = []
+        if let array = raw as? [[String: Any]] {
+            rows = array
+        } else if let dict = raw as? [String: Any] {
+            if let array = dict["data"] as? [[String: Any]] {
+                rows = array
+            } else if let strings = dict["data"] as? [String] {
+                return strings.compactMap(first)
+            }
+        }
+        return rows.compactMap { row in
+            if let template = row["template"] as? String, let head = first(template) { return head }
+            if let title = row["title"] as? String, !title.isEmpty {
+                return title.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            return nil
+        }
+    }
+}
+
+public enum CheckInSync {
+    // MARK: 开关与待补发（App 和小组件共用，存在 App Group）
+
+    private static func enabledKey(_ account: String) -> String { "quicknotes.checkin.autosync.\(account)" }
+    private static func dirtyKey(_ account: String) -> String { "quicknotes.checkin.dirty.\(account)" }
+
+    /// 开关变了（系统设置里点的）。App 这边收到就把今天发一次。
+    public static let enabledDidChange = Notification.Name("quicknotes.checkin.enabledDidChange")
+
+    /// 记录变了就自动同步到十年持志。开关在「系统设置」里，**默认开**；关着时宽两秒、养气功课、善本都不发，
+    /// 小组件点一下也只记在本机。
+    public static func isEnabled(account: String? = QuickNotesShared.account) -> Bool {
+        guard let account, !account.isEmpty else { return false }
+        let defaults = QuickNotesShared.defaults
+        if let stored = defaults.object(forKey: enabledKey(account)) as? Bool { return stored }
+        // 旧版开关存在 App 自己的 UserDefaults 里。
+        if let legacy = UserDefaults.standard.object(forKey: "quicknotes.practice.autosync_checkin.\(account)") as? Bool {
+            return legacy
+        }
+        return true
+    }
+
+    public static func setEnabled(_ enabled: Bool, account: String? = QuickNotesShared.account) {
+        guard let account, !account.isEmpty else { return }
+        QuickNotesShared.defaults.set(enabled, forKey: enabledKey(account))
+        NotificationCenter.default.post(name: enabledDidChange, object: nil)
+    }
+
+    /// 还没发成功的日子（`yyyy-MM-dd`）。发不出去（没网、服务器忙）就留着，下次打开 App 再补。
+    public static func dirtyDays(account: String? = QuickNotesShared.account) -> [String] {
+        guard let account, !account.isEmpty else { return [] }
+        return (QuickNotesShared.defaults.stringArray(forKey: dirtyKey(account)) ?? []).sorted()
+    }
+
+    public static func markDirty(_ day: Date, account: String? = QuickNotesShared.account) {
+        guard let account, !account.isEmpty else { return }
+        var days = Set(dirtyDays(account: account))
+        days.insert(NoteCalendar.dayKey(day))
+        QuickNotesShared.defaults.set(Array(days), forKey: dirtyKey(account))
+    }
+
+    /// 这一天已经发出去了：去掉待发记号。
+    public static func markSettled(_ day: Date, account: String) {
+        clearDirty(NoteCalendar.dayKey(day), account: account)
+    }
+
+    static func clearDirty(_ dayKey: String, account: String) {
+        let days = dirtyDays(account: account).filter { $0 != dayKey }
+        QuickNotesShared.defaults.set(days, forKey: dirtyKey(account))
+    }
+
+    // MARK: 同步
+
+    private static func finalizedKey(_ account: String) -> String { "quicknotes.checkin.finalized.\(account)" }
+
+    /// 已经「收尾」到哪一天（`yyyy-MM-dd`）。一天过去后要再发一次，让「精气神长养」按当天最终得分定下来。
+    public static func finalizedThrough(account: String?) -> String? {
+        guard let account, !account.isEmpty else { return nil }
+        return QuickNotesShared.defaults.string(forKey: finalizedKey(account))
+    }
+
+    /// 还没收尾的、已经过去的日子（最多往前 7 天，不含今天）。第一次用（没有记号）只收昨天。
+    static func daysToFinalize(now: Date, account: String) -> [Date] {
+        let finalized = finalizedThrough(account: account)
+        var days: [Date] = []
+        for offset in 1...7 {
+            guard let day = NoteCalendar.calendar.date(byAdding: .day, value: -offset, to: now) else { continue }
+            let key = NoteCalendar.dayKey(day)
+            if let finalized {
+                if key > finalized { days.append(day) }
+            } else if offset == 1 {
+                days.append(day)
+            }
+        }
+        return days
+    }
+
+    /// 有没有要补发的（失败留下的待发，或过去的日子还没收尾）。回到前台时用它决定要不要发。
+    public static func needsFlush(now: Date = Date(), account: String? = QuickNotesShared.account) -> Bool {
+        guard let account, !account.isEmpty, isEnabled(account: account) else { return false }
+        return !dirtyDays(account: account).isEmpty || !daysToFinalize(now: now, account: account).isEmpty
+    }
+
+    /// 记下「今天有变化」并把所有待补发的日子发出去，过去的日子顺手收尾。开关关着、没登录时什么都不做。
+    /// 小组件点一下宽两秒、App 里任何记录变化，最后都走这里。
+    @discardableResult
+    public static func flush(
+        now: Date = Date(),
+        account: String? = QuickNotesShared.account,
+        remote: CheckInRemote = CheckInRemote(),
+        markToday: Bool = true
+    ) async throws -> Bool {
+        guard let account, !account.isEmpty, isEnabled(account: account) else { return false }
+        if markToday { markDirty(now, account: account) }
+        let pastDays = daysToFinalize(now: now, account: account)
+        for day in pastDays { markDirty(day, account: account) }
+        var sentAny = false
+        for key in dirtyDays(account: account) {
+            guard let day = Self.date(fromKey: key) else {
+                clearDirty(key, account: account)
+                continue
+            }
+            if try await syncStored(day: day, now: now, account: account, remote: remote) { sentAny = true }
+            clearDirty(key, account: account)
+        }
+        if let newest = pastDays.map(NoteCalendar.dayKey).max() {
+            QuickNotesShared.defaults.set(newest, forKey: finalizedKey(account))
+        }
+        return sentAny
+    }
+
+    /// 同步某一天，数据取自共享的记录文件（和页面、小组件看到的是同一份）。
+    /// 返回 `true` = 发了；`false` = 这天什么都没记过、十年持志上也没有记录，没必要建一条空打卡。
+    @discardableResult
+    public static func sync(
+        day: Date,
+        now: Date = Date(),
+        account: String? = QuickNotesShared.account,
+        remote: CheckInRemote = CheckInRemote()
+    ) async throws -> Bool {
+        guard let account, !account.isEmpty else { throw CheckInSyncError.signedOut }
+        return try await syncStored(day: day, now: now, account: account, remote: remote)
+    }
+
+    private static func syncStored(day: Date, now: Date, account: String, remote: CheckInRemote) async throws -> Bool {
+        let stage = QuickNotesShared.stage(for: account) ?? .wide
+        let practice = PracticeReader.sharedStore().all().first { $0.id == NoteCalendar.dayKey(day) }
+            ?? PracticeDay(dayStart: day)
+        let wait = PracticeLogic.wait(
+            for: day,
+            entries: WaitCounter.sharedStore().all(),
+            currentStage: stage,
+            now: now
+        )
+        let deeds = await DeedCountsSource.counts(on: day, account: account)
+        return try await sync(
+            day: practice, waitCount: wait.count, stage: stage,
+            deeds: deeds,
+            share: WaitNotes.text(on: day), waitGoal: wait.goal,
+            now: now, account: account, remote: remote
+        )
+    }
+
+    /// 用调用方给的数据同步（页面里刚改的内容优先）。
+    @discardableResult
+    public static func sync(
+        day: PracticeDay,
+        waitCount: Int,
+        stage: WaitStage,
+        deeds: DeedDayCounts? = nil,
+        share: String? = nil,
+        waitGoal: Int? = nil,
+        now: Date = Date(),
+        account: String,
+        remote: CheckInRemote = CheckInRemote()
+    ) async throws -> Bool {
+        let context = try await remote.context(userId: account, day: day.dayStart)
+        let fields = CheckInPayload.build(
+            userId: account, day: day, waitCount: waitCount, stage: stage,
+            deeds: deeds, share: share, waitGoal: waitGoal, context: context, now: now
+        )
+        let titleCount = context.titles.isEmpty ? CheckInPayload.fallbackTitles.count : context.titles.count
+        if context.existing.isEmpty, !CheckInPayload.hasContent(fields, titleCount: titleCount) {
+            return false
+        }
+        try await remote.save(fields: fields)
+        return true
+    }
+
+    private static func date(fromKey key: String) -> Date? {
+        let parts = key.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3 else { return nil }
+        return NoteCalendar.date(year: parts[0], month: parts[1], day: parts[2])
+    }
+}

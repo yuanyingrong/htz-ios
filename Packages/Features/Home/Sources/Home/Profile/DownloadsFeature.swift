@@ -18,6 +18,12 @@ public struct DownloadsFeature {
 
         public var tab: Tab = .finished
         public var records: [DownloadRecord] = []
+        /// Album ids the signed-in account may see (free + purchased + teasers). `nil` = not loaded yet.
+        public var visibleAlbumIDs: Set<String>?
+        /// Unpaid paid albums that only expose trial downloads.
+        public var teaserAlbumIDs: Set<String> = []
+        /// Trial episode ids for `teaserAlbumIDs`.
+        public var teaserItemIDs: Set<String> = []
         /// 「选择」模式：专辑头与单曲前出现单选圈，底部出现「删除 / 取消」。
         public var isEditing = false
         public var selection: Set<String> = []
@@ -34,8 +40,27 @@ public struct DownloadsFeature {
 
         public init() {}
 
-        public var finished: [DownloadRecord] { records.filter { $0.isFinished && !hiddenIDs.contains($0.id) } }
-        public var active: [DownloadRecord] { records.filter { !$0.isFinished } }
+        public var finished: [DownloadRecord] {
+            records.filter { record in
+                guard record.isFinished, !hiddenIDs.contains(record.id) else { return false }
+                return allowsDownload(record)
+            }
+        }
+        public var active: [DownloadRecord] {
+            records.filter { record in
+                guard !record.isFinished else { return false }
+                return allowsDownload(record)
+            }
+        }
+
+        func allowsDownload(_ record: DownloadRecord) -> Bool {
+            guard let allowed = visibleAlbumIDs else { return true }
+            guard allowed.contains(record.sutraId) else { return false }
+            if teaserAlbumIDs.contains(record.sutraId) {
+                return teaserItemIDs.contains(record.id)
+            }
+            return true
+        }
 
         public var albums: [AlbumGroup] {
             var order: [String] = []
@@ -64,6 +89,7 @@ public struct DownloadsFeature {
         case onAppear
         case onDisappear
         case recordsUpdated([DownloadRecord])
+        case visibilityLoaded(LibraryEpisodeGate)
         case play(DownloadRecord)
         case playAll
         case toggleEditing
@@ -105,12 +131,23 @@ public struct DownloadsFeature {
                 return .none
 
             case .onAppear:
-                return .run { send in
-                    for await records in downloads.updates() {
-                        await send(.recordsUpdated(records))
+                return .merge(
+                    .run { send in
+                        // nil = albums unavailable → show all until we know; empty = none visible.
+                        if let albums = try? await library.albums() {
+                            let gate = await LibraryVisibility.gate(albums: albums) { id in
+                                (try? await library.items(id)) ?? library.cachedItems(id) ?? []
+                            }
+                            await send(.visibilityLoaded(gate))
+                        }
+                    },
+                    .run { send in
+                        for await records in downloads.updates() {
+                            await send(.recordsUpdated(records))
+                        }
                     }
-                }
-                .cancellable(id: ObservationID.records, cancelInFlight: true)
+                    .cancellable(id: ObservationID.records, cancelInFlight: true)
+                )
 
             case .onDisappear:
                 state.isEditing = false
@@ -120,6 +157,13 @@ public struct DownloadsFeature {
             case let .recordsUpdated(records):
                 state.records = records
                 state.selection = state.selection.intersection(records.map(\.id))
+                HTZImageCache.prefetch(records.compactMap { $0.imageURL.flatMap(URL.init(string:)) })
+                return .none
+
+            case let .visibilityLoaded(gate):
+                state.visibleAlbumIDs = gate.visibleAlbumIDs
+                state.teaserAlbumIDs = gate.teaserAlbumIDs
+                state.teaserItemIDs = gate.trialItemIDs
                 return .none
 
             case let .play(record):

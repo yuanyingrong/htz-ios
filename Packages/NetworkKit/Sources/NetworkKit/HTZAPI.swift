@@ -22,6 +22,15 @@ public enum HTZAPI {
     case playedCountInc(itemId: String)
     case login(code: String)
     case loginWithUnionid(parameters: [String: Any])
+    case loginWithApple(parameters: [String: Any])
+    /// sutra 手机号短信登录（Debug 固定码 / 网页短信同一条链路）。
+    case loginWithSms(mobile: String, code: String)
+    case sendLoginSms(mobile: String)
+    /// 十年持志：补登记用户（含默认模板），使打卡圈与同步能按 unionid 找到人。
+    /// 参数由 `LibraryAPI.checkInEnsureParameters` 拼装；已有档会带上原昵称/头像，避免 `/save` 整档覆盖成默认名。
+    case ensureCheckInUser(parameters: [String: String])
+    case deleteAccount
+    case cancelDeleteAccount
     case addUserInfo(parameters: [String: Any])
     case sutraCoverURL(sutraId: String, expireSeconds: Int?)
     case sutraItemFileURL(sutraId: String, sutraItemId: String, expireSeconds: Int?)
@@ -43,6 +52,7 @@ public enum HTZAPI {
     case secureKey(appName: String)
     case bindTelephone(telephone: String, code: String, unionid: String)
     case putUserMobile(mobile: String)
+    case bindMobileUnified(mobile: String, existingUnionID: String?)
     case feedbackAdd(parameters: [String: Any])
     case feedbackUpload(attachment: FeedbackAttachment, filename: String)
     case studyDuration(userId: String)
@@ -51,13 +61,79 @@ public enum HTZAPI {
     case reportStudyCompleted(userId: String, itemIds: [String])
     case checkInUser(id: String)
     case checkInMonth(userId: String, monthDate: String)
+    case checkInTemplate(id: String)
+    case checkInDefaultTemplate
+    case checkInReportByDate(userId: String, date: String)
+    case saveCheckInReport(fields: [String: String])
+    /// 善本（sutra 主服务）：全部 POST + JSON，路径形如 `get/shanben/stats`。App 只读统计，见 `ShanbenService`；
+    /// 记录、行事历、善本圈都在 H5 里。
+    case shanben(path: String, parameters: [String: Any])
 }
 
 public enum APIHost {
-    public static let main = URL(string: "http://app.htzchina.org:9100/")!
-    public static let search = URL(string: "http://app.htzchina.org:9100/search/")!
-    public static let personal = URL(string: "http://app.htzchina.org:8082/htz-api-pyservice/api/v1/")!
-    public static let checkIn = URL(string: "http://app.htzchina.org:8081/")!
+    /// 主服务（sutra api-server）。Debug 构建可以用环境变量 `HTZ_API_MAIN` 指到本机的后端联调；正式包里没有这条路径。
+    /// 用计算属性而不是 `static let`，避免包初始化时机早于环境变量注入时读到空值。
+    public static var main: URL {
+        debugOverride("HTZ_API_MAIN")
+            ?? URL(string: "http://app.htzchina.org:9100/")!
+    }
+    /// Debug 可用环境变量指到本机：`HTZ_API_SEARCH`、`HTZ_API_PERSONAL`、`HTZ_API_CHECKIN`。正式包固定线上地址。
+    public static var search: URL {
+        debugOverride("HTZ_API_SEARCH")
+            ?? URL(string: "http://app.htzchina.org:9100/search/")!
+    }
+    public static var personal: URL {
+        debugOverride("HTZ_API_PERSONAL")
+            ?? URL(string: "http://app.htzchina.org:8082/htz-api-pyservice/api/v1/")!
+    }
+    /// 十年持志 API（8081）。Debug 优先 `HTZ_API_CHECKIN`；未设时若 `HTZ_API_MAIN` 已指到局域网主机，则自动用同一主机的 8081。
+    public static var checkIn: URL {
+        if let explicit = debugOverride("HTZ_API_CHECKIN") { return explicit }
+        #if DEBUG
+        if let main = debugOverride("HTZ_API_MAIN"), let host = main.host, !host.isEmpty {
+            let local = host == "127.0.0.1" || host == "localhost" || host.hasPrefix("10.") || host.hasPrefix("192.168.") || host.hasPrefix("172.")
+            if local, let url = URL(string: "http://\(host):8081/") { return url }
+        }
+        #endif
+        return URL(string: "http://app.htzchina.org:8081/")!
+    }
+
+    /// Debug 默认连广州测试机。Scheme 环境变量仍可覆盖；Xcode 常把 Scheme 写回旧局域网地址，所以主机不依赖 Scheme。
+    #if DEBUG
+    private static let debugHostDefaults: [String: String] = [
+        "HTZ_API_MAIN": "http://119.91.239.58/htz-api/",
+        "HTZ_API_CHECKIN": "http://119.91.239.58/htz-checkin/",
+        "HTZ_H5_BASE": "http://119.91.239.58/htz/",
+    ]
+
+    /// Debug 固定短信验证码。优先环境变量 `HTZ_SMS_DEV_CODE`；连广州测试机时默认 `123456`。
+    public static var debugSmsDevCode: String? {
+        if let value = ProcessInfo.processInfo.environment["HTZ_SMS_DEV_CODE"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !value.isEmpty {
+            return value
+        }
+        if isGuangzhouTest(main) { return "123456" }
+        return nil
+    }
+    #endif
+
+    fileprivate static func debugOverride(_ key: String) -> URL? {
+        #if DEBUG
+        if let value = ProcessInfo.processInfo.environment[key], let url = URL(string: value), !isStaleLocalLabHost(url) {
+            return url
+        }
+        if let value = debugHostDefaults[key], let url = URL(string: value) { return url }
+        #endif
+        return nil
+    }
+
+    /// 本机联调栈已停；Scheme 里若还留着旧局域网地址，当作无效，改走 Debug 默认（广州机）。
+    #if DEBUG
+    private static func isStaleLocalLabHost(_ url: URL) -> Bool {
+        guard let host = url.host else { return false }
+        return host == "10.255.160.19" || host == "127.0.0.1" || host == "localhost"
+    }
+    #endif
     public static let legacyJSON = URL(string: "http://htzshanghai.top/resources/app_json/")!
     public static let sutraOSS = "https://htz-sutra.oss-cn-shanghai.aliyuncs.com/"
 }
@@ -65,7 +141,27 @@ public enum APIHost {
 public enum WebPage {
     public static let agreement = URL(string: "http://android.neixinchan.com/resources/agreement.html")!
     public static let privacy = URL(string: "http://android.neixinchan.com/resources/privacy.html")!
-    public static let tenYears = URL(string: "http://app.htzchina.org/tenyears/#/tenyearsHome")!
+    /// 十年持志打卡 H5。Debug 可用 `HTZ_H5_BASE`（如 `http://10.255.160.19:8080/`）指到本机 TenYeas-Vue。
+    public static var tenYears: URL {
+        h5Override(path: "#/tenyearsHome")
+            ?? URL(string: "http://app.htzchina.org/tenyears/#/tenyearsHome")!
+    }
+    /// 善本 H5（独立目录 `/shanben/`，不跟十年持志共用站点目录）：行事历、我的善本、善本圈都在里面。
+    /// 登录靠 App 往 localStorage 写的 `htz_token`。
+    /// Debug 可用 `HTZ_H5_BASE`（如 `http://10.255.160.19:8080/`）把善本指到本机 TenYeas-Vue。
+    public static var shanben: URL {
+        h5Override(path: "#/shanben/calendar")
+            ?? URL(string: "https://app.htzchina.org/shanben/#/shanben/calendar")!
+    }
+
+    private static func h5Override(path: String) -> URL? {
+        #if DEBUG
+        guard let base = APIHost.debugOverride("HTZ_H5_BASE")?.absoluteString, !base.isEmpty else { return nil }
+        return URL(string: base.hasSuffix("/") ? base + path : base + "/" + path)
+        #else
+        return nil
+        #endif
+    }
     public static let help = URL(string: "http://android.neixinchan.com/resources/apk/help.md")!
     public static let academy = URL(string: "https://htz.org.cn/htsy/purpose/")!
 }
@@ -79,7 +175,7 @@ extension HTZAPI: TargetType {
              .markNotificationsRead, .feedbackAdd, .feedbackUpload, .studyDuration, .studyCompleted,
              .reportUsage, .reportStudyCompleted:
             return APIHost.personal
-        case .checkInUser, .checkInMonth:
+        case .checkInUser, .checkInMonth, .checkInTemplate, .checkInDefaultTemplate, .checkInReportByDate, .saveCheckInReport, .ensureCheckInUser:
             return APIHost.checkIn
         default:
             return APIHost.main
@@ -95,6 +191,12 @@ extension HTZAPI: TargetType {
         case .playedCountInc: return "put/sutra/item/playedcount/inc"
         case .login: return "post/login"
         case .loginWithUnionid: return "post/login/unionid"
+        case .loginWithApple: return "post/login/apple"
+        case .loginWithSms: return "post/login/sms"
+        case .sendLoginSms: return "post/login/sms/send"
+        case .ensureCheckInUser: return "save"
+        case .deleteAccount: return "post/user/delete"
+        case .cancelDeleteAccount: return "post/user/delete/cancel"
         case .addUserInfo: return "userinfo/add"
         case .sutraCoverURL: return "get/sutra/cover_url"
         case .sutraItemFileURL: return "get/sutra/item/file_url"
@@ -116,6 +218,7 @@ extension HTZAPI: TargetType {
         case .secureKey: return "getaksk"
         case .bindTelephone: return "api/telephone/bindTelephone"
         case .putUserMobile: return "put/user/mobile"
+        case .bindMobileUnified: return "post/user/bind-mobile"
         case .feedbackAdd: return "feedback/add"
         case .feedbackUpload: return "feedback/upload"
         case .studyDuration: return "study/duration"
@@ -124,13 +227,19 @@ extension HTZAPI: TargetType {
         case .reportStudyCompleted: return "study/completed/report"
         case .checkInUser: return "getById"
         case .checkInMonth: return "getReportInfoListByIdAndMonth"
+        case .checkInTemplate: return "getReportTemplateById"
+        case .checkInDefaultTemplate: return "getAllDefaultTemplate2"
+        case .checkInReportByDate: return "getReportInfoByUserIdAndDate"
+        case .saveCheckInReport: return "saveReportInfo"
+        case let .shanben(path, _): return path
         }
     }
 
     public var method: Moya.Method {
         switch self {
         case .userInfo, .userInfoByPhone, .sendSms, .secureKey, .bindTelephone,
-             .studyDuration, .studyCompleted, .checkInUser, .checkInMonth:
+             .studyDuration, .studyCompleted, .checkInUser, .checkInMonth,
+             .checkInTemplate, .checkInDefaultTemplate, .checkInReportByDate:
             return .get
         case .playedCountInc:
             return .put
@@ -151,9 +260,18 @@ extension HTZAPI: TargetType {
             return json(["id": itemId])
         case let .login(code):
             return json(["code": code])
-        case let .loginWithUnionid(parameters), let .updateUserInfo(parameters), let .feedbackAdd(parameters),
-             let .addUserInfo(parameters):
+        case let .loginWithSms(mobile, code):
+            return json(["mobile": mobile, "code": code])
+        case let .sendLoginSms(mobile):
+            return json(["mobile": mobile])
+        case let .ensureCheckInUser(parameters):
+            // 与广州测试默认模板（养气功课顺序 + 善本）对齐；open=1 才会进打卡圈。
+            return .requestParameters(parameters: parameters, encoding: URLEncoding.httpBody)
+        case let .loginWithUnionid(parameters), let .loginWithApple(parameters), let .updateUserInfo(parameters),
+             let .feedbackAdd(parameters), let .addUserInfo(parameters):
             return json(parameters)
+        case .deleteAccount, .cancelDeleteAccount:
+            return .requestPlain
         case let .sutraCoverURL(sutraId, expireSeconds):
             var params: [String: Any] = ["sutra_id": sutraId]
             if let expireSeconds { params["expire_seconds"] = expireSeconds }
@@ -190,6 +308,12 @@ extension HTZAPI: TargetType {
             return query(["telephone": telephone, "code": code, "unionid": unionid])
         case let .putUserMobile(mobile):
             return json(["mobile": mobile])
+        case let .bindMobileUnified(mobile, existingUnionID):
+            var params: [String: Any] = ["mobile": mobile]
+            if let existingUnionID, !existingUnionID.isEmpty {
+                params["existing_union_id"] = existingUnionID
+            }
+            return json(params)
         case let .feedbackUpload(attachment, filename):
             let file: MultipartFormData
             switch attachment {
@@ -212,13 +336,27 @@ extension HTZAPI: TargetType {
             return query(["id": id])
         case let .checkInMonth(userId, monthDate):
             return query(["userId": userId, "monthDate": monthDate])
+        case let .checkInTemplate(id):
+            return query(["id": id])
+        case .checkInDefaultTemplate:
+            return .requestPlain
+        case let .checkInReportByDate(userId, date):
+            return query(["userId": userId, "date": date])
+        case let .saveCheckInReport(fields):
+            return .requestParameters(parameters: fields, encoding: URLEncoding.httpBody)
+        case let .shanben(_, parameters):
+            return json(parameters)
         }
     }
 
     public var headers: [String: String]? {
         var headers: [String: String] = [:]
-        if case .feedbackUpload = self {
-        } else {
+        switch self {
+        case .feedbackUpload:
+            break // multipart: Moya sets the boundary itself
+        case .saveCheckInReport, .ensureCheckInUser:
+            headers["Content-Type"] = "application/x-www-form-urlencoded"
+        default:
             headers["Content-Type"] = "application/json"
         }
         if let token = AuthManager.shared.token {
