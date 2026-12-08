@@ -13,8 +13,12 @@ public enum QuickNotesApp {
         // stage), so refresh them whenever the app comes forward.
         QuickNotesShared.reloadWidgets()
         // Apple / 微信老账号可能还没十年持志档；回到前台补一次，避免同步因缺 templateId 失败。
+        // 带上资料昵称（没有再退到登录缓存）；缺档时不再用空串落到「黄庭禅用户」盖掉打卡圈名字。
         if let unionid = AuthManager.shared.unionid, !unionid.isEmpty {
-            Task { await LibraryAPI.ensureCheckInProfile(unionid: unionid, nickname: "") }
+            Task {
+                let nickname = (try? await LibraryAPI.profile())?.nickname ?? ""
+                await LibraryAPI.ensureCheckInProfile(unionid: unionid, nickname: nickname)
+            }
         }
         // 十年持志：之前没发成功的（包括小组件点一下宽两秒时没网的）补上。
         CheckInSyncCenter.shared.resume()

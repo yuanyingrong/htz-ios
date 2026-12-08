@@ -364,21 +364,98 @@ public enum LibraryAPI {
     }
 
     /// 十年持志补登记：没有档或还没模板时写默认模板；已有自定义模板不动。
+    /// 已有档缺模板时只补 `templateId`，**保留**远端昵称/头像（`/save` 是整档覆盖，不能再丢「黄庭禅用户」进去）。
     public static func ensureCheckInProfile(unionid: String, nickname: String) async {
         let id = unionid.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !id.isEmpty else { return }
+        var existing: [String: Any]?
         if let data = try? await request(.checkInUser(id: id)),
            !data.isEmpty,
            let raw = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             let wrapped = objectPayload(raw)
             let user = wrapped.isEmpty ? raw : wrapped
-            let existingId = string(user, "id", "unionid")
-            let templateId = string(user, "templateId")
-            if !existingId.isEmpty, !templateId.isEmpty { return }
+            if !string(user, "id", "unionid").isEmpty {
+                existing = user
+            }
         }
-        let name = nickname.trimmingCharacters(in: .whitespacesAndNewlines)
-        let display = name.isEmpty ? "黄庭禅用户" : name
-        _ = try? await request(.ensureCheckInUser(id: id, nickname: display))
+        guard let parameters = checkInEnsureParameters(
+            unionid: id,
+            nickname: nickname,
+            existing: existing
+        ) else { return }
+        _ = try? await request(.ensureCheckInUser(parameters: parameters))
+    }
+
+    /// 拼十年持志 `POST /save` 补档参数。`nil` = 已有完整档，不必写。
+    static func checkInEnsureParameters(
+        unionid: String,
+        nickname: String,
+        existing: [String: Any]?,
+        cachedNickname: String = WeChatProfileCache.load().nickname
+    ) -> [String: String]? {
+        let uid = unionid.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !uid.isEmpty else { return nil }
+
+        if let existing {
+            let existingId = string(existing, "id", "unionid")
+            let templateId = string(existing, "templateId")
+            if !existingId.isEmpty, !templateId.isEmpty { return nil }
+
+            var params: [String: String] = [:]
+            params["id"] = string(existing, "id").nilIfEmpty ?? uid
+            params["unionid"] = string(existing, "unionid").nilIfEmpty ?? uid
+            // 已有昵称绝不能被空参数 / 默认名盖掉。
+            let existingNick = string(existing, "nickname", "name")
+            let display = existingNick.isEmpty
+                ? preferredCheckInNickname(nickname, cached: cachedNickname)
+                : existingNick
+            params["nickname"] = display
+            params["name"] = string(existing, "name").nilIfEmpty ?? display
+            copyCheckInField(existing, "headimgurl", into: &params)
+            copyCheckInField(existing, "avatarUrl", into: &params)
+            copyCheckInField(existing, "open", into: &params)
+            copyCheckInField(existing, "telephone", into: &params)
+            copyCheckInField(existing, "path", into: &params)
+            copyCheckInField(existing, "number", into: &params)
+            copyCheckInField(existing, "province", into: &params)
+            copyCheckInField(existing, "city", into: &params)
+            copyCheckInField(existing, "country", into: &params)
+            copyCheckInField(existing, "planInfoFlag", into: &params)
+            copyCheckInField(existing, "createDate", into: &params)
+            if let gender = existing["gender"] {
+                params["gender"] = "\(gender)"
+            }
+            params["templateId"] = "2"
+            if params["open"]?.isEmpty != false { params["open"] = "1" }
+            if params["planInfoFlag"]?.isEmpty != false { params["planInfoFlag"] = "1" }
+            if params["gender"] == nil { params["gender"] = "1" }
+            return params
+        }
+
+        let display = preferredCheckInNickname(nickname, cached: cachedNickname)
+        return [
+            "id": uid,
+            "unionid": uid,
+            "nickname": display,
+            "name": display,
+            "templateId": "2",
+            "open": "1",
+            "planInfoFlag": "1",
+            "gender": "1"
+        ]
+    }
+
+    static func preferredCheckInNickname(_ nickname: String, cached: String) -> String {
+        let trimmed = nickname.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { return trimmed }
+        let cachedTrimmed = cached.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cachedTrimmed.isEmpty { return cachedTrimmed }
+        return "黄庭禅用户"
+    }
+
+    private static func copyCheckInField(_ source: [String: Any], _ key: String, into params: inout [String: String]) {
+        let value = string(source, key)
+        if !value.isEmpty { params[key] = value }
     }
 
     static func shouldWriteWeChatAvatar(serverAvatar: String, wechatAvatar: String) -> Bool {
@@ -1005,4 +1082,7 @@ public extension Notification.Name {
     /// Posted after login / logout / bind-mobile so Home and Album tabs re-fetch `get/sutras`
     /// (purchase flags are per account).
     static let htzLibraryShouldRefresh = Notification.Name("htz.library.shouldRefresh")
+    /// Posted when the main API rejects the session token (`401` + token invalid).
+    /// Auth should flip to the login screen; album blank states are a bad-token symptom.
+    static let htzSessionCleared = Notification.Name("htz.session.cleared")
 }

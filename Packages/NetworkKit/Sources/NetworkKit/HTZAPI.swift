@@ -27,7 +27,8 @@ public enum HTZAPI {
     case loginWithSms(mobile: String, code: String)
     case sendLoginSms(mobile: String)
     /// 十年持志：补登记用户（含默认模板），使打卡圈与同步能按 unionid 找到人。
-    case ensureCheckInUser(id: String, nickname: String)
+    /// 参数由 `LibraryAPI.checkInEnsureParameters` 拼装；已有档会带上原昵称/头像，避免 `/save` 整档覆盖成默认名。
+    case ensureCheckInUser(parameters: [String: String])
     case deleteAccount
     case cancelDeleteAccount
     case addUserInfo(parameters: [String: Any])
@@ -145,12 +146,12 @@ public enum WebPage {
         h5Override(path: "#/tenyearsHome")
             ?? URL(string: "http://app.htzchina.org/tenyears/#/tenyearsHome")!
     }
-    /// 善本（H5，和十年持志同一个站点）：行事历、我的善本、善本圈都在里面，记录、搜索、图片上传也是。
+    /// 善本 H5（独立目录 `/shanben/`，不跟十年持志共用站点目录）：行事历、我的善本、善本圈都在里面。
     /// 登录靠 App 往 localStorage 写的 `htz_token`。
     /// Debug 可用 `HTZ_H5_BASE`（如 `http://10.255.160.19:8080/`）把善本指到本机 TenYeas-Vue。
     public static var shanben: URL {
         h5Override(path: "#/shanben/calendar")
-            ?? URL(string: "http://app.htzchina.org/tenyears/#/shanben/calendar")!
+            ?? URL(string: "https://app.htzchina.org/shanben/#/shanben/calendar")!
     }
 
     private static func h5Override(path: String) -> URL? {
@@ -263,21 +264,9 @@ extension HTZAPI: TargetType {
             return json(["mobile": mobile, "code": code])
         case let .sendLoginSms(mobile):
             return json(["mobile": mobile])
-        case let .ensureCheckInUser(id, nickname):
+        case let .ensureCheckInUser(parameters):
             // 与广州测试默认模板（养气功课顺序 + 善本）对齐；open=1 才会进打卡圈。
-            return .requestParameters(
-                parameters: [
-                    "id": id,
-                    "unionid": id,
-                    "nickname": nickname,
-                    "name": nickname,
-                    "templateId": "2",
-                    "open": "1",
-                    "planInfoFlag": "1",
-                    "gender": "1"
-                ],
-                encoding: URLEncoding.httpBody
-            )
+            return .requestParameters(parameters: parameters, encoding: URLEncoding.httpBody)
         case let .loginWithUnionid(parameters), let .loginWithApple(parameters), let .updateUserInfo(parameters),
              let .feedbackAdd(parameters), let .addUserInfo(parameters):
             return json(parameters)
