@@ -368,8 +368,9 @@ public enum LibraryAPI {
         await ensureCheckInProfile(unionid: unionid, nickname: wx.nickname ?? "")
     }
 
-    /// 十年持志补登记：没有档或还没模板时写默认模板；已有自定义模板不动。
-    /// 已有档缺模板时只补 `templateId`，**保留**远端昵称/头像（`/save` 是整档覆盖，不能再丢「黄庭禅用户」进去）。
+    /// 十年持志补登记：没有用户档时建一条；已有档不动。
+    /// 只补人（昵称/公开等），**不写 `templateId`**——同步选模板只认打卡记录和默认 `872`。
+    /// `/save` 是整档覆盖，已有档绝不能再丢「黄庭禅用户」进去。
     public static func ensureCheckInProfile(unionid: String, nickname: String) async {
         let id = unionid.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !id.isEmpty else { return }
@@ -391,12 +392,7 @@ public enum LibraryAPI {
         _ = try? await request(.ensureCheckInUser(parameters: parameters))
     }
 
-    /// 养气功课可同步项 + 善本的默认模板 id（与 QuickNotesCore `CheckInPayload.defaultTemplateId` 一致；旧 `"2"` 项序不对）。
-    static let checkInDefaultTemplateId = "872"
-    /// App 以前补档写的旧默认 id；仍挂着它的用户档下次补登时升到 `checkInDefaultTemplateId`。
-    static let checkInLegacyDefaultTemplateId = "2"
-
-    /// 拼十年持志 `POST /save` 补档参数。`nil` = 已有完整档，不必写。
+    /// 拼十年持志 `POST /save` 补档参数。`nil` = 已有用户档，不必写。
     static func checkInEnsureParameters(
         unionid: String,
         nickname: String,
@@ -408,40 +404,8 @@ public enum LibraryAPI {
 
         if let existing {
             let existingId = string(existing, "id", "unionid")
-            let templateId = string(existing, "templateId")
-            let needsTemplateUpgrade = templateId.isEmpty
-                || templateId == checkInLegacyDefaultTemplateId
-            if !existingId.isEmpty, !needsTemplateUpgrade { return nil }
-
-            var params: [String: String] = [:]
-            params["id"] = string(existing, "id").nilIfEmpty ?? uid
-            params["unionid"] = string(existing, "unionid").nilIfEmpty ?? uid
-            // 已有昵称绝不能被空参数 / 默认名盖掉。
-            let existingNick = string(existing, "nickname", "name")
-            let display = existingNick.isEmpty
-                ? preferredCheckInNickname(nickname, cached: cachedNickname)
-                : existingNick
-            params["nickname"] = display
-            params["name"] = string(existing, "name").nilIfEmpty ?? display
-            copyCheckInField(existing, "headimgurl", into: &params)
-            copyCheckInField(existing, "avatarUrl", into: &params)
-            copyCheckInField(existing, "open", into: &params)
-            copyCheckInField(existing, "telephone", into: &params)
-            copyCheckInField(existing, "path", into: &params)
-            copyCheckInField(existing, "number", into: &params)
-            copyCheckInField(existing, "province", into: &params)
-            copyCheckInField(existing, "city", into: &params)
-            copyCheckInField(existing, "country", into: &params)
-            copyCheckInField(existing, "planInfoFlag", into: &params)
-            copyCheckInField(existing, "createDate", into: &params)
-            if let gender = existing["gender"] {
-                params["gender"] = "\(gender)"
-            }
-            params["templateId"] = checkInDefaultTemplateId
-            if params["open"]?.isEmpty != false { params["open"] = "1" }
-            if params["planInfoFlag"]?.isEmpty != false { params["planInfoFlag"] = "1" }
-            if params["gender"] == nil { params["gender"] = "1" }
-            return params
+            // 已有档：不补模板、不改昵称，整档覆盖太危险。
+            if !existingId.isEmpty { return nil }
         }
 
         let display = preferredCheckInNickname(nickname, cached: cachedNickname)
@@ -450,7 +414,6 @@ public enum LibraryAPI {
             "unionid": uid,
             "nickname": display,
             "name": display,
-            "templateId": checkInDefaultTemplateId,
             "open": "1",
             "planInfoFlag": "1",
             "gender": "1"

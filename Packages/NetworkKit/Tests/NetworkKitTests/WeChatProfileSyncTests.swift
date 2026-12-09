@@ -26,8 +26,8 @@ final class WeChatProfileSyncTests: XCTestCase {
         XCTAssertFalse(LibraryAPI.shouldWriteWeChatAvatar(serverAvatar: "", wechatAvatar: ""))
     }
 
-    func testCheckInEnsureSkipsWhenTemplateAlreadySet() {
-        let existing: [String: Any] = [
+    func testCheckInEnsureSkipsAnyExistingUser() {
+        let withTemplate: [String: Any] = [
             "id": "u1",
             "unionid": "u1",
             "nickname": "三哥",
@@ -37,62 +37,38 @@ final class WeChatProfileSyncTests: XCTestCase {
             LibraryAPI.checkInEnsureParameters(
                 unionid: "u1",
                 nickname: "",
-                existing: existing,
+                existing: withTemplate,
                 cachedNickname: ""
             )
         )
-    }
-
-    func testCheckInEnsureUpgradesLegacyDefaultTemplateId() {
-        let existing: [String: Any] = [
-            "id": "u1",
-            "unionid": "u1",
-            "nickname": "三哥",
-            "templateId": LibraryAPI.checkInLegacyDefaultTemplateId
-        ]
-        let params = LibraryAPI.checkInEnsureParameters(
-            unionid: "u1",
-            nickname: "",
-            existing: existing,
-            cachedNickname: ""
-        )
-        XCTAssertEqual(params?["templateId"], LibraryAPI.checkInDefaultTemplateId)
-        XCTAssertEqual(params?["nickname"], "三哥")
-    }
-
-    func testCheckInEnsureKeepsExistingNicknameWhenBackfillingTemplate() {
-        let existing: [String: Any] = [
+        let withoutTemplate: [String: Any] = [
             "id": "mongo-1",
             "unionid": "u1",
             "nickname": "三哥",
             "headimgurl": "https://cdn.example/a.png",
             "open": "1"
         ]
-        let params = LibraryAPI.checkInEnsureParameters(
-            unionid: "u1",
-            nickname: "",
-            existing: existing,
-            cachedNickname: ""
-        )
-        XCTAssertEqual(params?["nickname"], "三哥")
-        XCTAssertEqual(params?["name"], "三哥")
-        XCTAssertEqual(params?["templateId"], LibraryAPI.checkInDefaultTemplateId)
-        XCTAssertEqual(params?["id"], "mongo-1")
-        XCTAssertEqual(params?["unionid"], "u1")
-        XCTAssertEqual(params?["headimgurl"], "https://cdn.example/a.png")
-        XCTAssertNotEqual(params?["nickname"], "黄庭禅用户")
-    }
-
-    func testCheckInEnsureNewUserPrefersHintThenCacheThenDefault() {
-        XCTAssertEqual(
+        XCTAssertNil(
             LibraryAPI.checkInEnsureParameters(
                 unionid: "u1",
-                nickname: "甲",
-                existing: nil,
-                cachedNickname: "缓存名"
-            )?["nickname"],
-            "甲"
+                nickname: "别覆盖",
+                existing: withoutTemplate,
+                cachedNickname: ""
+            ),
+            "已有档不补模板、不改昵称"
         )
+    }
+
+    func testCheckInEnsureNewUserOmitsTemplateId() {
+        let params = LibraryAPI.checkInEnsureParameters(
+            unionid: "u1",
+            nickname: "甲",
+            existing: nil,
+            cachedNickname: "缓存名"
+        )
+        XCTAssertEqual(params?["nickname"], "甲")
+        XCTAssertNil(params?["templateId"], "补档只补人，模板交给打卡记录 / 默认 872")
+        XCTAssertEqual(params?["open"], "1")
         XCTAssertEqual(
             LibraryAPI.checkInEnsureParameters(
                 unionid: "u1",

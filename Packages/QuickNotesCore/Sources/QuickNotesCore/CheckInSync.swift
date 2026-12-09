@@ -6,7 +6,7 @@ import Foundation
 // 扩展自己就能把当天的打卡补发出去，不必等 App 打开。这里只用 Foundation，不碰 Keychain、TCA 和 Moya
 // （十年持志的接口只认 `userId`，不要 token，和 H5 一样）。
 
-/// 十年持志里「这一天」同步前要读的东西：用户的模板、当天已有的记录、前一天的宽两秒累计。
+/// 十年持志里「这一天」同步前要读的东西：打卡记录上的模板、当天已有字段、前一天的宽两秒累计。
 public struct CheckInContext: Equatable, Sendable {
     public var templateId: String
     public var titles: [String]
@@ -315,14 +315,14 @@ public struct CheckInRemote: Sendable {
     }
 
     /// 读取这一天要用的模板、已有记录和前一天的累计。
-    /// 取不到「当天已有记录」或「用户自己的模板」时直接抛错：整条覆盖保存，凭空猜会把别处填的内容写坏。
+    /// 模板只认打卡记录（当天 → 本月最近）和默认 `872`，不读用户档 `templateId`。
+    /// 取不到当天已有记录时直接抛错：整条覆盖保存，凭空猜会把别处填的内容写坏。
     public func context(userId: String, day: Date) async throws -> CheckInContext {
         let date = NoteCalendar.dayKey(day)
         let previousDate = NoteCalendar.calendar.date(byAdding: .day, value: -1, to: day)
             .map(NoteCalendar.dayKey)
         let monthPrefix = Self.monthPrefix(from: date)
 
-        async let userData = try? get("getById", ["id": userId])
         async let reportData = get("getReportInfoByUserIdAndDate", ["userId": userId, "date": date])
         async let monthData = try? get(
             "getReportInfoListByIdAndMonth",
@@ -330,17 +330,13 @@ public struct CheckInRemote: Sendable {
         )
         async let previous = previousTotal(userId: userId, date: previousDate)
 
-        let userObject = Self.object(from: await userData)
         let existing = Self.stringFields(Self.object(from: try await reportData))
 
         let reportTemplateId = existing["templateId"] ?? ""
-        let userTemplateId = Self.text(userObject["templateId"])
         let monthTemplateId = Self.latestTemplateId(fromMonthData: await monthData)
-        // H5：有打卡值跟当天模板；无打卡值优先本机最近选用（localStorage），App 看不到，
-        // 用「本月最近一条带模板的记录」代替，再退到用户档 / 当天戳过的 id。
+        // 有打卡值跟当天模板；无打卡值跟本月最近一条。不再读用户档。
         let candidates = Self.templateCandidates(
             reportTemplateId: reportTemplateId,
-            userTemplateId: userTemplateId,
             monthTemplateId: monthTemplateId,
             dayHasValues: Self.hasReportValues(existing)
         )
@@ -431,16 +427,15 @@ public struct CheckInRemote: Sendable {
         return bestId
     }
 
-    /// 候选顺序：有打卡值必须先当天（避免 valueN 错位）；无打卡值先本月最近用过的。
+    /// 候选顺序：有打卡值必须先当天（避免 valueN 错位）；无打卡值先本月最近用过的。不包含用户档。
     static func templateCandidates(
         reportTemplateId: String,
-        userTemplateId: String,
         monthTemplateId: String,
         dayHasValues: Bool
     ) -> [String] {
         let ordered = dayHasValues
-            ? [reportTemplateId, monthTemplateId, userTemplateId]
-            : [monthTemplateId, userTemplateId, reportTemplateId]
+            ? [reportTemplateId, monthTemplateId]
+            : [monthTemplateId, reportTemplateId]
         var seen = Set<String>()
         var result: [String] = []
         for raw in ordered {

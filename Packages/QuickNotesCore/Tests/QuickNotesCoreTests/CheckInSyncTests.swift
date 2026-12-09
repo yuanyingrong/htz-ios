@@ -235,30 +235,32 @@ final class CheckInSyncTests: XCTestCase {
         XCTAssertTrue(MockCheckInServer.posted.isEmpty)
     }
 
-    func testFallsBackToUserTemplateWhenReportTemplateMissing() async throws {
+    func testMissingDayTemplateAbortsInsteadOfReadingUserProfile() async {
+        // 当天挂了取不到的模板：不再退到用户档，避免写进错位格子。
         MockCheckInServer.routes = [
             "/getById": #"{"templateId":"2"}"#,
             "/getReportInfoByUserIdAndDate": #"{"templateId":"99","value1":"1"}"#,
             "/getReportTemplateById?id=2": #"["早睡_","早起_","静坐_分钟"]"#,
             "/getAllDefaultTemplate2": #"["宽两秒_次"]"#,
         ]
-        let sent = try await CheckInSync.sync(
-            day: PracticeDay(dayStart: date(20)), waitCount: 0, stage: .wide, deeds: nil,
-            now: date(20, 10), account: "u", remote: remote()
-        )
-        XCTAssertTrue(sent)
-        XCTAssertEqual(MockCheckInServer.posted.first?["templateId"], "2")
+        do {
+            _ = try await CheckInSync.sync(
+                day: PracticeDay(dayStart: date(20)), waitCount: 0, stage: .wide, deeds: nil,
+                now: date(20, 10), account: "u", remote: remote()
+            )
+            XCTFail("应该抛错")
+        } catch {
+            XCTAssertEqual(error as? CheckInSyncError, .badTemplate)
+        }
+        XCTAssertTrue(MockCheckInServer.posted.isEmpty)
     }
 
-    func testBlankDayPrefersLatestMonthTemplateOverUserDefault() async throws {
-        // 用户档常被 ensureCheckInProfile 写成默认 "2"，但 H5 实际用的是最近自定义模板。
+    func testBlankDayPrefersLatestMonthTemplate() async throws {
         MockCheckInServer.routes = [
-            "/getById": #"{"templateId":"2"}"#,
             "/getReportInfoByUserIdAndDate?date=2026-11-20&userId=u": "",
             "/getReportInfoByUserIdAndDate?date=2026-11-19&userId=u": #"{"kuanLiangMiaoCount":"0"}"#,
             "/getReportInfoListByIdAndMonth": #"[{"date":"2026-11-10","templateId":"8","value1":"1"},{"date":"2026-11-18","templateId":"15","value1":"1"}]"#,
             "/getReportTemplateById?id=15": #"["善本_条","宽两秒_次"]"#,
-            "/getReportTemplateById?id=2": #"["早睡_","早起_"]"#,
             "/getAllDefaultTemplate2": #"["宽两秒_次"]"#,
         ]
         let sent = try await CheckInSync.sync(
@@ -273,7 +275,6 @@ final class CheckInSyncTests: XCTestCase {
 
     func testDayWithValuesKeepsItsOwnTemplate() async throws {
         MockCheckInServer.routes = [
-            "/getById": #"{"templateId":"15"}"#,
             "/getReportInfoByUserIdAndDate?date=2026-11-20&userId=u": #"{"templateId":"9","share":"早课","value1":"30"}"#,
             "/getReportInfoByUserIdAndDate?date=2026-11-19&userId=u": #"{"kuanLiangMiaoCount":"0"}"#,
             "/getReportInfoListByIdAndMonth": #"[{"date":"2026-11-18","templateId":"15","value1":"1"}]"#,
@@ -291,18 +292,18 @@ final class CheckInSyncTests: XCTestCase {
         XCTAssertEqual(body["share"], "早课", "H5 已填的分享内容不能被盖掉")
     }
 
-    func testTemplateCandidateOrderMatchesH5() {
+    func testTemplateCandidateOrderIgnoresUserProfile() {
         XCTAssertEqual(
             CheckInRemote.templateCandidates(
-                reportTemplateId: "9", userTemplateId: "2", monthTemplateId: "15", dayHasValues: false
+                reportTemplateId: "9", monthTemplateId: "15", dayHasValues: false
             ),
-            ["15", "2", "9"]
+            ["15", "9"]
         )
         XCTAssertEqual(
             CheckInRemote.templateCandidates(
-                reportTemplateId: "9", userTemplateId: "2", monthTemplateId: "15", dayHasValues: true
+                reportTemplateId: "9", monthTemplateId: "15", dayHasValues: true
             ),
-            ["9", "15", "2"]
+            ["9", "15"]
         )
         let monthJSON = #"[{"date":"2026-11-03","templateId":"8"},{"date":"2026-11-12","templateId":"15"},{"date":"2026-11-07","templateId":"8"}]"#
         XCTAssertEqual(CheckInRemote.latestTemplateId(fromMonthData: Data(monthJSON.utf8)), "15")
