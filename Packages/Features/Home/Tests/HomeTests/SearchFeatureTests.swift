@@ -20,6 +20,19 @@ final class SearchFeatureTests: XCTestCase {
         ])
     }
 
+    func testServerSpanColorMarksAreHighlightedLikeAndroid() {
+        // Elasticsearch pre_tags: <span style="color:red"> — phrase search marks each token.
+        let raw = #"前<span style="color:red">金刚</span>经<span style="color:red">如何</span>后"#
+        let segments = SearchHighlight.segments(raw, keyword: "金刚经如何念")
+        XCTAssertEqual(segments, [
+            .init(text: "前", highlighted: false),
+            .init(text: "金刚", highlighted: true),
+            .init(text: "经", highlighted: false),
+            .init(text: "如何", highlighted: true),
+            .init(text: "后", highlighted: false),
+        ])
+    }
+
     func testKeywordIsHighlightedWhenNoServerMarks() {
         let segments = SearchHighlight.segments("黄庭经与黄庭禅", keyword: "黄庭")
         XCTAssertEqual(segments.map(\.text), ["黄庭", "经与", "黄庭", "禅"])

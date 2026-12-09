@@ -337,9 +337,20 @@ enum SearchHighlight {
         var highlighted: Bool
     }
 
-    /// Splits `raw` into plain / highlighted runs. Server `<em>…</em>` marks win; without them the
-    /// keyword itself is highlighted (album names are matched locally). Other tags are stripped.
+    /// Elasticsearch uses `<span style="color:red">`; keep `<em>` / `<font color>` for older payloads.
+    private static let markOpen = try! NSRegularExpression(
+        pattern: #"<(span)\s+style\s*=\s*"\s*color\s*:\s*red\s*"\s*>|<(em)>|<(font)\s+color\s*=\s*['\"]?#?(?:ff0000|red)['\"]?\s*>"#,
+        options: .caseInsensitive
+    )
+
+    /// Splits `raw` into plain / highlighted runs. Server marks win (same HTML Android feeds to
+    /// `Html.fromHtml`). Without marks, the keyword itself is highlighted (album names matched
+    /// locally). Other tags are stripped.
     static func segments(_ raw: String, keyword: String) -> [Segment] {
+        if let marked = segmentsFromServerMarks(raw) {
+            return marked
+        }
+
         var result: [Segment] = []
         func append(_ text: Substring, _ highlighted: Bool) {
             let clean = String(text).replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
@@ -348,25 +359,6 @@ enum SearchHighlight {
         }
 
         var rest = raw[...]
-        var foundMark = false
-        while let open = rest.range(of: "<em>", options: .caseInsensitive) {
-            foundMark = true
-            append(rest[..<open.lowerBound], false)
-            let after = rest[open.upperBound...]
-            if let close = after.range(of: "</em>", options: .caseInsensitive) {
-                append(after[..<close.lowerBound], true)
-                rest = after[close.upperBound...]
-            } else {
-                append(after, true)
-                rest = ""
-                break
-            }
-        }
-        if foundMark {
-            append(rest, false)
-            return result
-        }
-
         guard !keyword.isEmpty else {
             append(rest, false)
             return result
@@ -377,6 +369,55 @@ enum SearchHighlight {
             rest = rest[range.upperBound...]
         }
         append(rest, false)
+        return result
+    }
+
+    /// Lyric hits: Android shows whatever HTML the server returned; parse those marks here.
+    private static func segmentsFromServerMarks(_ raw: String) -> [Segment]? {
+        var result: [Segment] = []
+        func append(_ text: Substring, _ highlighted: Bool) {
+            let clean = String(text).replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+            guard !clean.isEmpty else { return }
+            result.append(Segment(text: clean, highlighted: highlighted))
+        }
+
+        let ns = raw as NSString
+        var cursor = 0
+        var foundMark = false
+        while cursor < ns.length {
+            let search = NSRange(location: cursor, length: ns.length - cursor)
+            guard let match = markOpen.firstMatch(in: raw, options: [], range: search) else { break }
+            foundMark = true
+            if match.range.location > cursor,
+               let plain = Range(NSRange(location: cursor, length: match.range.location - cursor), in: raw) {
+                append(raw[plain], false)
+            }
+            let closeTag: String
+            if match.range(at: 1).location != NSNotFound {
+                closeTag = "</span>"
+            } else if match.range(at: 2).location != NSNotFound {
+                closeTag = "</em>"
+            } else {
+                closeTag = "</font>"
+            }
+            let afterOpen = match.range.location + match.range.length
+            let closeSearch = NSRange(location: afterOpen, length: ns.length - afterOpen)
+            let closeRange = ns.range(of: closeTag, options: .caseInsensitive, range: closeSearch)
+            if closeRange.location != NSNotFound,
+               let highlighted = Range(NSRange(location: afterOpen, length: closeRange.location - afterOpen), in: raw) {
+                append(raw[highlighted], true)
+                cursor = closeRange.location + closeRange.length
+            } else if let rest = Range(NSRange(location: afterOpen, length: ns.length - afterOpen), in: raw) {
+                append(raw[rest], true)
+                cursor = ns.length
+            } else {
+                cursor = ns.length
+            }
+        }
+        guard foundMark else { return nil }
+        if cursor < ns.length, let rest = Range(NSRange(location: cursor, length: ns.length - cursor), in: raw) {
+            append(raw[rest], false)
+        }
         return result
     }
 

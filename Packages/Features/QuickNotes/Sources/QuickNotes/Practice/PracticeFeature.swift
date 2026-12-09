@@ -176,7 +176,7 @@ public struct PracticeFeature {
 
             case .syncCheckInSucceeded:
                 state.isSyncingCheckIn = false
-                state.syncStatusText = "已同步到十年持志"
+                state.syncStatusText = "已同步到每日打卡"
                 return .none
 
             case let .syncCheckInFailed(message):
@@ -198,7 +198,7 @@ public struct PracticeFeature {
 
     private func syncNow(_ state: inout State) -> Effect<Action> {
         state.isSyncingCheckIn = true
-        state.syncStatusText = "正在同步到十年持志…"
+        state.syncStatusText = "正在同步到每日打卡…"
         let day = state.day
         let waitCount = state.waitCount
         let stage = state.waitStage
@@ -373,29 +373,19 @@ public struct PracticeView: View {
                         .foregroundColor(.clear)
                         .accessibilityHidden(true)
                 }
-                HStack(spacing: 8) {
-                    Text("学习")
-                        .font(.system(size: 15))
-                        .foregroundColor(HTZColor.title)
-                        .frame(width: 52, alignment: .leading)
-                    Text("\(Int(store.day.classicStudyMinutes.rounded()))")
-                        .font(.system(size: 16))
-                        .foregroundColor(HTZColor.secondary)
-                        .monospacedDigit()
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 40)
-                        .background(HTZColor.page, in: RoundedRectangle(cornerRadius: HTZRadius.sm, style: .continuous))
-                    Text("分钟")
-                        .font(.system(size: 13))
-                        .foregroundColor(HTZColor.hint)
-                }
+                let studyMinutes = Int(store.day.classicStudyMinutes.rounded())
+                Text(studyMinutes > 0
+                     ? "学习 \(studyMinutes) 分钟 · 自动取自今日收听"
+                     : "学习时长自动取自今日收听")
+                    .font(.system(size: 14))
+                    .foregroundColor(HTZColor.secondary)
+                    .monospacedDigit()
                 if !store.day.classicStudyAlbumNames.isEmpty {
                     Text(store.day.classicStudyAlbumNames.joined(separator: "、"))
                         .font(.system(size: 13))
                         .foregroundColor(HTZColor.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                caption("学习时长与专辑名自动取自今日收听")
             }
         case .diet: dietContent
         case .move:
@@ -439,7 +429,7 @@ public struct PracticeView: View {
         .clipShape(RoundedRectangle(cornerRadius: HTZRadius.md, style: .continuous))
     }
 
-    /// 同步状态。开关在「系统设置 → 同步到十年持志」；这里用开关文案 + 呼吸灯提示开/关。
+    /// 同步状态。开关在「系统设置 → 同步到每日打卡」；这里用开关文案 + 呼吸灯提示开/关。
     private var autoSyncCard: some View {
         let on = store.isAutoSyncEnabled
         return HStack(alignment: .center, spacing: 10) {
@@ -450,7 +440,7 @@ public struct PracticeView: View {
                     .foregroundColor(HTZColor.title)
                 Text(on
                     ? (store.syncStatusText
-                        ?? "宽两秒、养气功课、善本一有记录就同步到十年持志")
+                        ?? "宽两秒、养气功课、善本会自动同步到每日打卡")
                     : "可在「系统设置」里打开；关闭时记录只存在本机")
                     .font(.system(size: 13))
                     .foregroundColor(HTZColor.secondary)
@@ -475,7 +465,7 @@ public struct PracticeView: View {
         VStack(alignment: .leading, spacing: 10) {
             caption("计分满分：21:30 前睡、5:30 前起；同步「做到」：最晚 22:00 睡、6:00 起")
             restRow(
-                "入睡",
+                "早睡",
                 stored: store.day.sleepAt,
                 placeholder: RestClock.defaultSleep(for: store.day.dayStart),
                 doneLabel: store.day.sleepAt.map { RestClock.didEarlySleep($0) ? "做到" : "未做到" },
@@ -484,7 +474,7 @@ public struct PracticeView: View {
                 clear: { store.send(.sleepCleared) }
             )
             restRow(
-                "起床",
+                "早起",
                 stored: store.day.wakeAt,
                 placeholder: RestClock.defaultWake(for: store.day.dayStart),
                 doneLabel: store.day.wakeAt.map { RestClock.didEarlyWake($0) ? "做到" : "未做到" },

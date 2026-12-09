@@ -67,6 +67,11 @@ public enum LibraryAPI {
         return signed
     }
 
+    /// In-memory signed cover from a previous fetch; nil when never requested or already expired.
+    public static func cachedCoverURL(sutraId: String) -> String? {
+        CoverCache.shared.get(sutraId)
+    }
+
     public static func recommendations() async throws -> [Recommendation] {
         let data = try await request(.recommendations)
         let rows = arrayPayload(try jsonObject(data))
@@ -386,6 +391,11 @@ public enum LibraryAPI {
         _ = try? await request(.ensureCheckInUser(parameters: parameters))
     }
 
+    /// 养气功课可同步项 + 善本的默认模板 id（与 QuickNotesCore `CheckInPayload.defaultTemplateId` 一致；旧 `"2"` 项序不对）。
+    static let checkInDefaultTemplateId = "872"
+    /// App 以前补档写的旧默认 id；仍挂着它的用户档下次补登时升到 `checkInDefaultTemplateId`。
+    static let checkInLegacyDefaultTemplateId = "2"
+
     /// 拼十年持志 `POST /save` 补档参数。`nil` = 已有完整档，不必写。
     static func checkInEnsureParameters(
         unionid: String,
@@ -399,7 +409,9 @@ public enum LibraryAPI {
         if let existing {
             let existingId = string(existing, "id", "unionid")
             let templateId = string(existing, "templateId")
-            if !existingId.isEmpty, !templateId.isEmpty { return nil }
+            let needsTemplateUpgrade = templateId.isEmpty
+                || templateId == checkInLegacyDefaultTemplateId
+            if !existingId.isEmpty, !needsTemplateUpgrade { return nil }
 
             var params: [String: String] = [:]
             params["id"] = string(existing, "id").nilIfEmpty ?? uid
@@ -425,7 +437,7 @@ public enum LibraryAPI {
             if let gender = existing["gender"] {
                 params["gender"] = "\(gender)"
             }
-            params["templateId"] = "2"
+            params["templateId"] = checkInDefaultTemplateId
             if params["open"]?.isEmpty != false { params["open"] = "1" }
             if params["planInfoFlag"]?.isEmpty != false { params["planInfoFlag"] = "1" }
             if params["gender"] == nil { params["gender"] = "1" }
@@ -438,7 +450,7 @@ public enum LibraryAPI {
             "unionid": uid,
             "nickname": display,
             "name": display,
-            "templateId": "2",
+            "templateId": checkInDefaultTemplateId,
             "open": "1",
             "planInfoFlag": "1",
             "gender": "1"

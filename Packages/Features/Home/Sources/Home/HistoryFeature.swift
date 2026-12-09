@@ -131,13 +131,28 @@ public struct HistoryFeature {
             case .onAppear:
                 // Show the list from the last visit at once; the server list replaces it when it arrives.
                 if state.records.isEmpty {
-                    let cached = library.cachedHistories()
-                    state.records = cached
-                    CoverLookup.prefetch(fallbacks: cached.map(\.cover))
+                    state.records = library.cachedHistories()
                 }
+                // Seed signed covers already in CoverCache so cells paint on the first frame
+                // instead of waiting for the histories + coverURL round trips.
+                let ids = Set(state.records.map(\.sutraId).filter { !$0.isEmpty })
+                var seeded: [String: String] = [:]
+                for id in ids {
+                    if let url = library.cachedCoverURL(id) { seeded[id] = url }
+                }
+                if !seeded.isEmpty {
+                    state.covers.merge(seeded) { _, new in new }
+                }
+                CoverLookup.prefetch(signed: state.covers, fallbacks: state.records.map(\.cover))
+                let missing = ids.subtracting(state.covers.keys)
                 state.isLoading = state.records.isEmpty
                 return .merge(
                     reload(),
+                    missing.isEmpty
+                        ? .none
+                        : .run { send in
+                            await send(.coversLoaded(await CoverLookup.signed(for: missing, library: library)))
+                        },
                     // Playing something while this page is open adds/moves entries: refresh on every write.
                     .run { send in
                         for await _ in NotificationCenter.default.notifications(named: .htzHistoryDidChange) {

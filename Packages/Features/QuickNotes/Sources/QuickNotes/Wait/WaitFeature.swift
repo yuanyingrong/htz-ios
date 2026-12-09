@@ -14,9 +14,9 @@ public struct WaitFeature {
         public var hasChosenStage = true
         public var isStagePickerPresented = false
         public var stats = NoteStats()
-        /// 本机点按条数（历史列表「共 N 次」）；`stats.total` 是打卡规则下的总次数。
+        /// 本机点按条数（历史列表「共 N 次」）；`stats.total` 为展示用总次数（未达标=到昨天，达标=加上今天）。
         public var entryCount = 0
-        /// 昨天为止的累计次数。今天没练到目标就会归零，页面上据此提示「累计还在」。
+        /// 昨天为止的累计次数。今天没练到目标就会归零。
         public var carried = 0
         public var canUndo = false
         /// 今天的心得体会，同步到十年持志的「心得体会」。
@@ -230,9 +230,9 @@ public struct WaitView: View {
                 Text("总 \(store.stats.total) 次")
                     .font(.system(size: 13))
                     .foregroundColor(HTZColor.hint)
-                // 累计还在、今天还没到目标：说清楚规则，不催、不倒数。
+                // 总数未达标时仍显示到昨天；这里只说规则，不催、不倒数。
                 if !progress.isDone, store.carried > 0 {
-                    Text(WaitReminderCopy.carryHint(carried: store.carried, goal: progress.goal))
+                    Text("今天达标，总数会累计；不达标，总数会归零")
                         .font(.system(size: 13))
                         .foregroundColor(HTZColor.secondary)
                 }

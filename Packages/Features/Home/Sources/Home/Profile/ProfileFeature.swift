@@ -141,10 +141,6 @@ public struct ProfileFeature {
                 state.unreadNotices = count
                 return .none
 
-            case .path(.element(_, .settings(.delegate(.openFeedback)))):
-                state.path.append(.feedback(FeedbackFeature.State()))
-                return .none
-
             case .path(.element(_, .settings(.delegate(.logout)))):
                 state.path.removeAll()
                 state.didLogout = true

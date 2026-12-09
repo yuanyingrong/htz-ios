@@ -62,16 +62,18 @@ public struct WaitEntry: Codable, Equatable, Identifiable, Sendable {
 }
 
 public enum WaitLogic {
-    /// `today` = 当天次数；`total` = 与十年持志「总次数」同规则（见 `checkInStyleTotal`）。
+    /// `today` = 当天次数。
+    /// `total` = 页面 / 小组件展示用：未到达目标时先显示到昨天的累计；达标后再加上今天
+    /// （与学员在打卡页看到「累计还在、达标后更新」的感受对齐）。写入打卡的字段仍用 `checkInStyleTotal`。
     public static func stats(
         _ entries: [WaitEntry],
         stage: WaitStage = .wide,
         now: Date = Date()
     ) -> NoteStats {
-        NoteStats(
-            today: entries.filter { NoteCalendar.isSameDay($0.occurredAt, now) }.count,
-            total: checkInStyleTotal(entries, stage: stage, now: now)
-        )
+        let today = entries.filter { NoteCalendar.isSameDay($0.occurredAt, now) }.count
+        let carried = carriedTotal(entries, stage: stage, now: now)
+        let total = today >= stage.dailyGoal ? carried + today : carried
+        return NoteStats(today: today, total: total)
     }
 
     /// 与 H5 / `CheckInPayload` 的 `kuanLiangMiaoCount` 一致：当天没到阶段目标 → 0；

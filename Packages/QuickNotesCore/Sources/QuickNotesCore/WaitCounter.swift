@@ -42,7 +42,7 @@ public enum WaitCounter {
         return WaitLogic.progress(store.all(), stage: current, now: now)
     }
 
-    /// 今日次数 + 与十年持志同规则的「总次数」；没登录返回 `nil`。
+    /// 今日次数 + 展示用总次数（未达标先显示到昨天的累计，达标后再加今天）；没登录返回 `nil`。
     public static func stats(
         now: Date = Date(),
         store: RecordStore<WaitEntry> = sharedStore(),

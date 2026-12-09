@@ -145,16 +145,15 @@ final class WaitTests: XCTestCase {
         await store.send(.onAppear)
         await store.receive(\.stageLoaded)
         XCTAssertEqual(store.state.carried, 40)
-        XCTAssertEqual(store.state.stats, NoteStats(today: 0, total: 0))
-        XCTAssertEqual(WaitReminderCopy.carryHint(carried: store.state.carried, goal: store.state.stage.dailyGoal),
-                       "累计 40 次，今天练到 20 次就接着算。")
+        // 未达标：总次数先显示到昨天的累计，和打卡页「累计还在」的感受对齐。
+        XCTAssertEqual(store.state.stats, NoteStats(today: 0, total: 40))
 
         for _ in 0..<20 {
             await store.send(.plusTapped)
             await store.receive(\.loaded)
         }
         XCTAssertTrue(store.state.progress.isDone)
-        // 到了目标，总次数 = 累计 + 今天；carried 仍是昨天为止的数，页面在达标后不再显示这行。
+        // 到了目标，总次数 = 累计 + 今天；carried 仍是昨天为止的数。
         XCTAssertEqual(store.state.stats.total, 60)
         XCTAssertEqual(store.state.carried, 40)
     }

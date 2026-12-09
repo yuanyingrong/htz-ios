@@ -43,6 +43,23 @@ final class WeChatProfileSyncTests: XCTestCase {
         )
     }
 
+    func testCheckInEnsureUpgradesLegacyDefaultTemplateId() {
+        let existing: [String: Any] = [
+            "id": "u1",
+            "unionid": "u1",
+            "nickname": "三哥",
+            "templateId": LibraryAPI.checkInLegacyDefaultTemplateId
+        ]
+        let params = LibraryAPI.checkInEnsureParameters(
+            unionid: "u1",
+            nickname: "",
+            existing: existing,
+            cachedNickname: ""
+        )
+        XCTAssertEqual(params?["templateId"], LibraryAPI.checkInDefaultTemplateId)
+        XCTAssertEqual(params?["nickname"], "三哥")
+    }
+
     func testCheckInEnsureKeepsExistingNicknameWhenBackfillingTemplate() {
         let existing: [String: Any] = [
             "id": "mongo-1",
@@ -59,7 +76,7 @@ final class WeChatProfileSyncTests: XCTestCase {
         )
         XCTAssertEqual(params?["nickname"], "三哥")
         XCTAssertEqual(params?["name"], "三哥")
-        XCTAssertEqual(params?["templateId"], "2")
+        XCTAssertEqual(params?["templateId"], LibraryAPI.checkInDefaultTemplateId)
         XCTAssertEqual(params?["id"], "mongo-1")
         XCTAssertEqual(params?["unionid"], "u1")
         XCTAssertEqual(params?["headimgurl"], "https://cdn.example/a.png")

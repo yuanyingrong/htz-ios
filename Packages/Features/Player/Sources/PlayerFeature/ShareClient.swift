@@ -29,6 +29,17 @@ public struct ShareContent: Equatable, Sendable {
             imageURL: imageURL
         )
     }
+
+    /// Album card — Android `shareMediaAlbumMessageToSession` uses `id=album` + sutra id.
+    public static func album(id: String, title: String, description: String?, imageURL: URL?) -> ShareContent {
+        let detail = description?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return ShareContent(
+            title: title,
+            description: detail.isEmpty ? "黄庭禅" : detail,
+            url: URL(string: "http://android.neixinchan.com/resources/apk/redirect.html?id=album\(id)")!,
+            imageURL: imageURL
+        )
+    }
 }
 
 /// Seam for the WeChat SDK, which only exists in the app target (and only on device).

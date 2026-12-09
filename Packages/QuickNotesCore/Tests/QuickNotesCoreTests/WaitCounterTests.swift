@@ -10,7 +10,7 @@ final class WaitCounterTests: XCTestCase {
 
     func testIncrementAddsOneAndReturnsTheCounts() {
         let store = memoryStore()
-        // 宽两秒目标 20：不到目标时总次数归零（与十年持志一致）
+        // 宽两秒目标 20：不到目标时页面总次数仍显示到昨天的累计（这里没有昨天，所以是 0）
         XCTAssertEqual(WaitCounter.increment(now: noon, store: store, account: "alice"), NoteStats(today: 1, total: 0))
         XCTAssertEqual(WaitCounter.increment(now: noon.addingTimeInterval(5), store: store, account: "alice"), NoteStats(today: 2, total: 0))
         XCTAssertEqual(WaitCounter.stats(now: noon, store: store, account: "alice"), NoteStats(today: 2, total: 0))
@@ -56,7 +56,12 @@ final class WaitCounterTests: XCTestCase {
         XCTAssertEqual(
             WaitLogic.checkInStyleTotal(store.all(), stage: .wide, now: day2),
             0,
-            "第二天没到目标：归零"
+            "第二天没到目标：写入打卡的总次数归零"
+        )
+        XCTAssertEqual(
+            WaitLogic.stats(store.all(), stage: .wide, now: day2),
+            NoteStats(today: 10, total: 20),
+            "页面展示：未达标时总次数仍显示到昨天的累计"
         )
         for i in 0..<20 {
             WaitCounter.increment(now: day3.addingTimeInterval(Double(i)), store: store, account: "alice")
