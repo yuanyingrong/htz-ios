@@ -100,13 +100,18 @@ struct SpeedSheet: View {
 
 // MARK: - 分享至
 
-struct ShareSheet: View {
+public struct ShareSheet: View {
     let content: ShareContent?
     let onWeChat: (WeChatScene) -> Void
 
+    public init(content: ShareContent?, onWeChat: @escaping (WeChatScene) -> Void) {
+        self.content = content
+        self.onWeChat = onWeChat
+    }
+
     @Environment(\.dismiss) private var dismiss
 
-    var body: some View {
+    public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("分享至")
                 .font(.system(size: 18, weight: .bold))

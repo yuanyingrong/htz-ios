@@ -11,7 +11,7 @@ public struct SettingsFeature {
     public struct State: Equatable {
         @Shared(.checkInEnabled) public var isCheckInEnabled = true
         @Shared(.quickNotesEnabled) public var isQuickNotesEnabled = true
-        /// 同步到十年持志：开了，宽两秒 / 养气功课 / 善本一有记录就同步；关了都不同步。存在 App Group（小组件也读）。
+        /// 同步到每日打卡：开了，宽两秒 / 养气功课 / 善本一有记录就同步；关了都不同步。存在 App Group（小组件也读）。
         public var isCheckInSyncEnabled = false
         public var isRestoreConfirmPresented = false
         public var isLogoutConfirmPresented = false
@@ -39,7 +39,6 @@ public struct SettingsFeature {
         case delegate(Delegate)
 
         public enum Delegate: Equatable {
-            case openFeedback
             case logout
         }
     }
@@ -95,8 +94,9 @@ public struct SettingsFeature {
 
             case .restoreConfirmed:
                 AppSettings.restoreDefaults()
-                state.isCheckInSyncEnabled = false
-                CheckInSync.setEnabled(false, account: AuthManager.shared.unionid)
+                // 同步到每日打卡默认开（与 CheckInSync.isEnabled 未存过时的行为一致）。
+                CheckInSync.setEnabled(true, account: AuthManager.shared.unionid)
+                state.isCheckInSyncEnabled = CheckInSync.isEnabled(account: AuthManager.shared.unionid)
                 state.toast = "已恢复默认设置"
                 return .none
 
@@ -147,7 +147,7 @@ struct SettingsView: View {
                     group {
                         HTZSwitchRow(
                             "日课",
-                            subtitle: "在底部显示日课：养气功课、善本、宽两秒、观察表、闹钟与每日打卡",
+                            subtitle: "打开后，底栏会出现日课",
                             isOn: Binding(
                                 get: { store.isQuickNotesEnabled || store.isCheckInEnabled },
                                 set: { store.send(.quickNotesToggled($0)) }
@@ -155,8 +155,8 @@ struct SettingsView: View {
                         )
                         HTZDivider()
                         HTZSwitchRow(
-                            "同步到十年持志",
-                            subtitle: "宽两秒（含桌面小组件）、养气功课、善本一有记录就同步到十年持志打卡；关闭后都不同步。公开打卡的学员会出现在打卡圈",
+                            "同步到每日打卡",
+                            subtitle: "宽两秒、养气功课、善本会自动同步",
                             isOn: Binding(
                                 get: { store.isCheckInSyncEnabled },
                                 set: { store.send(.checkInSyncToggled($0)) }
@@ -167,9 +167,6 @@ struct SettingsView: View {
                         HTZMenuRow(title: "版本号", value: "\(AppInfo.version)（\(AppInfo.build)）", showsChevron: false)
                         HTZDivider()
                         Button { store.send(.helpTapped) } label: { HTZMenuRow(title: "功能帮助") }
-                            .buttonStyle(.plain)
-                        HTZDivider()
-                        Button { store.send(.delegate(.openFeedback)) } label: { HTZMenuRow(title: "意见反馈") }
                             .buttonStyle(.plain)
                         HTZDivider()
                         NavigationLink { HTZWebPage(title: "用户协议", url: WebPage.agreement) } label: { HTZMenuRow(title: "用户协议") }

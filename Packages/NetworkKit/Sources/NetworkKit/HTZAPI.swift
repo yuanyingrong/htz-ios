@@ -265,7 +265,7 @@ extension HTZAPI: TargetType {
         case let .sendLoginSms(mobile):
             return json(["mobile": mobile])
         case let .ensureCheckInUser(parameters):
-            // 与广州测试默认模板（养气功课顺序 + 善本）对齐；open=1 才会进打卡圈。
+            // 默认模板 id 见 LibraryAPI.checkInDefaultTemplateId（养气功课顺序 + 善本）；open=1 才会进打卡圈。
             return .requestParameters(parameters: parameters, encoding: URLEncoding.httpBody)
         case let .loginWithUnionid(parameters), let .loginWithApple(parameters), let .updateUserInfo(parameters),
              let .feedbackAdd(parameters), let .addUserInfo(parameters):
@@ -295,7 +295,10 @@ extension HTZAPI: TargetType {
         case let .addFavorite(itemId):
             return json(["sutra_item_id": itemId])
         case let .markNotificationsRead(ids):
-            return json(["ids": ids])
+            // Personal server (8082) expects a raw JSON array body, same as Android
+            // `PUT /put/user/notifications` — not `{"ids":[...]}`.
+            let data = (try? JSONSerialization.data(withJSONObject: ids)) ?? Data("[]".utf8)
+            return .requestData(data)
         case let .userInfo(unionid):
             return query(["unionid": unionid])
         case let .userInfoByPhone(telephone):

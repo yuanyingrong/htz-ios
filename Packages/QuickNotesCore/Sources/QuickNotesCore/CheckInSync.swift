@@ -34,6 +34,9 @@ public enum CheckInPayload {
         "早睡", "早起", "静坐", "站桩", "宽两秒", "诵读经典", "经典学习", "七分饱", "运动", "善本"
     ]
 
+    /// 养气功课可同步项 + 善本的默认 `report_template` id（线上 `saveTemplate` 建的那份；旧默认 `"2"` 项序不对）。
+    public static let defaultTemplateId = "872"
+
     /// 保留 `existing` 里当天已在十年持志填好的内容，只覆盖能从 App 记录算出来的那几项。
     public static func build(
         userId: String,
@@ -55,14 +58,15 @@ public enum CheckInPayload {
             fields[key] = value
         }
         fields["userId"] = userId
-        // 打卡圈用 templateId 取文案。优先用户模板 → 当天已有记录的模板 → 默认 1。
-        // 不可在已有自定义模板时强行写 1，否则 H5 加项保存后再被 App 同步盖回去。
+        // 打卡圈用 templateId 取文案。context 已按「有值跟当天 / 无值跟最近用过」选好；
+        // 这里只兜底：缺省时用当天已有 → 默认养气功课+善本模板。
+        // 不可在已有自定义模板时强行写默认 id，否则 H5 加项保存后再被 App 同步盖回去。
         if !context.templateId.isEmpty {
             fields["templateId"] = context.templateId
         } else if let existingTid = context.existing["templateId"], !existingTid.isEmpty {
             fields["templateId"] = existingTid
         } else {
-            fields["templateId"] = "1"
+            fields["templateId"] = defaultTemplateId
         }
         fields["date"] = day.id
         fields["kuanLiangMiao"] = stage.title
@@ -316,9 +320,14 @@ public struct CheckInRemote: Sendable {
         let date = NoteCalendar.dayKey(day)
         let previousDate = NoteCalendar.calendar.date(byAdding: .day, value: -1, to: day)
             .map(NoteCalendar.dayKey)
+        let monthPrefix = Self.monthPrefix(from: date)
 
         async let userData = try? get("getById", ["id": userId])
         async let reportData = get("getReportInfoByUserIdAndDate", ["userId": userId, "date": date])
+        async let monthData = try? get(
+            "getReportInfoListByIdAndMonth",
+            ["userId": userId, "monthDate": monthPrefix]
+        )
         async let previous = previousTotal(userId: userId, date: previousDate)
 
         let userObject = Self.object(from: await userData)
@@ -326,10 +335,18 @@ public struct CheckInRemote: Sendable {
 
         let reportTemplateId = existing["templateId"] ?? ""
         let userTemplateId = Self.text(userObject["templateId"])
-        // 先试当天记录上的模板，再试用户档上的；某个 id 取不到标题就换下一个，避免 H5 改模板后旧 id 把同步卡死。
+        let monthTemplateId = Self.latestTemplateId(fromMonthData: await monthData)
+        // H5：有打卡值跟当天模板；无打卡值优先本机最近选用（localStorage），App 看不到，
+        // 用「本月最近一条带模板的记录」代替，再退到用户档 / 当天戳过的 id。
+        let candidates = Self.templateCandidates(
+            reportTemplateId: reportTemplateId,
+            userTemplateId: userTemplateId,
+            monthTemplateId: monthTemplateId,
+            dayHasValues: Self.hasReportValues(existing)
+        )
         var templateId = ""
         var titles: [String] = []
-        for candidate in [reportTemplateId, userTemplateId] where !candidate.isEmpty {
+        for candidate in candidates {
             let loaded = Self.titles(from: try? await get("getReportTemplateById", ["id": candidate]))
             if !loaded.isEmpty {
                 templateId = candidate
@@ -338,13 +355,17 @@ public struct CheckInRemote: Sendable {
             }
         }
         if titles.isEmpty {
-            let hadNamedTemplate = !reportTemplateId.isEmpty || !userTemplateId.isEmpty
+            let hadNamedTemplate = !candidates.isEmpty
             // 挂过模板却一个都取不到：不退默认，免得写进错位格子。
             if hadNamedTemplate { throw CheckInSyncError.badTemplate }
-            titles = Self.titles(from: try? await get("getAllDefaultTemplate2", [:]))
+            let defaultId = CheckInPayload.defaultTemplateId
+            titles = Self.titles(from: try? await get("getReportTemplateById", ["id": defaultId]))
+            if titles.isEmpty {
+                titles = Self.titles(from: try? await get("getAllDefaultTemplate2", [:]))
+            }
             if titles.isEmpty { titles = CheckInPayload.fallbackTitles }
             if titles.isEmpty { throw CheckInSyncError.badTemplate }
-            templateId = "2"
+            templateId = defaultId
         }
         return CheckInContext(
             templateId: templateId,
@@ -365,6 +386,69 @@ public struct CheckInRemote: Sendable {
             return 0
         }
         return value
+    }
+
+    // MARK: Template pick
+
+    /// 对齐 H5 `hasReportValues`：value1…20 里只要出现过字段（含 `"0"` / 空串）就算有打卡值。
+    static func hasReportValues(_ existing: [String: String]) -> Bool {
+        for index in 1...20 where existing["value\(index)"] != nil {
+            return true
+        }
+        return false
+    }
+
+    /// `yyyy-MM-dd` → `yyyy-MM-`，给 `getReportInfoListByIdAndMonth` 用。
+    static func monthPrefix(from dayKey: String) -> String {
+        let parts = dayKey.split(separator: "-")
+        guard parts.count >= 2 else { return dayKey }
+        return "\(parts[0])-\(parts[1])-"
+    }
+
+    /// 本月记录里日期最新且带 templateId 的那条（对齐 H5 `initReportTemplateId`）。
+    static func latestTemplateId(fromMonthData data: Data?) -> String {
+        guard let data, let raw = try? JSONSerialization.jsonObject(with: data) else { return "" }
+        let rows: [[String: Any]]
+        if let array = raw as? [[String: Any]] {
+            rows = array
+        } else if let dict = raw as? [String: Any], let array = dict["data"] as? [[String: Any]] {
+            rows = array
+        } else {
+            return ""
+        }
+        var bestDate = ""
+        var bestId = ""
+        for row in rows {
+            let fields = stringFields(row)
+            let tid = (fields["templateId"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !tid.isEmpty else { continue }
+            let date = fields["date"] ?? ""
+            if date >= bestDate {
+                bestDate = date
+                bestId = tid
+            }
+        }
+        return bestId
+    }
+
+    /// 候选顺序：有打卡值必须先当天（避免 valueN 错位）；无打卡值先本月最近用过的。
+    static func templateCandidates(
+        reportTemplateId: String,
+        userTemplateId: String,
+        monthTemplateId: String,
+        dayHasValues: Bool
+    ) -> [String] {
+        let ordered = dayHasValues
+            ? [reportTemplateId, monthTemplateId, userTemplateId]
+            : [monthTemplateId, userTemplateId, reportTemplateId]
+        var seen = Set<String>()
+        var result: [String] = []
+        for raw in ordered {
+            let id = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !id.isEmpty, seen.insert(id).inserted else { continue }
+            result.append(id)
+        }
+        return result
     }
 
     // MARK: Parsing

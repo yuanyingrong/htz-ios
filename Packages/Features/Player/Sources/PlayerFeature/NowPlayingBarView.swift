@@ -627,8 +627,10 @@ private enum PlaylistStyle {
     static let normalTitle = Color(red: 107 / 255, green: 107 / 255, blue: 107 / 255)
 }
 
-struct PlaylistCorners: ViewModifier {
-    func body(content: Content) -> some View {
+public struct PlaylistCorners: ViewModifier {
+    public init() {}
+
+    public func body(content: Content) -> some View {
         if #available(iOS 16.4, *) {
             content.presentationCornerRadius(24).presentationBackground(Color.white)
         } else {

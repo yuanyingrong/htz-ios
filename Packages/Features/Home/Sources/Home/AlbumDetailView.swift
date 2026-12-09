@@ -9,6 +9,7 @@ public struct AlbumDetailView: View {
     @Environment(\.playerStore) private var playerStore
     @State private var showPicker = false
     @State private var showSearch = false
+    @State private var showShare = false
     @Shared(.hidesBottomChrome) private var hidesChrome
 
     public init(store: StoreOf<AlbumDetailFeature>) {
@@ -50,6 +51,18 @@ public struct AlbumDetailView: View {
                 SearchView(albumName: store.album.name)
             }
             .htzToast($store.toast)
+            .sheet(isPresented: $showShare) {
+                ShareSheet(
+                    content: ShareContent.album(
+                        id: store.album.id,
+                        title: store.album.name,
+                        description: store.album.description,
+                        imageURL: store.album.imageUrl.flatMap(URL.init(string:))
+                    ),
+                    onWeChat: { store.send(.shareToWeChat($0)) }
+                )
+                .modifier(PlaylistCorners())
+            }
             .task(id: store.album.id) {
                 // `.task` cancels if the user pops quickly; start loads immediately so cache-miss
                 // albums are not delayed. Nav jitter is addressed by stable tab pages + UIKit title.
@@ -73,16 +86,12 @@ public struct AlbumDetailView: View {
                     .frame(width: 32, height: 44)
                     .contentShape(Rectangle())
             }
-            ShareLink(item: shareText) {
+            Button { showShare = true } label: {
                 Image(systemName: "square.and.arrow.up")
                     .frame(width: 32, height: 44)
                     .contentShape(Rectangle())
             }
         }
-    }
-
-    private var shareText: String {
-        "黄庭禅《\(store.album.name)》\n\(store.album.description ?? "")"
     }
 
     private var header: some View {

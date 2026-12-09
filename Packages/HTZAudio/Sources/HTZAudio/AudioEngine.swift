@@ -18,6 +18,10 @@ public final class AudioEngine {
     }
 
     private var isSessionConfigured = false
+    /// Set when we pause because another app took audio; cleared on resume / explicit pause / stop / new play.
+    /// Used so ending an interruption can resume even when the system omits `.shouldResume`
+    /// (common after WeChat / short video on some devices).
+    private var pausedByInterruption = false
 
     private init() {
         self.player = AVPlayer()
@@ -29,6 +33,7 @@ public final class AudioEngine {
         #if DEBUG
         print("[HTZDebug] AudioEngine play requested: url=\(item.url)")
         #endif
+        pausedByInterruption = false
         configureAudioSessionIfNeeded()
         player.pause()
         removeObservers()
@@ -51,6 +56,8 @@ public final class AudioEngine {
 
     public func resume() async {
         guard !currentPlayerState.isPlaying else { return }
+        pausedByInterruption = false
+        reactivateAudioSession()
         let rate = Float(currentPlayerState.rate == 0 ? 1 : currentPlayerState.rate)
         player.play()
         if rate != 1 {
@@ -62,12 +69,15 @@ public final class AudioEngine {
 
     public func pause() async {
         guard currentPlayerState.isPlaying else { return }
+        // Explicit pause (UI / lock screen) — do not auto-resume after an interruption ends.
+        pausedByInterruption = false
         player.pause()
         currentPlayerState.isPlaying = false
     }
 
     /// Stops playback and drops the current item (used when the mini bar is dismissed).
     public func stop() async {
+        pausedByInterruption = false
         player.pause()
         removeObservers()
         player.replaceCurrentItem(with: nil)
@@ -188,11 +198,27 @@ public final class AudioEngine {
               let typeValue = userInfo[AVAudioSessionInterruptionTypeKey] as? UInt,
               let type = AVAudioSession.InterruptionType(rawValue: typeValue) else { return }
         if type == .began {
-            await pause()
-        } else if type == .ended,
-                  let optionsValue = userInfo[AVAudioSessionInterruptionOptionKey] as? UInt,
-                  AVAudioSession.InterruptionOptions(rawValue: optionsValue).contains(.shouldResume) {
-            await resume()
+            // Mark before pause(); pause() itself clears the flag for explicit UI pauses.
+            if currentPlayerState.isPlaying {
+                pausedByInterruption = true
+                player.pause()
+                currentPlayerState.isPlaying = false
+            }
+            return
+        }
+        guard type == .ended, pausedByInterruption else { return }
+        // Do not require `.shouldResume`: WeChat / some short-video apps often omit it after close.
+        // Match Android AUDIOFOCUS_GAIN — resume if we ourselves paused for the interruption.
+        await resume()
+    }
+
+    private func reactivateAudioSession() {
+        do {
+            try AVAudioSession.sharedInstance().setActive(true)
+        } catch {
+            #if DEBUG
+            print("[HTZDebug] AudioSession reactivate failed: \(error)")
+            #endif
         }
     }
 

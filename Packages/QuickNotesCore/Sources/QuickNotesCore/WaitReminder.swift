@@ -35,7 +35,7 @@ public enum WaitReminderCopy {
 
     /// 提醒开关下面的说明：时间是固定的，学员不用选。
     public static let explanation =
-        "每天 12:00、17:30、20:30 各提醒一次，练到当天目标就不再提醒。累计还在时，傍晚和睡前会告诉你累计有多少、今天不到会从头算起。"
+        "每天 12:00、17:30、20:30 提醒；练到目标就不再提醒"
 
     public static func body(_ kind: WaitReminderKind, carried: Int, goal: Int) -> String {
         switch kind {

@@ -81,11 +81,14 @@ public struct AlbumDetailFeature {
         case selectAll
         case downloadSelected
         case toast(String?)
+        case shareToWeChat(WeChatScene)
+        case shareFinished(Bool)
     }
 
     @Dependency(\.library) var library
     @Dependency(\.playback) var playback
     @Dependency(\.downloads) var downloads
+    @Dependency(\.shareClient) var shareClient
 
     public init() {}
 
@@ -306,6 +309,26 @@ public struct AlbumDetailFeature {
 
             case let .toast(message):
                 state.toast = message
+                return .none
+
+            case let .shareToWeChat(scene):
+                guard shareClient.isWeChatInstalled() else {
+                    state.toast = "未安装微信"
+                    return .none
+                }
+                let album = state.album
+                let content = ShareContent.album(
+                    id: album.id,
+                    title: album.name,
+                    description: album.description,
+                    imageURL: album.imageUrl.flatMap(URL.init(string:))
+                )
+                return .run { [shareClient] send in
+                    await send(.shareFinished(await shareClient.shareToWeChat(content, scene)))
+                }
+
+            case let .shareFinished(ok):
+                if !ok { state.toast = "分享失败" }
                 return .none
             }
         }

@@ -250,6 +250,67 @@ final class CheckInSyncTests: XCTestCase {
         XCTAssertEqual(MockCheckInServer.posted.first?["templateId"], "2")
     }
 
+    func testBlankDayPrefersLatestMonthTemplateOverUserDefault() async throws {
+        // 用户档常被 ensureCheckInProfile 写成默认 "2"，但 H5 实际用的是最近自定义模板。
+        MockCheckInServer.routes = [
+            "/getById": #"{"templateId":"2"}"#,
+            "/getReportInfoByUserIdAndDate?date=2026-11-20&userId=u": "",
+            "/getReportInfoByUserIdAndDate?date=2026-11-19&userId=u": #"{"kuanLiangMiaoCount":"0"}"#,
+            "/getReportInfoListByIdAndMonth": #"[{"date":"2026-11-10","templateId":"8","value1":"1"},{"date":"2026-11-18","templateId":"15","value1":"1"}]"#,
+            "/getReportTemplateById?id=15": #"["善本_条","宽两秒_次"]"#,
+            "/getReportTemplateById?id=2": #"["早睡_","早起_"]"#,
+            "/getAllDefaultTemplate2": #"["宽两秒_次"]"#,
+        ]
+        let sent = try await CheckInSync.sync(
+            day: PracticeDay(dayStart: date(20)), waitCount: 5, stage: .wide, deeds: nil,
+            now: date(20, 10), account: "u", remote: remote()
+        )
+        XCTAssertTrue(sent)
+        let body = try XCTUnwrap(MockCheckInServer.posted.first)
+        XCTAssertEqual(body["templateId"], "15")
+        XCTAssertEqual(body["value2"], "5", "宽两秒应落在自定义模板第 2 格")
+    }
+
+    func testDayWithValuesKeepsItsOwnTemplate() async throws {
+        MockCheckInServer.routes = [
+            "/getById": #"{"templateId":"15"}"#,
+            "/getReportInfoByUserIdAndDate?date=2026-11-20&userId=u": #"{"templateId":"9","share":"早课","value1":"30"}"#,
+            "/getReportInfoByUserIdAndDate?date=2026-11-19&userId=u": #"{"kuanLiangMiaoCount":"0"}"#,
+            "/getReportInfoListByIdAndMonth": #"[{"date":"2026-11-18","templateId":"15","value1":"1"}]"#,
+            "/getReportTemplateById?id=9": #"["静坐_分钟","宽两秒_次"]"#,
+            "/getReportTemplateById?id=15": #"["善本_条","宽两秒_次"]"#,
+        ]
+        let sent = try await CheckInSync.sync(
+            day: PracticeDay(dayStart: date(20)), waitCount: 5, stage: .wide, deeds: nil,
+            now: date(20, 10), account: "u", remote: remote()
+        )
+        XCTAssertTrue(sent)
+        let body = try XCTUnwrap(MockCheckInServer.posted.first)
+        XCTAssertEqual(body["templateId"], "9", "已有 value 的日子不能换模板，否则格子错位")
+        XCTAssertEqual(body["value2"], "5")
+        XCTAssertEqual(body["share"], "早课", "H5 已填的分享内容不能被盖掉")
+    }
+
+    func testTemplateCandidateOrderMatchesH5() {
+        XCTAssertEqual(
+            CheckInRemote.templateCandidates(
+                reportTemplateId: "9", userTemplateId: "2", monthTemplateId: "15", dayHasValues: false
+            ),
+            ["15", "2", "9"]
+        )
+        XCTAssertEqual(
+            CheckInRemote.templateCandidates(
+                reportTemplateId: "9", userTemplateId: "2", monthTemplateId: "15", dayHasValues: true
+            ),
+            ["9", "15", "2"]
+        )
+        let monthJSON = #"[{"date":"2026-11-03","templateId":"8"},{"date":"2026-11-12","templateId":"15"},{"date":"2026-11-07","templateId":"8"}]"#
+        XCTAssertEqual(CheckInRemote.latestTemplateId(fromMonthData: Data(monthJSON.utf8)), "15")
+        XCTAssertEqual(CheckInRemote.monthPrefix(from: "2026-11-20"), "2026-11-")
+        XCTAssertTrue(CheckInRemote.hasReportValues(["value1": "0"]))
+        XCTAssertFalse(CheckInRemote.hasReportValues(["templateId": "9"]))
+    }
+
     func testFailedReportFetchNeverOverwrites() async {
         MockCheckInServer.routes = [:]
         MockCheckInServer.failAll = true

@@ -9,6 +9,8 @@ public struct LibraryClient: Sendable {
     public var cachedItems: @Sendable (_ sutraId: String) -> [SutraItem]? = { _ in nil }
     public var prefetchItems: @Sendable (_ sutraIds: [String]) async -> Void = { _ in }
     public var coverURL: @Sendable (_ sutraId: String) async -> String? = { _ in nil }
+    /// Sync peek at a previously fetched signed cover (no network).
+    public var cachedCoverURL: @Sendable (_ sutraId: String) -> String? = { _ in nil }
     public var purchase: @Sendable (_ sutraId: String) async throws -> AlbumPurchase
     public var fileURL: @Sendable (_ sutraId: String, _ itemId: String) async throws -> MediaFileURLs
     public var search: @Sendable (_ key: String, _ offset: Int, _ limit: Int) async throws -> [SearchHit]
@@ -61,6 +63,7 @@ extension LibraryClient: DependencyKey {
         cachedItems: { LibraryAPI.cachedItems(sutraId: $0) },
         prefetchItems: { await LibraryAPI.prefetchItems(sutraIds: $0) },
         coverURL: { await LibraryAPI.coverURL(sutraId: $0) },
+        cachedCoverURL: { LibraryAPI.cachedCoverURL(sutraId: $0) },
         purchase: { try await LibraryAPI.purchase(sutraId: $0) },
         fileURL: { try await LibraryAPI.fileURL(sutraId: $0, itemId: $1) },
         search: { try await LibraryAPI.search(key: $0, offset: $1, limit: $2) },
