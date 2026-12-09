@@ -265,7 +265,7 @@ extension HTZAPI: TargetType {
         case let .sendLoginSms(mobile):
             return json(["mobile": mobile])
         case let .ensureCheckInUser(parameters):
-            // 默认模板 id 见 LibraryAPI.checkInDefaultTemplateId（养气功课顺序 + 善本）；open=1 才会进打卡圈。
+            // 只补用户档（人），不写 templateId；open=1 才会进打卡圈。
             return .requestParameters(parameters: parameters, encoding: URLEncoding.httpBody)
         case let .loginWithUnionid(parameters), let .loginWithApple(parameters), let .updateUserInfo(parameters),
              let .feedbackAdd(parameters), let .addUserInfo(parameters):
