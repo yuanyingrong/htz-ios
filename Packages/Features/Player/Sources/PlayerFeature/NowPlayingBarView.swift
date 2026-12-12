@@ -20,12 +20,12 @@ public struct NowPlayingBarView: View {
                     } label: {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(item.title)
-                                .font(.system(size: 14))
+                                .htzFont(14)
                                 .foregroundColor(PlayerPalette.title)
                                 .lineLimit(1)
                             if let artist = item.artist, !artist.isEmpty {
                                 Text(artist)
-                                    .font(.system(size: 11))
+                                    .htzFont(11)
                                     .foregroundColor(PlayerPalette.label)
                                     .lineLimit(1)
                             }
@@ -45,7 +45,7 @@ public struct NowPlayingBarView: View {
                                 .stroke(PlayerPalette.orange, style: StrokeStyle(lineWidth: 2, lineCap: .round))
                                 .rotationEffect(.degrees(-90))
                             Image(systemName: store.isPlaying ? "pause.fill" : "play.fill")
-                                .font(.system(size: 13))
+                                .htzFont(13)
                                 .foregroundColor(PlayerPalette.title)
                         }
                         .frame(width: 32, height: 32)
@@ -57,7 +57,7 @@ public struct NowPlayingBarView: View {
                         store.send(.closeBarTapped)
                     } label: {
                         Image(systemName: "xmark")
-                            .font(.system(size: 14, weight: .medium))
+                            .htzFont(14, weight: .medium)
                             .foregroundColor(PlayerPalette.label)
                             .frame(width: 40, height: 44)
                             .contentShape(Rectangle())
@@ -130,7 +130,7 @@ public struct FullPlayerView: View {
                             Text("\(Int(store.lyricFontSize))")
                                 .frame(width: 28)
                         }
-                        .font(.system(size: 14))
+                        .htzFont(14)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 8)
                     }
@@ -180,7 +180,7 @@ public struct FullPlayerView: View {
     private var topBar: some View {
         ZStack {
             Text(store.currentItem?.title ?? "正在播放")
-                .font(.system(size: 17, weight: .semibold))
+                .htzFont(17, weight: .semibold)
                 .foregroundColor(Color(red: 34 / 255, green: 34 / 255, blue: 34 / 255))
                 .lineLimit(1)
                 .padding(.horizontal, 64)
@@ -189,7 +189,7 @@ public struct FullPlayerView: View {
                     store.send(.closeFullPlayer)
                 } label: {
                     Image(systemName: "chevron.left")
-                        .font(.system(size: 18, weight: .semibold))
+                        .htzFont(18, weight: .semibold)
                         .foregroundColor(PlayerPalette.title)
                         .frame(width: 56, height: 44, alignment: .leading)
                         .padding(.leading, 16)
@@ -224,7 +224,7 @@ public struct FullPlayerView: View {
                 Spacer()
                 Button { showSpeed = true } label: {
                     Text(Self.rateText(store.rate))
-                        .font(.system(size: 13, weight: .semibold))
+                        .htzFont(13, weight: .semibold)
                         .frame(width: 48, height: 28)
                         .background(Color.white, in: RoundedRectangle(cornerRadius: 4))
                 }
@@ -264,7 +264,7 @@ public struct FullPlayerView: View {
                     store.send(store.isPlaying ? .pauseButtonTapped : .playButtonTapped)
                 } label: {
                     Image(systemName: store.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 28))
+                        .htzFont(28)
                         .frame(width: 56, height: 56)
                         .contentShape(Rectangle())
                 }
@@ -296,7 +296,7 @@ public struct FullPlayerView: View {
     private func chip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 14))
+                .htzFont(14)
                 .foregroundColor(selected ? .white : PlayerPalette.title)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 6)
@@ -359,10 +359,10 @@ private struct PlayerProgressRow: View {
                 Button {
                     store.send(.seek(max(0, store.currentTime - 15)))
                 } label: {
-                    Image(systemName: "gobackward.15").font(.system(size: 22))
+                    Image(systemName: "gobackward.15").htzFont(22)
                 }
                 Text(FullPlayerView.clock(previewTime ?? store.currentTime))
-                    .font(.system(size: 12))
+                    .htzFont(12)
                     .frame(width: 44)
                 PlaybackSlider(
                     time: store.currentTime,
@@ -371,12 +371,12 @@ private struct PlayerProgressRow: View {
                     onSeek: { store.send(.seek($0)) }
                 )
                 Text(FullPlayerView.clock(store.duration))
-                    .font(.system(size: 12))
+                    .htzFont(12)
                     .frame(width: 44)
                 Button {
                     store.send(.seek(min(store.duration, store.currentTime + 15)))
                 } label: {
-                    Image(systemName: "goforward.15").font(.system(size: 22))
+                    Image(systemName: "goforward.15").htzFont(22)
                 }
             }
             .foregroundColor(PlayerPalette.label)
@@ -408,7 +408,14 @@ private struct PlaybackSlider: UIViewRepresentable {
     func updateUIView(_ slider: UISlider, context: Context) {
         context.coordinator.onPreview = onPreview
         context.coordinator.onSeek = onSeek
-        let upper = Float(max(duration, 1))
+        // 时长还没到：上限不能退化成 1，否则 time>1 会画成终点。
+        guard duration > 1 else {
+            if slider.maximumValue != 1 { slider.maximumValue = 1 }
+            guard !slider.isTracking, !context.coordinator.isScrubbing else { return }
+            if slider.value != 0 { slider.setValue(0, animated: false) }
+            return
+        }
+        let upper = Float(duration)
         if slider.maximumValue != upper {
             slider.maximumValue = upper
         }
@@ -417,7 +424,7 @@ private struct PlaybackSlider: UIViewRepresentable {
             DispatchQueue.main.async { context.coordinator.finish(slider) }
             return
         }
-        let next = Float(min(max(time, 0), Double(upper)))
+        let next = Float(min(max(time, 0), duration))
         if abs(slider.value - next) > 0.05 {
             slider.setValue(next, animated: false)
         }
@@ -542,7 +549,8 @@ private struct PlaylistSheet: View {
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(spacing: 0) {
-                            ForEach(Array(store.queue.enumerated()), id: \.element.id) { index, track in
+                            // 搜索结果队列可能同一集出现多次（不同歌词时间），不能用 track.id 当 ForEach 身份。
+                            ForEach(Array(store.queue.enumerated()), id: \.offset) { index, track in
                                 PlaylistRow(
                                     track: track,
                                     isCurrent: index == store.index,
@@ -553,18 +561,20 @@ private struct PlaylistSheet: View {
                                     onDownload: { store.send(.downloadTrack(index)) },
                                     onFavorite: { store.send(.toggleQueueFavorite(index)) }
                                 )
-                                .id(track.id)
+                                .id(index)
                             }
                         }
                     }
                     .onAppear {
-                        if let id = store.queue[safe: store.index]?.id { proxy.scrollTo(id, anchor: .top) }
+                        if store.queue.indices.contains(store.index) {
+                            proxy.scrollTo(store.index, anchor: .top)
+                        }
                     }
                 }
                 Rectangle().fill(PlaylistStyle.line).frame(height: 1)
                 Button { dismiss() } label: {
                     Text("取消")
-                        .font(.system(size: 15))
+                        .htzFont(15)
                         .foregroundColor(PlayerPalette.title)
                         .frame(maxWidth: .infinity)
                         .frame(height: 50)
@@ -582,10 +592,10 @@ private struct PlaylistSheet: View {
     private var header: some View {
         HStack(spacing: 8) {
             Text("播放列表")
-                .font(.system(size: 18, weight: .bold))
+                .htzFont(18, weight: .bold)
                 .foregroundColor(PlayerPalette.title)
             Text("\(store.queue.count)")
-                .font(.system(size: 14))
+                .htzFont(14)
                 .foregroundColor(PlaylistStyle.hint)
             Spacer()
             Button { store.send(.reverseQueue) } label: {
@@ -600,7 +610,7 @@ private struct PlaylistSheet: View {
             .padding(.trailing, 8)
             Button { store.send(.cyclePlayMode) } label: {
                 Image(systemName: store.playMode.systemImage)
-                    .font(.system(size: 18))
+                    .htzFont(18)
                     .frame(width: 32, height: 32)
                     .contentShape(Rectangle())
             }
@@ -656,13 +666,13 @@ private struct PlaylistRow: View {
                     cover
                     VStack(alignment: .leading, spacing: 3) {
                         Text(track.title)
-                            .font(.system(size: 14, weight: isCurrent ? .bold : .regular))
+                            .htzFont(14, weight: isCurrent ? .bold : .regular)
                             .foregroundColor(isCurrent ? PlayerPalette.title : PlaylistStyle.normalTitle)
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)
                         if let duration = track.duration {
                             Text(FullPlayerView.clock(Double(duration)))
-                                .font(.system(size: 11))
+                                .htzFont(11)
                                 .foregroundColor(PlaylistStyle.hint)
                         }
                     }
@@ -684,7 +694,7 @@ private struct PlaylistRow: View {
 
             Button(action: onFavorite) {
                 Image(systemName: isFavorite ? "star.fill" : "star")
-                    .font(.system(size: 17))
+                    .htzFont(17)
                     .foregroundColor(isFavorite ? PlayerPalette.title : PlaylistStyle.normalTitle)
                     .frame(width: 34, height: 44)
                     .contentShape(Rectangle())
@@ -705,7 +715,7 @@ private struct PlaylistRow: View {
             Color.black.opacity(0.2)
             if isCurrent {
                 Image(systemName: "waveform")
-                    .font(.system(size: 15, weight: .bold))
+                    .htzFont(15, weight: .bold)
                     .foregroundColor(.white)
             }
         }
@@ -765,11 +775,11 @@ private struct SleepTimerSheet: View {
     private var mainPage: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("定时")
-                .font(.system(size: 18, weight: .bold))
+                .htzFont(18, weight: .bold)
                 .foregroundColor(Self.ink)
                 .frame(maxWidth: .infinity)
             Text("设置定时关闭")
-                .font(.system(size: 15))
+                .htzFont(15)
                 .foregroundColor(Self.ink)
                 .padding(.top, 18)
             sectionTitle("按时间")
@@ -791,7 +801,7 @@ private struct SleepTimerSheet: View {
             if timer != nil {
                 Button { apply(nil) } label: {
                     Text("取消定时")
-                        .font(.system(size: 15))
+                        .htzFont(15)
                         .foregroundColor(Self.ink)
                         .frame(maxWidth: .infinity)
                         .frame(height: 44)
@@ -805,7 +815,7 @@ private struct SleepTimerSheet: View {
 
     private func sectionTitle(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 14))
+            .htzFont(14)
             .foregroundColor(Self.hint)
             .padding(.top, 18)
     }
@@ -813,7 +823,7 @@ private struct SleepTimerSheet: View {
     private func optionButton(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 13))
+                .htzFont(13)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
                 .foregroundColor(selected ? .white : Self.ink)
@@ -855,10 +865,10 @@ private struct SleepTimerSheet: View {
     private var customPage: some View {
         VStack(spacing: 0) {
             Text("自定义时间")
-                .font(.system(size: 18, weight: .bold))
+                .htzFont(18, weight: .bold)
                 .foregroundColor(Self.ink)
             Text("选择定时关闭时间")
-                .font(.system(size: 13))
+                .htzFont(13)
                 .foregroundColor(Self.hint)
                 .padding(.top, 8)
             HStack(spacing: 0) {
@@ -872,7 +882,7 @@ private struct SleepTimerSheet: View {
                     apply(.minutes(max(1, hours * 60 + minutes)))
                 } label: {
                     Text("确定")
-                        .font(.system(size: 15))
+                        .htzFont(15)
                         .foregroundColor(.white)
                         .frame(maxWidth: .infinity)
                         .frame(height: 44)
@@ -887,7 +897,7 @@ private struct SleepTimerSheet: View {
                 }
                 Button { dismiss() } label: {
                     Text("取消")
-                        .font(.system(size: 15))
+                        .htzFont(15)
                         .foregroundColor(Self.ink)
                         .frame(maxWidth: .infinity)
                         .frame(height: 44)
@@ -902,7 +912,7 @@ private struct SleepTimerSheet: View {
     private func wheel(_ title: String, selection: Binding<Int>, range: ClosedRange<Int>, padded: Bool) -> some View {
         VStack(spacing: 6) {
             Text(title)
-                .font(.system(size: 14))
+                .htzFont(14)
                 .foregroundColor(Self.ink)
             Picker(title, selection: selection) {
                 ForEach(Array(range), id: \.self) { value in

@@ -4,6 +4,8 @@ import Foundation
 @DependencyClient
 public struct LibraryClient: Sendable {
     public var albums: @Sendable () async throws -> [Album]
+    /// 最近一次拉到的书架（无网络、同登录态、30 分钟内），没有则 `nil`。
+    public var cachedAlbums: @Sendable () -> [Album]? = { nil }
     public var recommendations: @Sendable () async throws -> [Recommendation]
     public var items: @Sendable (_ sutraId: String) async throws -> [SutraItem]
     public var cachedItems: @Sendable (_ sutraId: String) -> [SutraItem]? = { _ in nil }
@@ -66,6 +68,7 @@ public struct LibraryClient: Sendable {
 extension LibraryClient: DependencyKey {
     public static let liveValue = LibraryClient(
         albums: { try await LibraryAPI.albumsWithCovers() },
+        cachedAlbums: { LibraryAPI.cachedAlbums() },
         recommendations: { try await LibraryAPI.recommendations() },
         items: { try await LibraryAPI.items(sutraId: $0) },
         cachedItems: { LibraryAPI.cachedItems(sutraId: $0) },

@@ -11,6 +11,7 @@ public enum HomeStats {
 
     public struct Study: Equatable {
         var totalMilliseconds = 0
+        var monthMilliseconds = 0
         var completedLessons = 0
         var todayText = "0秒"
         var weekText = "0秒"
@@ -21,6 +22,11 @@ public enum HomeStats {
 
         var totalParts: (String, String) {
             HomeStats.splitDuration(totalMilliseconds)
+        }
+
+        /// 「我的」三列统计用：和累计学习一样拆成数字 + 单位，避免「12小时34分钟」换行。
+        var monthParts: (String, String) {
+            HomeStats.splitDuration(monthMilliseconds)
         }
     }
 
@@ -53,6 +59,7 @@ public enum HomeStats {
                 }
             }
         }
+        stats.monthMilliseconds = month
         stats.monthText = formatDuration(month)
 
         var bars: [Bar] = []

@@ -4,6 +4,16 @@ import UIKit
 public enum HTZMetric {
     /// Height of the custom tab bar's icons and labels, not counting the home indicator.
     public static let tabBarHeight: CGFloat = 58
+
+    /// Bottom home-indicator inset from the key window. Used when the tab root
+    /// consumes the bottom safe area so the white bar can fill that band in layout
+    /// (NavigationStack often clips `.ignoresSafeArea` backgrounds).
+    @MainActor
+    public static var homeBottomInset: CGFloat {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let windows = scenes.flatMap(\.windows)
+        return (windows.first(where: \.isKeyWindow) ?? windows.first)?.safeAreaInsets.bottom ?? 0
+    }
 }
 
 /// Palette shared with the Android app (`res/values/colors.xml`). The app has no dark theme.
@@ -146,16 +156,16 @@ public struct HTZSectionHeader: View {
     public var body: some View {
         HStack {
             Text(title)
-                .font(.system(size: 17, weight: .semibold))
+                .htzFont(17, weight: .semibold)
                 .foregroundColor(HTZColor.title)
             Spacer()
             if let actionTitle, let action {
                 Button(action: action) {
                     HStack(spacing: 2) {
                         Text(actionTitle)
-                        Image(systemName: "chevron.right").font(.system(size: 11))
+                        Image(systemName: "chevron.right").htzFont(11)
                     }
-                    .font(.system(size: 13))
+                    .htzFont(13)
                     .foregroundColor(HTZColor.hint)
                 }
                 .buttonStyle(.plain)
@@ -184,12 +194,12 @@ public struct HTZMenuRow: View {
         HStack(spacing: 12) {
             if let icon {
                 Image(systemName: icon)
-                    .font(.system(size: 18))
+                    .htzFont(18)
                     .foregroundColor(HTZColor.title)
                     .frame(width: 24)
             }
             Text(title)
-                .font(.system(size: 15))
+                .htzFont(15)
                 .foregroundColor(HTZColor.title)
             if showsDot {
                 Circle().fill(HTZColor.danger).frame(width: 7, height: 7)
@@ -197,13 +207,13 @@ public struct HTZMenuRow: View {
             Spacer(minLength: 8)
             if let value, !value.isEmpty {
                 Text(value)
-                    .font(.system(size: 14))
+                    .htzFont(14)
                     .foregroundColor(HTZColor.hint)
                     .lineLimit(1)
             }
             if showsChevron {
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 13))
+                    .htzFont(13)
                     .foregroundColor(HTZColor.hint)
             }
         }
@@ -229,11 +239,11 @@ public struct HTZSwitchRow: View {
         Toggle(isOn: $isOn) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.system(size: 15))
+                    .htzFont(15)
                     .foregroundColor(HTZColor.title)
                 if let subtitle {
                     Text(subtitle)
-                        .font(.system(size: 12))
+                        .htzFont(12)
                         .foregroundColor(HTZColor.hint)
                 }
             }
@@ -271,7 +281,7 @@ public struct HTZPrimaryButtonStyle: ButtonStyle {
 
     public func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 15, weight: .semibold))
+            .htzFont(15, weight: .semibold)
             .foregroundColor(.white)
             .frame(maxWidth: .infinity)
             .frame(height: height)
@@ -286,7 +296,7 @@ public struct HTZPillButtonStyle: ButtonStyle {
 
     public func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 13, weight: .medium))
+            .htzFont(13, weight: .medium)
             .foregroundColor(.white)
             .padding(.horizontal, 16)
             .frame(height: 30)
@@ -306,7 +316,7 @@ public struct HTZBadge: View {
 
     public var body: some View {
         Text(text)
-            .font(.system(size: 9, weight: .medium))
+            .htzFont(9, weight: .medium)
             .foregroundColor(.white)
             .padding(.horizontal, 5)
             .padding(.vertical, 2)
@@ -393,10 +403,10 @@ public struct HTZEmptyView: View {
     public var body: some View {
         VStack(spacing: 10) {
             Image(systemName: icon)
-                .font(.system(size: 36))
+                .htzFont(36)
                 .foregroundColor(HTZColor.hint.opacity(0.6))
             Text(text)
-                .font(.system(size: 14))
+                .htzFont(14)
                 .foregroundColor(HTZColor.hint)
         }
         .frame(maxWidth: .infinity)
@@ -416,7 +426,7 @@ public struct HTZToast: ViewModifier {
         content.overlay {
             if let message {
                 Text(message)
-                    .font(.system(size: 14))
+                    .htzFont(14)
                     .foregroundColor(.white)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 18)
@@ -452,12 +462,16 @@ public extension View {
     /// UIKit animates its own bar with a different curve than the page, so during a push the
     /// title and back button finished sliding a few frames before the content did, which read as
     /// a wobble of the title row only. Content and bar now move as one view.
-    func htzPage(_ title: String? = nil) -> some View {
-        htzPage(title) { EmptyView() }
+    func htzPage(_ title: String? = nil, onBack: (() -> Void)? = nil) -> some View {
+        htzPage(title, onBack: onBack) { EmptyView() }
     }
 
-    func htzPage<Trailing: View>(_ title: String? = nil, @ViewBuilder trailing: () -> Trailing) -> some View {
-        modifier(HTZPageModifier(title: title ?? "", trailing: trailing()))
+    func htzPage<Trailing: View>(
+        _ title: String? = nil,
+        onBack: (() -> Void)? = nil,
+        @ViewBuilder trailing: () -> Trailing
+    ) -> some View {
+        modifier(HTZPageModifier(title: title ?? "", onBack: onBack, trailing: trailing()))
     }
 
     /// The system navigation bar variant, for pages that need it (`.searchable` lives in the bar).
@@ -500,12 +514,19 @@ private struct HTZReadableWidthModifier: ViewModifier {
 
 private struct HTZPageModifier<Trailing: View>: ViewModifier {
     let title: String
+    let onBack: (() -> Void)?
     let trailing: Trailing
     @Environment(\.dismiss) private var dismiss
 
     func body(content: Content) -> some View {
         VStack(spacing: 0) {
-            HTZPageBar(title: title, trailing: trailing) { dismiss() }
+            HTZPageBar(title: title, trailing: trailing) {
+                if let onBack {
+                    onBack()
+                } else {
+                    dismiss()
+                }
+            }
             content
                 .htzReadableWidth(720)
         }
@@ -560,14 +581,14 @@ private struct HTZPageBar<Trailing: View>: View {
     var body: some View {
         ZStack {
             Text(title)
-                .font(.system(size: 17, weight: .semibold))
+                .htzFont(17, weight: .semibold)
                 .foregroundColor(HTZColor.navTitle)
                 .lineLimit(1)
                 .padding(.horizontal, 88)
             HStack(spacing: 0) {
                 Button(action: onBack) {
                     Image(systemName: "chevron.left")
-                        .font(.system(size: 18, weight: .semibold))
+                        .htzFont(18, weight: .semibold)
                         .foregroundColor(HTZColor.title)
                         .frame(width: 56, height: 44, alignment: .leading)
                         .padding(.leading, 16)
@@ -577,7 +598,7 @@ private struct HTZPageBar<Trailing: View>: View {
                 .accessibilityLabel("返回")
                 Spacer(minLength: 0)
                 HStack(spacing: 14) { trailing }
-                    .font(.system(size: 16))
+                    .htzFont(16)
                     .foregroundColor(HTZColor.title)
                     .padding(.trailing, 16)
                     .frame(minHeight: 44)
@@ -606,17 +627,41 @@ extension EnvironmentValues {
 
 private struct HTZTabRootModifier: ViewModifier {
     @Environment(\.htzTabBarAccessory) private var accessory
+    @Environment(\.scenePhase) private var scenePhase
+    /// Bumped when returning to foreground so a session-stuck suspended bar can relayout
+    /// without needing a cold start (the bug is intermittent and clears after relaunch).
+    @State private var barLayoutEpoch = 0
 
+    @ViewBuilder
     func body(content: Content) -> some View {
-        VStack(spacing: 0) {
+        let root = VStack(spacing: 0) {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             if let accessory {
-                accessory
-                    .transaction { $0.animation = nil }
+                // Paint the home-indicator band in layout height so white reaches the
+                // screen edge without depending on a background that NavigationStack
+                // sometimes clips for the rest of the session.
+                VStack(spacing: 0) {
+                    accessory
+                    Color.white
+                        .frame(height: HTZMetric.homeBottomInset)
+                        .frame(maxWidth: .infinity)
+                }
+                .background(Color.white)
+                .id(barLayoutEpoch)
+                .transaction { $0.animation = nil }
             }
         }
         .background(HTZColor.page.ignoresSafeArea())
+        .onChange(of: scenePhase) { phase in
+            if phase == .active { barLayoutEpoch &+= 1 }
+        }
+
+        if accessory != nil {
+            root.ignoresSafeArea(.container, edges: .bottom)
+        } else {
+            root
+        }
     }
 }
 

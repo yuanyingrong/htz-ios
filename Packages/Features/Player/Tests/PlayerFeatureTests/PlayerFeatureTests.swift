@@ -443,6 +443,119 @@ final class PlayerFeatureTests: XCTestCase {
         XCTAssertTrue(played.items.isEmpty)
     }
 
+    func testPlayRequestedWithCueReplacesQueueAndSeeks() async {
+        let audio = URL(string: "https://example.com/a.mp3")!
+        let track = QueueTrack(id: "a", sutraId: "s", title: "甲", audioURL: audio)
+        var initial = PlayerFeature.State()
+        // 当前在播「乙」；搜索命中「甲」带定位 → 换队列并起播定位（不是同集原地 seek）。
+        initial.queue = [track, QueueTrack(id: "b", sutraId: "s", title: "乙", audioURL: audio)]
+        initial.index = 1
+        initial.currentItem = PlayerItem(id: "b", url: audio, title: "乙", artist: nil, imageUrl: nil, sutraId: "s")
+        initial.currentTime = 42
+        initial.isPlaying = true
+
+        let searchTracks = [
+            QueueTrack(id: "a", sutraId: "s", title: "甲", audioURL: audio, cueSeconds: 90),
+            QueueTrack(id: "c", sutraId: "s2", title: "丙", audioURL: audio, cueSeconds: 12),
+        ]
+        let store = TestStore(initialState: initial) {
+            PlayerFeature()
+        } withDependencies: {
+            $0.playerClient.play = { _ in }
+            $0.playerClient.seek = { _ in }
+            $0.playerClient.playFrom = { _, _ in }
+            $0.playerClient.resume = {}
+            $0.playerClient.playerStateStream = { AsyncStream { $0.finish() } }
+            $0.trackResolver.localFile = { _ in nil }
+            $0.nowPlayingClient.commands = { AsyncStream { $0.finish() } }
+            $0.library.reportStudyCompleted = { _ in true }
+        }
+        store.exhaustivity = .off
+
+        await store.send(.playRequested(tracks: searchTracks, startIndex: 0, present: true, startPosition: 90))
+        await store.skipReceivedActions()
+        await store.finish()
+
+        XCTAssertEqual(store.state.queue.map(\.id), ["a", "c"])
+        XCTAssertEqual(store.state.resumeSeek, 90)
+        XCTAssertTrue(store.state.showFullPlayer)
+    }
+
+    func testSameEpisodeSecondCueSeeksInPlaceWithoutRestarting() async {
+        let audio = URL(string: "https://example.com/a.mp3")!
+        let track = QueueTrack(id: "a", sutraId: "s", title: "甲", audioURL: audio)
+        var initial = PlayerFeature.State()
+        initial.queue = [track, QueueTrack(id: "b", sutraId: "s", title: "乙")]
+        initial.index = 0
+        initial.currentItem = PlayerItem(id: "a", url: audio, title: "甲", artist: nil, imageUrl: nil, sutraId: "s")
+        initial.currentTime = 42
+        initial.duration = 600
+        initial.isPlaying = true
+
+        let seeks = LockIsolated<[Double]>([])
+        let plays = LockIsolated(0)
+        let playFroms = LockIsolated(0)
+        let secondHit = [
+            QueueTrack(id: "a", sutraId: "s", title: "甲", audioURL: audio, cueSeconds: 120),
+            QueueTrack(id: "b", sutraId: "s", title: "乙", audioURL: audio),
+        ]
+        let store = TestStore(initialState: initial) {
+            PlayerFeature()
+        } withDependencies: {
+            $0.playerClient.play = { _ in plays.withValue { $0 += 1 } }
+            $0.playerClient.playFrom = { _, _ in playFroms.withValue { $0 += 1 } }
+            $0.playerClient.seek = { seconds in seeks.withValue { $0.append(seconds) } }
+            $0.playerClient.resume = {}
+            $0.playerClient.playerStateStream = { AsyncStream { $0.finish() } }
+            $0.trackResolver.localFile = { _ in nil }
+            $0.nowPlayingClient.commands = { AsyncStream { $0.finish() } }
+            $0.library.reportStudyCompleted = { _ in true }
+        }
+        store.exhaustivity = .off
+
+        await store.send(.playRequested(tracks: secondHit, startIndex: 0, present: true, startPosition: 120))
+        await store.skipReceivedActions()
+        await store.finish()
+
+        XCTAssertEqual(seeks.value, [120])
+        XCTAssertEqual(plays.value, 0, "同一集已在播时不要重开")
+        XCTAssertEqual(playFroms.value, 0)
+        XCTAssertEqual(store.state.currentTime, 120)
+        XCTAssertNil(store.state.resumeSeek)
+        XCTAssertTrue(store.state.showFullPlayer)
+        XCTAssertEqual(store.state.queue.map(\.id), ["a", "b"])
+    }
+
+    func testPlayRequestedWithCueStartsAtCueInsteadOfPlayingFromZeroThenSeeking() async {
+        let audio = URL(string: "https://example.com/a.mp3")!
+        let started = LockIsolated<[(String, Double)]>([])
+        let seeks = LockIsolated<[Double]>([])
+        let plays = LockIsolated(0)
+        let tracks = [QueueTrack(id: "a", sutraId: "s", title: "甲", audioURL: audio, cueSeconds: 90)]
+        let store = TestStore(initialState: PlayerFeature.State()) {
+            PlayerFeature()
+        } withDependencies: {
+            $0.playerClient.play = { _ in plays.withValue { $0 += 1 } }
+            $0.playerClient.seek = { seconds in seeks.withValue { $0.append(seconds) } }
+            $0.playerClient.playFrom = { item, cue in started.withValue { $0.append((item.id, cue)) } }
+            $0.playerClient.resume = {}
+            $0.playerClient.playerStateStream = { AsyncStream { $0.finish() } }
+            $0.trackResolver.localFile = { _ in nil }
+            $0.nowPlayingClient.commands = { AsyncStream { $0.finish() } }
+            $0.library.reportStudyCompleted = { _ in true }
+        }
+        store.exhaustivity = .off
+
+        await store.send(.playRequested(tracks: tracks, startIndex: 0, present: false, startPosition: 90))
+        await store.skipReceivedActions()
+        await store.finish()
+
+        XCTAssertEqual(started.value.map(\.0), ["a"])
+        XCTAssertEqual(started.value.map(\.1), [90])
+        XCTAssertEqual(plays.value, 0, "不能先 play 再 seek：会先从头出声")
+        XCTAssertTrue(seeks.value.isEmpty)
+    }
+
     func testLyricParser() {
         let parsed = LyricParser.parse("[00:01.50]第一句\n[00:03]第二句\n")
         XCTAssertEqual(parsed.map(\.text), ["第一句", "第二句"])

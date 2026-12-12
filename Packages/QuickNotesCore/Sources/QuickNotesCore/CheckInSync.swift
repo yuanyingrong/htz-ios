@@ -81,7 +81,7 @@ public enum CheckInPayload {
             fields["kuanLiangMiaoCount"] = old
         }
 
-        // 心得体会（宽两秒页）→ `share`；每日反省总结（养气功课页）→ `note`。
+        // 心得体会（宽两秒页）→ `share`；每日反省（养气功课页）→ `note`。
         // 没在 App 里写过（nil）就保留十年持志里已有的；写过再清空就一起清掉。
         if let share { fields["share"] = share }
         if let reflection = day.reflection {
@@ -112,6 +112,9 @@ public enum CheckInPayload {
 
         // 按模板顺序填入 value1...valueN。
         // 「七分饱」一行：早/午/晚饱腹档位拼成数字，如 7+8+9 → "789"；未记的餐位写 0。
+        // App 没记过的项（分钟为 0 且用户没动过、餐位全未选、早睡早起未填）返回 nil，保留十年持志已有值，
+        // 避免只点了宽两秒就把 H5 填好的静坐 / 早睡等盖成 0。用户在 App 里改过再清成 0，则写回 0。
+        // 宽两秒本身始终以 App 次数为准。
         for (index, rawTitle) in titles.enumerated() {
             let key = "value\(index + 1)"
             let title = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -171,23 +174,25 @@ public enum CheckInPayload {
     ) -> String? {
         switch title {
         case "静坐", "禅坐", "打坐":
-            return twoSegmentValue(day.zuoFirstMinutes, day.zuoSecondMinutes)
+            return twoSegmentValue(day.zuoFirstMinutes, day.zuoSecondMinutes, touched: day.hasTouched(.zuo))
         case "站桩":
-            return twoSegmentValue(day.zhanFirstMinutes, day.zhanSecondMinutes)
+            return twoSegmentValue(day.zhanFirstMinutes, day.zhanSecondMinutes, touched: day.hasTouched(.zhan))
         case "宽两秒", "成人成己", "大小先后":
             return "\(max(0, waitCount))"
         case "诵读经典", "读经典":
-            return "\(Int(max(0, day.classicMinutes).rounded()))"
+            return minutesValue(day.classicMinutes, touched: day.hasTouched(.classic))
         case "经典学习":
-            return "\(Int(max(0, day.classicStudyMinutes).rounded()))"
+            // 收听时长自动填入，用户不能在页上清零；0 仍当没取到，保留 H5。
+            return minutesValue(day.classicStudyMinutes)
         case "早睡":
-            // 22:00 及以前睡做到；之后 / 过零点 / 未填 → 未做到
+            // 没在 App 填过睡觉时间 → 不动 H5；填过再按是否 22:00 前睡写成 1/0。
+            guard day.sleepAt != nil else { return nil }
             return RestClock.didEarlySleep(day.sleepAt) ? "1" : "0"
         case "早起":
-            // 06:00 及以前起做到；之后 / 未填 → 未做到
+            guard day.wakeAt != nil else { return nil }
             return RestClock.didEarlyWake(day.wakeAt) ? "1" : "0"
         case "运动":
-            return "\(Int(max(0, day.moveMinutes).rounded()))"
+            return minutesValue(day.moveMinutes, touched: day.hasTouched(.move))
         // 善本条数取自服务端；取不到（nil）就不动，保留十年持志里已有的值。
         case "善本":
             return deeds.map { "\(max(0, $0.total))" }
@@ -196,10 +201,11 @@ public enum CheckInPayload {
         }
     }
 
-    /// 早/午/晚 → 「789」这种三位数字；七分=7、八分=8、九分=9，未记餐位=0。三餐都未记时整项写「0」。
-    public static func dietDigits(_ day: PracticeDay) -> String {
+    /// 早/午/晚 → 「789」这种三位数字；七分=7、八分=8、九分=9，未记餐位=0。
+    /// 三餐都未记时返回 `nil`，同步时保留十年持志已有值（和善本一样）。
+    public static func dietDigits(_ day: PracticeDay) -> String? {
         let meals = [day.breakfast, day.lunch, day.dinner]
-        if meals.allSatisfy({ $0 == .unset }) { return "0" }
+        if meals.allSatisfy({ $0 == .unset }) { return nil }
         return meals.map(dietDigit(for:)).joined()
     }
 
@@ -212,10 +218,18 @@ public enum CheckInPayload {
         }
     }
 
-    private static func twoSegmentValue(_ first: Double, _ second: Double) -> String {
+    /// 两段分钟；两段都是 0 且用户没动过 → `nil` 保留 H5；动过再清零 → 写 `"0"`。
+    private static func twoSegmentValue(_ first: Double, _ second: Double, touched: Bool) -> String? {
         let a = Int(max(0, first).rounded())
         let b = Int(max(0, second).rounded())
+        if a == 0 && b == 0 { return touched ? "0" : nil }
         return b > 0 ? "\(a)+\(b)" : "\(a)"
+    }
+
+    private static func minutesValue(_ minutes: Double, touched: Bool = false) -> String? {
+        let n = Int(max(0, minutes).rounded())
+        if n == 0 { return touched ? "0" : nil }
+        return "\(n)"
     }
 
     private static func timestampString(_ date: Date) -> String {
@@ -581,7 +595,8 @@ public enum CheckInSync {
         return QuickNotesShared.defaults.string(forKey: finalizedKey(account))
     }
 
-    /// 还没收尾的、已经过去的日子（最多往前 7 天，不含今天）。第一次用（没有记号）只收昨天。
+    /// 还没收尾的、已经过去的日子（最多往前 7 天，不含今天）。
+    /// 第一次用（没有记号）把这 7 天都收一遍，避免更早几天永远补不上「精气神长养」。
     static func daysToFinalize(now: Date, account: String) -> [Date] {
         let finalized = finalizedThrough(account: account)
         var days: [Date] = []
@@ -590,7 +605,7 @@ public enum CheckInSync {
             let key = NoteCalendar.dayKey(day)
             if let finalized {
                 if key > finalized { days.append(day) }
-            } else if offset == 1 {
+            } else {
                 days.append(day)
             }
         }

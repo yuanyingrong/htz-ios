@@ -65,6 +65,65 @@ final class CheckInSyncTests: XCTestCase {
         XCTAssertEqual(fields["sutraRead"], "金刚经")
     }
 
+    func testEmptyPracticeDayKeepsH5PracticeSlotsWhenOnlyWaitChanges() {
+        let fields = CheckInPayload.build(
+            userId: "u",
+            day: PracticeDay(dayStart: date(20)),
+            waitCount: 12,
+            stage: .wide,
+            context: CheckInContext(
+                templateId: "1",
+                titles: ["早睡", "早起", "静坐", "站桩", "宽两秒", "诵读经典", "经典学习", "七分饱", "运动", "善本"],
+                existing: [
+                    "value1": "1",
+                    "value2": "1",
+                    "value3": "45",
+                    "value4": "20+10",
+                    "value5": "3",
+                    "value6": "30",
+                    "value7": "15",
+                    "value8": "789",
+                    "value9": "40",
+                    "value10": "2",
+                ]
+            ),
+            now: date(20, 9)
+        )
+        XCTAssertEqual(fields["value1"], "1", "App 没填早睡：保留 H5")
+        XCTAssertEqual(fields["value2"], "1", "App 没填早起：保留 H5")
+        XCTAssertEqual(fields["value3"], "45", "App 没记静坐：保留 H5")
+        XCTAssertEqual(fields["value4"], "20+10", "App 没记站桩：保留 H5")
+        XCTAssertEqual(fields["value5"], "12", "宽两秒以 App 次数为准")
+        XCTAssertEqual(fields["value6"], "30", "App 没记诵读：保留 H5")
+        XCTAssertEqual(fields["value7"], "15", "App 没记学习：保留 H5")
+        XCTAssertEqual(fields["value8"], "789", "App 没记七分饱：保留 H5")
+        XCTAssertEqual(fields["value9"], "40", "App 没记运动：保留 H5")
+        XCTAssertEqual(fields["value10"], "2", "善本取不到时保留")
+    }
+
+    func testClearedMinutesWriteZeroOnceTheUserTouchedThem() {
+        var day = PracticeDay(dayStart: date(20))
+        day.zhanFirstMinutes = 0
+        day.touch(.zhan)
+        day.moveMinutes = 0
+        day.touch(.move)
+        let fields = CheckInPayload.build(
+            userId: "u",
+            day: day,
+            waitCount: 0,
+            stage: .wide,
+            context: CheckInContext(
+                templateId: "1",
+                titles: ["站桩", "运动", "静坐"],
+                existing: ["value1": "30", "value2": "40", "value3": "45"]
+            ),
+            now: date(20, 9)
+        )
+        XCTAssertEqual(fields["value1"], "0", "站桩在 App 里清过，要写回 0")
+        XCTAssertEqual(fields["value2"], "0", "运动在 App 里清过，要写回 0")
+        XCTAssertEqual(fields["value3"], "45", "静坐没动过，仍保留 H5")
+    }
+
     func testTemplateTitlesSkipBlankSlots() {
         let data = #"["站桩_分钟","陪伴家人_分钟","","","_","_分钟"]"#.data(using: .utf8)
         XCTAssertEqual(
@@ -152,7 +211,11 @@ final class CheckInSyncTests: XCTestCase {
     func testPastDaysAreFinalizedOnceAfterTheyEnd() {
         let account = "final-\(UUID().uuidString)"
         let now = date(20, 9)
-        XCTAssertEqual(CheckInSync.daysToFinalize(now: now, account: account).map(NoteCalendar.dayKey), ["2026-11-19"])
+        XCTAssertEqual(
+            CheckInSync.daysToFinalize(now: now, account: account).map(NoteCalendar.dayKey).sorted(),
+            ["2026-11-13", "2026-11-14", "2026-11-15", "2026-11-16", "2026-11-17", "2026-11-18", "2026-11-19"],
+            "第一次没有记号：过去 7 天都收尾"
+        )
         QuickNotesShared.defaults.set("2026-11-17", forKey: "quicknotes.checkin.finalized.\(account)")
         XCTAssertEqual(
             CheckInSync.daysToFinalize(now: now, account: account).map(NoteCalendar.dayKey).sorted(),
@@ -181,6 +244,7 @@ final class CheckInSyncTests: XCTestCase {
         )
         XCTAssertTrue(sent)
         let body = try XCTUnwrap(MockCheckInServer.posted.first)
+        XCTAssertEqual(body["value1"], "30", "App 没记静坐：不能把 H5 的 30 盖成 0")
         XCTAssertEqual(body["value2"], "21")
         XCTAssertEqual(body["value3"], "2")
         XCTAssertEqual(body["kuanLiangMiaoCount"], "61")

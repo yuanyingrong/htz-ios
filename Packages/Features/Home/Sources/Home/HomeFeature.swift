@@ -8,6 +8,7 @@ import PlayerFeature
 public enum LibraryPath {
     case albumDetail(AlbumDetailFeature)
     case history(HistoryFeature)
+    case search(SearchFeature)
 }
 
 @Reducer
@@ -54,6 +55,7 @@ public struct HomeFeature {
         case recommendationTapped(Recommendation)
         case playHistory(ListenHistoryItem)
         case historyMoreTapped
+        case searchTapped
         case groupTapped
         case path(StackActionOf<LibraryPath>)
     }
@@ -171,6 +173,11 @@ public struct HomeFeature {
 
             case .historyMoreTapped:
                 state.path.append(.history(HistoryFeature.State()))
+                return .none
+
+            case .searchTapped:
+                // 搜索状态挂在 path 上，避免 NavigationLink 在首页因历史刷新重建时丢掉结果。
+                state.path.append(.search(SearchFeature.State()))
                 return .none
 
             case .groupTapped:
@@ -310,6 +317,7 @@ public struct AlbumsFeature {
         case albumTapped(Album)
         case resumeRecent
         case historyTapped
+        case searchTapped
         case path(StackActionOf<LibraryPath>)
     }
 
@@ -400,6 +408,10 @@ public struct AlbumsFeature {
 
             case .historyTapped:
                 state.path.append(.history(HistoryFeature.State()))
+                return .none
+
+            case .searchTapped:
+                state.path.append(.search(SearchFeature.State()))
                 return .none
 
             case .path:

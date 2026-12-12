@@ -22,6 +22,9 @@ public final class AudioEngine {
     /// Used so ending an interruption can resume even when the system omits `.shouldResume`
     /// (common after WeChat / short video on some devices).
     private var pausedByInterruption = false
+    /// 起播要先定位到的秒数（搜索歌词命中、历史续播）。条目 ready 并 seek 完之前不出声、也不上报进度，
+    /// 否则会先从 0:00 播一小段、进度条先显示 0 再跳到目标。
+    private var pendingStart: Double?
 
     private init() {
         self.player = AVPlayer()
@@ -29,7 +32,7 @@ public final class AudioEngine {
         PlaybackBroadcaster.shared.yield(currentPlayerState)
     }
 
-    public func play(item: PlayerItem) async {
+    public func play(item: PlayerItem, startAt: Double = 0) async {
         #if DEBUG
         print("[HTZDebug] AudioEngine play requested: url=\(item.url)")
         #endif
@@ -37,15 +40,20 @@ public final class AudioEngine {
         configureAudioSessionIfNeeded()
         player.pause()
         removeObservers()
+        pendingStart = startAt > 1 ? startAt : nil
         playerItem = AVPlayerItem(url: item.url)
         player.replaceCurrentItem(with: playerItem)
         observePlayerItem()
         let rate = Float(currentPlayerState.rate == 0 ? 1 : currentPlayerState.rate)
-        player.play()
-        if rate != 1 {
-            player.rate = rate
+        if pendingStart == nil {
+            player.play()
+            if rate != 1 {
+                player.rate = rate
+            }
         }
 
+        // 时长还没出来时不要先报起播点：进度条上限会退化成 1 秒，看起来像冲到终点再跳回来。
+        // 定位完成（seekThenPlay）后再写 currentTime；pendingStart 期间也不报 0 秒进度。
         var newState = PlayerState(currentItem: item, isPlaying: true, rate: Double(rate), didFinish: false, error: nil)
         if let duration = playerItem?.duration.seconds, duration.isFinite, !duration.isNaN {
             newState.duration = duration
@@ -78,6 +86,7 @@ public final class AudioEngine {
     /// Stops playback and drops the current item (used when the mini bar is dismissed).
     public func stop() async {
         pausedByInterruption = false
+        pendingStart = nil
         player.pause()
         removeObservers()
         player.replaceCurrentItem(with: nil)
@@ -86,9 +95,18 @@ public final class AudioEngine {
     }
 
     public func seek(to seconds: Double) async {
+        // 用户自己拖动：不再按起播位置定位。
+        let startWasPending = pendingStart != nil
+        pendingStart = nil
         let clamped = max(0, seconds)
         let time = CMTime(seconds: clamped, preferredTimescale: 600)
         await player.seek(to: time)
+        if startWasPending, currentPlayerState.isPlaying, player.rate == 0 {
+            // 起播时本来要等定位完成才播；被这次 seek 接手了，定位好后接着播。
+            let rate = Float(currentPlayerState.rate == 0 ? 1 : currentPlayerState.rate)
+            player.play()
+            if rate != 1 { player.rate = rate }
+        }
         currentPlayerState.currentTime = clamped
         currentPlayerState.didFinish = false
     }
@@ -153,6 +171,8 @@ public final class AudioEngine {
 
     private func updatePlaybackProgress(time: CMTime) {
         guard time.isValid, time.isNumeric else { return }
+        // 等定位完成再报进度，别把定位前的 0 秒报给界面。
+        guard pendingStart == nil else { return }
         currentPlayerState.currentTime = time.seconds
         if currentPlayerState.duration == 0, let duration = playerItem?.duration.seconds, duration.isFinite, !duration.isNaN {
             currentPlayerState.duration = duration
@@ -169,6 +189,10 @@ public final class AudioEngine {
                 currentPlayerState.duration = duration
             }
             currentPlayerState.error = nil
+            if let start = pendingStart, let item = playerItem {
+                seekThenPlay(item: item, to: start)
+                break
+            }
             if currentPlayerState.isPlaying, player.rate == 0 {
                 let rate = Float(currentPlayerState.rate == 0 ? 1 : currentPlayerState.rate)
                 player.play()
@@ -185,6 +209,24 @@ public final class AudioEngine {
             currentPlayerState.isPlaying = false
         default:
             break
+        }
+    }
+
+    /// 条目 ready 后先定位、定位完成才开始播放。容差 0.5 秒：不要求逐帧精确（VBR 音频精确定位要扫文件，反而慢）。
+    private func seekThenPlay(item: AVPlayerItem, to start: Double) {
+        let target = CMTime(seconds: max(0, start), preferredTimescale: 600)
+        let tolerance = CMTime(seconds: 0.5, preferredTimescale: 600)
+        player.seek(to: target, toleranceBefore: tolerance, toleranceAfter: tolerance) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.playerItem === item, self.pendingStart != nil else { return }
+                self.pendingStart = nil
+                self.currentPlayerState.currentTime = start
+                self.currentPlayerState.didFinish = false
+                guard self.currentPlayerState.isPlaying else { return }
+                let rate = Float(self.currentPlayerState.rate == 0 ? 1 : self.currentPlayerState.rate)
+                self.player.play()
+                if rate != 1 { self.player.rate = rate }
+            }
         }
     }
 

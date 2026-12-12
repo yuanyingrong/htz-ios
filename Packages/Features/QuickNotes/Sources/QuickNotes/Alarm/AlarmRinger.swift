@@ -35,10 +35,10 @@ public final class AlarmRinger: ObservableObject {
 
     private init() {}
 
-    /// A real ring: sound, vibration and the "关闭" banner.
+    /// A real ring: sound (optional), vibration and the "关闭" banner.
     public func ring(
         name: String,
-        tone: AlarmTone,
+        tone: AlarmTone?,
         volume: Double,
         vibrates: Bool,
         seconds: Double,
@@ -47,7 +47,12 @@ public final class AlarmRinger: ObservableObject {
         stop()
         ringing = Ringing(name: name, audioTitle: audio?.itemTitle)
         if vibrates { AudioServicesPlaySystemSound(kSystemSoundID_Vibrate) }
-        play(tone: tone, volume: volume, seconds: seconds)
+        if let tone {
+            play(tone: tone, volume: volume, seconds: seconds)
+        } else {
+            // 没铃声也留一会儿横幅，方便关掉或等专辑开播。
+            scheduleStop(after: seconds)
+        }
         if let audio { onPlayAudio?(audio) }
     }
 
@@ -71,7 +76,11 @@ public final class AlarmRinger: ObservableObject {
     @discardableResult
     public func handleForeground(userInfo: [AnyHashable: Any]) -> Bool {
         guard userInfo["alarmID"] != nil else { return false }
-        let tone = (userInfo["tone"] as? String).flatMap(AlarmTone.init(rawValue:)) ?? .bell
+        let toneRaw = userInfo["tone"] as? String
+        let tone: AlarmTone? = {
+            guard let toneRaw, !toneRaw.isEmpty else { return nil }
+            return AlarmTone(rawValue: toneRaw)
+        }()
         ring(
             name: (userInfo["name"] as? String) ?? "闹钟",
             tone: tone,

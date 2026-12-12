@@ -22,6 +22,7 @@ public class AuthClient: AuthClientProtocol {
     }
     
     public func loginWithApple(identityToken: String, authorizationCode: String?, fullName: String?) -> AnyPublisher<APIResponse<LoginModel>, NetworkError> {
+        // device 字段由 HTZAPI.loginWithApple 统一合并，这里只组业务字段。
         var body: [String: Any] = ["identity_token": identityToken]
         if let authorizationCode, !authorizationCode.isEmpty { body["authorization_code"] = authorizationCode }
         if let fullName, !fullName.isEmpty { body["full_name"] = fullName }

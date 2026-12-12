@@ -22,7 +22,10 @@ public struct AlbumTabView: View {
         WithPerceptionTracking {
             NavigationStack(path: $store.scope(state: \.path, action: \.path)) {
                 VStack(spacing: 0) {
-                    LibrarySearchBar { store.send(.historyTapped) }
+                    LibrarySearchBar(
+                        onSearch: { store.send(.searchTapped) },
+                        onHistory: { store.send(.historyTapped) }
+                    )
                     ScrollView {
                         VStack(alignment: .leading, spacing: 12) {
                             HTZSectionHeader("所有专辑")

@@ -47,7 +47,8 @@ public final class StudyTimeTracker: @unchecked Sendable {
         if isPlaying, wasPlaying, let last = lastTick {
             let delta = current - last
             if delta > 0, delta <= maxGap { add(seconds: delta, albumName: albumName) }
-        } else if isPlaying, let name = Self.normalizedAlbumName(albumName) {
+        } else if isPlaying, let name = Self.normalizedAlbumName(albumName),
+                  !Self.isExcludedFromClassicStudy(name) {
             // 刚开播还没攒够间隔时也记下专辑，避免只听了几秒就切走导致没有名字。
             rememberAlbum(name)
         }
@@ -69,12 +70,19 @@ public final class StudyTimeTracker: @unchecked Sendable {
         return load()
     }
 
-    /// Album names heard today (order preserved, unique), for syncing into 十年持志 `sutraStudy`.
+    /// Album names heard today that count toward 经典学习（助眠专辑已排除；顺序保留、去重）.
     public func albumNames(on day: String? = nil) -> [String] {
         lock.lock()
         defer { lock.unlock() }
         let key = day ?? Self.dayKey(Date())
-        return loadAlbums()[key] ?? []
+        return (loadAlbums()[key] ?? []).filter { !Self.isExcludedFromClassicStudy($0) }
+    }
+
+    /// Per-day play ms that count toward 养气功课 / 十年持志「经典学习」（不含助眠专辑）.
+    public func classicTotals() -> [String: Int] {
+        lock.lock()
+        defer { lock.unlock() }
+        return loadClassic()
     }
 
     /// The most recent `days` days that have data, used for uploads.
@@ -96,8 +104,18 @@ public final class StudyTimeTracker: @unchecked Sendable {
         return "study.playAlbums.\(id)"
     }
 
+    private var classicStorageKey: String? {
+        guard let id = userId(), !id.isEmpty else { return nil }
+        return "study.classicPlayMs.\(id)"
+    }
+
     private func load() -> [String: Int] {
         guard let key = storageKey else { return [:] }
+        return (defaults.dictionary(forKey: key) as? [String: Int]) ?? [:]
+    }
+
+    private func loadClassic() -> [String: Int] {
+        guard let key = classicStorageKey else { return [:] }
         return (defaults.dictionary(forKey: key) as? [String: Int]) ?? [:]
     }
 
@@ -108,17 +126,36 @@ public final class StudyTimeTracker: @unchecked Sendable {
 
     private func add(seconds: TimeInterval, albumName: String?) {
         guard let key = storageKey else { return }
+        // 升级后第一次记账：用当时总时长垫底，避免经典学习分钟突然归零。
+        seedClassicFromTotalsIfNeeded()
         var all = (defaults.dictionary(forKey: key) as? [String: Int]) ?? [:]
         let day = Self.dayKey(Date())
-        all[day, default: 0] += Int((seconds * 1000).rounded())
+        let ms = Int((seconds * 1000).rounded())
+        all[day, default: 0] += ms
         defaults.set(all, forKey: key)
-        if let name = Self.normalizedAlbumName(albumName) {
+        let name = Self.normalizedAlbumName(albumName)
+        // 助眠专辑仍计入首页学习统计，但不进「经典学习」分钟和专辑名。
+        if let name, Self.isExcludedFromClassicStudy(name) {
+            return
+        }
+        if let classicKey = classicStorageKey {
+            var classic = (defaults.dictionary(forKey: classicKey) as? [String: Int]) ?? [:]
+            classic[day, default: 0] += ms
+            defaults.set(classic, forKey: classicKey)
+        }
+        if let name {
             rememberAlbum(name, day: day)
         }
     }
 
+    private func seedClassicFromTotalsIfNeeded() {
+        guard let key = classicStorageKey, defaults.object(forKey: key) == nil else { return }
+        defaults.set(load(), forKey: key)
+    }
+
     private func rememberAlbum(_ name: String, day: String = dayKey(Date())) {
         guard let key = albumsStorageKey else { return }
+        if Self.isExcludedFromClassicStudy(name) { return }
         var all = loadAlbums()
         var names = all[day] ?? []
         if !names.contains(name) {
@@ -132,6 +169,11 @@ public final class StudyTimeTracker: @unchecked Sendable {
         guard let raw else { return nil }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// 「黄庭禅静心助眠养生」及带括号后缀的同名专辑，不算经典学习。
+    static func isExcludedFromClassicStudy(_ albumName: String) -> Bool {
+        albumName.contains("静心助眠养生")
     }
 
     static func dayKey(_ date: Date) -> String {

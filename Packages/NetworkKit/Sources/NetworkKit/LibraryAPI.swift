@@ -15,8 +15,21 @@ public enum LibraryAPI {
 
     /// Albums with covers replaced by short-lived signed URLs, falling back to the public OSS path.
     public static func albumsWithCovers() async throws -> [Album] {
+        let token = AuthManager.shared.token
         let albums = try await loadAlbums()
-        return await withTaskGroup(of: (Int, Album).self) { group in
+        let result = await signedCovers(albums)
+        AlbumsCache.shared.set(result, token: token)
+        return result
+    }
+
+    /// 最近一次成功拉到的书架（同一登录态、30 分钟内）。搜索页等先拿它出结果，再后台刷新；
+    /// 换账号 / 退出登录后 token 变了，不会返回上一个账号的购买状态。
+    public static func cachedAlbums() -> [Album]? {
+        AlbumsCache.shared.get(token: AuthManager.shared.token)
+    }
+
+    private static func signedCovers(_ albums: [Album]) async -> [Album] {
+        await withTaskGroup(of: (Int, Album).self) { group in
             for (index, album) in albums.enumerated() {
                 group.addTask {
                     let cover = await coverURL(sutraId: album.id) ?? MediaTime.ossURL(album.imageUrl)?.absoluteString
@@ -153,9 +166,12 @@ public enum LibraryAPI {
             let sutraTitle = string(row, "sutraTitle", "sutra_title", "sutra_name")
             let title = string(row, "title", "sutra_item_title")
             let time = string(row, "time")
+            // 服务端 `id` 是条目 id：同一集多句歌词命中会重复；行身份必须带上时间/行号，
+            // 否则 SwiftUI ForEach 会把多行画成同一条（看起来像「命中了同一处」）。
             let itemId = string(row, "id")
+            let lineNumber = string(row, "lineNumber", "line_number")
             return SearchHit(
-                id: itemId.isEmpty ? "\(index)-\(sutraTitle)-\(title)-\(time)" : itemId,
+                id: SearchHit.rowID(itemId: itemId, time: time, lineNumber: lineNumber, index: index, sutraTitle: sutraTitle, title: title),
                 itemId: itemId,
                 sutraTitle: sutraTitle,
                 title: title,
@@ -985,6 +1001,32 @@ public enum AppInfo {
 
     public static var build: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1"
+    }
+}
+
+private final class AlbumsCache: @unchecked Sendable {
+    static let shared = AlbumsCache()
+    /// 封面签名约 1 小时有效，缓存不能比它长。
+    private let maxAge: TimeInterval = 30 * 60
+    private let lock = NSLock()
+    private var albums: [Album] = []
+    private var token: String?
+    private var savedAt: Date?
+
+    func get(token: String?) -> [Album]? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let savedAt, token == self.token,
+              Date().timeIntervalSince(savedAt) < maxAge, !albums.isEmpty else { return nil }
+        return albums
+    }
+
+    func set(_ albums: [Album], token: String?) {
+        lock.lock()
+        defer { lock.unlock() }
+        self.albums = albums
+        self.token = token
+        savedAt = Date()
     }
 }
 

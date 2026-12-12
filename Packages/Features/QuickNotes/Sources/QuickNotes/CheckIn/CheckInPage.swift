@@ -10,6 +10,8 @@ struct CheckInPage: View {
 
     @State private var profile: UserProfile?
     @State private var resetsSiteData = false
+    @StateObject private var webBack = WebBackHost()
+    @Environment(\.dismiss) private var dismiss
     @Dependency(\.library) private var library
 
     init(profile: UserProfile? = nil) {
@@ -26,7 +28,8 @@ struct CheckInPage: View {
                     url: WebPage.tenYears,
                     localStorage: Self.storage(unionid: AuthManager.shared.unionid ?? "", profile: profile),
                     resetsSiteData: resetsSiteData,
-                    includesPageChrome: false
+                    includesPageChrome: false,
+                    backBridge: webBack.bridge
                 )
             } else {
                 ProgressView()
@@ -38,7 +41,12 @@ struct CheckInPage: View {
                     }
             }
         }
-        .htzPage("每日打卡")
+        .htzPage("每日打卡", onBack: {
+            Task {
+                if await webBack.bridge.handleBack() { return }
+                dismiss()
+            }
+        })
     }
 
     /// True when a different account (or none) opened the page last time; H5 caches that account's profile.
@@ -58,7 +66,14 @@ struct CheckInPage: View {
             "htz_headimgurl": profile.avatar,
             "htz_city": profile.city,
             "htz_province": profile.province,
-            "htz_gender": profile.sex == 1 ? "1" : (profile.sex == 2 ? "2" : "")
+            "htz_gender": profile.sex == 1 ? "1" : (profile.sex == 2 ? "2" : ""),
+            "htz_font_scale": HTZFontScale.resolve(UserDefaults.standard.string(forKey: "htz_font_scale")).rawValue
         ]
     }
+}
+
+/// Keeps the bridge alive for the page lifetime so the WebView can attach itself.
+@MainActor
+private final class WebBackHost: ObservableObject {
+    let bridge = HTZWebBackBridge()
 }

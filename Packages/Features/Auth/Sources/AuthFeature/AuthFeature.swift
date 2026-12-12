@@ -154,6 +154,7 @@ public struct AuthFeature {
                 return beginSession(state: &state, loginModel: unifiedModel)
 
             case let .bindMobile(.presented(.delegate(.skipped(loginModel)))):
+                // 仅 Apple 允许跳过；微信 allowSkip=false，理论上走不到这里。
                 state.bindMobile = nil
                 return beginSession(state: &state, loginModel: loginModel)
 
@@ -163,10 +164,13 @@ public struct AuthFeature {
                 return .none
 
             case .bindMobile(.dismiss):
-                // 下滑关闭等同跳过，进入主界面；绑定页本身可跳过。
+                // Apple 可跳过时下滑等同跳过；微信强制绑定，关掉就退回登录。
                 if let pending = state.bindMobile {
                     state.bindMobile = nil
-                    return beginSession(state: &state, loginModel: pending.loginModel)
+                    if pending.allowSkip {
+                        return beginSession(state: &state, loginModel: pending.loginModel)
+                    }
+                    AuthManager.shared.logout()
                 }
                 return .none
 
@@ -201,7 +205,7 @@ public struct AuthFeature {
                 state.isLoading = false
                 state.bindMobile = BindMobileAfterLoginFeature.State(
                     loginModel: loginModel,
-                    allowSkip: true
+                    allowSkip: state.loginOrigin == .apple
                 )
                 return .none
                 
@@ -236,7 +240,8 @@ public struct AuthFeature {
                 state.isLoading = false
                 switch pending.continuation {
                 case let .login(loginModel):
-                    return beginSession(state: &state, loginModel: loginModel)
+                    // 撤销注销后仍要走手机号绑定（微信强制、Apple 可跳过）。
+                    return finishAuthLogin(state: &state, loginModel: loginModel)
                 case let .phone(phone):
                     LibraryAPI.completePendingPhoneLogin(phone)
                     state.isLoggedIn = true
@@ -382,35 +387,7 @@ public struct AuthFeature {
                 state.pendingDeletion = PendingDeletion(dueAt: dueAt, continuation: .login(loginModel))
                 return .none
             }
-            // 未绑定手机号：微信 / Apple 都引导绑定（可跳过），绑定后把微信 / Apple / 手机统一成 1 个账号。
-            if (loginModel.mobile ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                guard let unionid = AuthManager.resolveUnionid(
-                    from: loginModel,
-                    appleUserId: AuthManager.shared.appleUserId
-                ) else {
-                    state.isLoading = false
-                    state.errorMessage = "登录信息不完整，请重试"
-                    AuthManager.shared.logout()
-                    return .none
-                }
-                AuthManager.shared.token = loginModel.token
-                AuthManager.shared.unionid = unionid
-                state.isLoading = false
-                // Apple 授权窗刚关时立刻再 sheet，系统常会吞掉；延后一拍再弹。
-                if state.loginOrigin == .apple {
-                    let model = loginModel
-                    return .run { send in
-                        try? await Task.sleep(nanoseconds: 450_000_000)
-                        await send(.presentBindMobile(model))
-                    }
-                }
-                state.bindMobile = BindMobileAfterLoginFeature.State(
-                    loginModel: loginModel,
-                    allowSkip: true
-                )
-                return .none
-            }
-            return beginSession(state: &state, loginModel: loginModel)
+            return finishAuthLogin(state: &state, loginModel: loginModel)
 
         case let .failure(error):
             state.isLoading = false
@@ -419,6 +396,38 @@ public struct AuthFeature {
             AuthManager.shared.logout()
             return .none
         }
+    }
+
+    /// 微信 / Apple 拿到 token 后的共用收尾：未绑手机则弹绑定页（微信不可跳过，Apple 可跳过）。
+    private func finishAuthLogin(state: inout State, loginModel: LoginModel) -> Effect<Action> {
+        if (loginModel.mobile ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            guard let unionid = AuthManager.resolveUnionid(
+                from: loginModel,
+                appleUserId: AuthManager.shared.appleUserId
+            ) else {
+                state.isLoading = false
+                state.errorMessage = "登录信息不完整，请重试"
+                AuthManager.shared.logout()
+                return .none
+            }
+            AuthManager.shared.token = loginModel.token
+            AuthManager.shared.unionid = unionid
+            state.isLoading = false
+            // Apple 授权窗刚关时立刻再 sheet，系统常会吞掉；延后一拍再弹。
+            if state.loginOrigin == .apple {
+                let model = loginModel
+                return .run { send in
+                    try? await Task.sleep(nanoseconds: 450_000_000)
+                    await send(.presentBindMobile(model))
+                }
+            }
+            state.bindMobile = BindMobileAfterLoginFeature.State(
+                loginModel: loginModel,
+                allowSkip: false
+            )
+            return .none
+        }
+        return beginSession(state: &state, loginModel: loginModel)
     }
 
     private func beginSession(state: inout State, loginModel: LoginModel) -> Effect<Action> {

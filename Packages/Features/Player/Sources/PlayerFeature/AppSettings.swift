@@ -1,4 +1,5 @@
 import ComposableArchitecture
+import DesignSystem
 import Foundation
 
 public extension SharedKey where Self == AppStorageKey<Bool>.Default {
@@ -21,6 +22,13 @@ public extension SharedKey where Self == AppStorageKey<Double>.Default {
     }
 }
 
+public extension SharedKey where Self == AppStorageKey<String>.Default {
+    /// 应用内字号三档：`standard` / `large` / `xlarge`（与 H5 `htz_font_scale` 一致）。
+    static var htzFontScale: Self {
+        Self[.appStorage("htz_font_scale"), default: HTZFontScale.standard.rawValue]
+    }
+}
+
 public extension SharedKey where Self == InMemoryKey<Bool>.Default {
     /// A pushed page that owns the bottom edge (e.g. a batch-edit bar) sets this so the app shell
     /// hides the tab bar and the mini player instead of covering that page's controls.
@@ -37,9 +45,16 @@ public enum AppSettings {
         @Shared(.checkInEnabled) var checkIn
         @Shared(.quickNotesEnabled) var quickNotes
         @Shared(.lyricFontSize) var fontSize
+        @Shared(.htzFontScale) var textScale
         $checkIn.withLock { $0 = true }
         $quickNotes.withLock { $0 = true }
         $fontSize.withLock { $0 = 17 }
+        $textScale.withLock { $0 = HTZFontScale.standard.rawValue }
         PlayModeStore.current = .sequential
+    }
+
+    public static var currentFontScale: HTZFontScale {
+        @Shared(.htzFontScale) var raw
+        return HTZFontScale.resolve(raw)
     }
 }

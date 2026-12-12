@@ -59,6 +59,10 @@ public enum CheckInStats {
     }
 
     private static func checkInDates(userId: String, library: LibraryClient) async -> Set<String> {
+        // 与 H5 打卡首页 / 统计页对齐：优先全量 getReportInfoListById；失败再按注册月逐月拉。
+        if let all = await library.checkInAllDates(userId) {
+            return Set(all.compactMap(normalize))
+        }
         let calendar = Calendar.current
         let start = await registerMonth(userId: userId, library: library)
             ?? calendar.date(byAdding: .month, value: -11, to: Date())

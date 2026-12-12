@@ -9,6 +9,8 @@ public struct AlbumDetailView: View {
     @Environment(\.playerStore) private var playerStore
     @State private var showPicker = false
     @State private var showSearch = false
+    /// 挂在专辑详情 @State 上，避免 navigationDestination 随父视图刷新重建时丢掉搜索结果。
+    @State private var searchStore: StoreOf<SearchFeature>?
     @State private var showShare = false
     @Shared(.hidesBottomChrome) private var hidesChrome
 
@@ -48,7 +50,9 @@ public struct AlbumDetailView: View {
             // onAppear fans out items/purchase/favorites/downloads updates.
             .tint(HTZColor.title)
             .navigationDestination(isPresented: $showSearch) {
-                SearchView(albumName: store.album.name)
+                if let searchStore {
+                    SearchView(store: searchStore)
+                }
             }
             .htzToast($store.toast)
             .sheet(isPresented: $showShare) {
@@ -81,7 +85,14 @@ public struct AlbumDetailView: View {
         if store.isSelecting {
             Button("取消") { store.send(.cancelSelecting) }
         } else {
-            Button { showSearch = true } label: {
+            Button {
+                if searchStore == nil {
+                    searchStore = Store(initialState: SearchFeature.State(initialAlbum: store.album.name)) {
+                        SearchFeature()
+                    }
+                }
+                showSearch = true
+            } label: {
                 Image(systemName: "magnifyingglass")
                     .frame(width: 32, height: 44)
                     .contentShape(Rectangle())

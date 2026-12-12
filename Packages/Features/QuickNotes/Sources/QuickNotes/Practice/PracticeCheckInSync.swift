@@ -25,9 +25,9 @@ public enum PracticeCheckInSync {
         )
     }
 
-    /// 早/午/晚 → 「789」；给页面预览和同步状态用。
+    /// 早/午/晚 → 「789」；给页面预览和同步状态用。三餐都未记时显示「未记」。
     public static func debugDietDigits(_ day: PracticeDay) -> String {
-        CheckInPayload.dietDigits(day)
+        CheckInPayload.dietDigits(day) ?? "未记"
     }
 }
 
@@ -116,14 +116,23 @@ extension DependencyValues {
     }
 }
 
+/// 合并同步的进度，养气功课页拿它更新那一行小字。
+public enum CheckInSyncUIStatus: Equatable, Sendable {
+    case syncing
+    case succeeded
+    case failed(String)
+}
+
 /// 宽两秒 +1 / 撤销、养气功课一有变化（善本在 H5，离开善本页时也会补一次），就在后台把今天同步到十年持志。
 ///
 /// - 变化先记成「今天待发」（存在 App Group，小组件那边失败了也会留在这里），再等 1 秒合并多次连点后发；
 /// - 同一时间只发一趟，发的时候又有变化会补一趟；
 /// - 没网或服务器忙发不出去，待发记号留着，下次回到前台再补；
-/// - 开关（系统设置里的「同步到十年持志」）关着、没登录时什么都不发。
+/// - 开关（系统设置里的「同步到十年持志」）关着、没登录时什么都不发；
+/// - 进度用 `statusDidChange` 通知，页面不再自己发请求。
 public actor CheckInSyncCenter {
     public static let shared = CheckInSyncCenter()
+    public static let statusDidChange = Notification.Name("htz.checkInSync.status")
 
     private var pending: Task<Void, Never>?
     private var running = false
@@ -160,6 +169,32 @@ public actor CheckInSyncCenter {
         }
     }
 
+    public nonisolated static func postStatus(_ status: CheckInSyncUIStatus) {
+        var info: [AnyHashable: Any] = [:]
+        switch status {
+        case .syncing:
+            info["kind"] = "syncing"
+        case .succeeded:
+            info["kind"] = "succeeded"
+        case let .failed(message):
+            info["kind"] = "failed"
+            info["message"] = message
+        }
+        NotificationCenter.default.post(name: statusDidChange, object: nil, userInfo: info)
+    }
+
+    public nonisolated static func status(from note: Notification) -> CheckInSyncUIStatus? {
+        switch note.userInfo?["kind"] as? String {
+        case "syncing": return .syncing
+        case "succeeded": return .succeeded
+        case "failed":
+            let message = (note.userInfo?["message"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let message, !message.isEmpty { return .failed(message) }
+            return .failed("请稍后重试")
+        default: return nil
+        }
+    }
+
     private func schedule(after delay: TimeInterval) {
         pending?.cancel()
         pending = Task { [weak self] in
@@ -176,9 +211,13 @@ public actor CheckInSyncCenter {
         }
         running = true
         defer { running = false }
+        Self.postStatus(.syncing)
         repeat {
             again = false
-            guard let account = AuthManager.shared.unionid, !account.isEmpty else { return }
+            guard let account = AuthManager.shared.unionid, !account.isEmpty else {
+                Self.postStatus(.failed("请先登录"))
+                return
+            }
             QuickNotesShared.setAccount(account)
             QuickNotesShared.setCheckInBaseURL(APIHost.checkIn)
             refreshListening(account: account)
@@ -192,9 +231,13 @@ public actor CheckInSyncCenter {
                 #if DEBUG
                 print("[CheckInSyncCenter] sync failed: \(error)")
                 #endif
+                let message = (error as? LocalizedError)?.errorDescription
+                    ?? error.localizedDescription
+                Self.postStatus(.failed(message.isEmpty ? "请稍后重试" : message))
                 return // 待发记号还在，下次回到前台再补。
             }
         } while again
+        Self.postStatus(.succeeded)
     }
 
     /// 今天收听了多久、听了哪些专辑，在发之前补进今天的养气功课，让「经典学习」跟着走。

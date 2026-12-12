@@ -91,9 +91,15 @@ final class PracticeFeatureTests: XCTestCase {
         XCTAssertEqual(saved.zhanFirstMinutes, 30)
         XCTAssertEqual(saved.breakfast, .seven)
         XCTAssertTrue(saved.noSnacks)
+        XCTAssertEqual(saved.touchedMinuteGroups, [.zuo, .zhan])
         XCTAssertEqual(store.state.breakdown.points(for: .zuo), 15, accuracy: 0.01)
         XCTAssertEqual(store.state.breakdown.points(for: .zhan), 6, accuracy: 0.01)
         XCTAssertEqual(store.state.breakdown.points(for: .diet), 4, accuracy: 0.01)
+
+        // 清成 0 仍算动过，同步才能把十年持志里的旧值盖掉。
+        await store.send(.minutesChanged(.zhanFirst, 0))
+        XCTAssertEqual(practice.all().first?.zhanFirstMinutes, 0)
+        XCTAssertTrue(practice.all().first?.hasTouched(.zhan) == true)
     }
 
     func testMinutesNeverGoNegative() async {
@@ -102,6 +108,7 @@ final class PracticeFeatureTests: XCTestCase {
         await store.receive(\.loaded)
         await store.send(.minutesChanged(.move, -5))
         XCTAssertEqual(store.state.day.moveMinutes, 0)
+        XCTAssertTrue(store.state.day.hasTouched(.move))
     }
 
     func testTodayLoadsWhatWasSavedEarlier() async {
@@ -273,7 +280,7 @@ final class PracticeFeatureTests: XCTestCase {
             context: .init(templateId: "1", titles: ["七分饱"], existing: ["value1": "保留"]),
             now: date(11, 20, 0)
         )
-        XCTAssertEqual(unset["value1"], "0", "三餐都未记时写 0")
+        XCTAssertEqual(unset["value1"], "保留", "三餐都未记：保留十年持志已有值")
     }
 
     func testCheckInPayloadKeepsEveryExistingFieldTheBackendWouldOverwrite() {
@@ -292,8 +299,8 @@ final class PracticeFeatureTests: XCTestCase {
         XCTAssertEqual(fields["value2"], "旧站桩", "模板外的旧值不能被清空")
     }
 
-    /// 开关在系统设置里：页面只在开着时才随编辑同步，关着什么都不发；目标（反省总结）一边写一边存。
-    func testEditsSyncOnlyWhileTheSettingsSwitchIsOn() async {
+    /// 页面只存盘，发十年持志交给 CheckInSyncCenter；进度靠 status 通知回写，不再自己发请求。
+    func testEditsSaveAndSyncStatusComesFromTheCenter() async {
         let syncCount = LockIsolated(0)
         let enabled = LockIsolated(false)
         let practice = PracticeStoreClient.testValue
@@ -312,31 +319,54 @@ final class PracticeFeatureTests: XCTestCase {
         }
         store.exhaustivity = .off
 
-        // 开关没开：改什么都不同步
         await store.send(.onAppear)
         await store.receive(\.loaded)
         XCTAssertFalse(store.state.isAutoSyncEnabled)
         await store.send(.minutesChanged(.zhanFirst, 30))
-        XCTAssertEqual(syncCount.value, 0)
+        XCTAssertEqual(practice.all().first?.zhanFirstMinutes, 30)
+        XCTAssertEqual(syncCount.value, 0, "页面不再自己发十年持志")
 
-        // 在系统设置里打开后，再进页面：修改立即同步
         enabled.setValue(true)
         await store.send(.onAppear)
         await store.receive(\.loaded)
         XCTAssertTrue(store.state.isAutoSyncEnabled)
         await store.send(.minutesChanged(.zhanSecond, 30))
-        await store.receive(\.syncCheckInSucceeded)
-        XCTAssertEqual(syncCount.value, 1)
-        XCTAssertTrue(
-            store.state.syncStatusText?.hasPrefix("已同步到十年持志") == true,
-            "got \(String(describing: store.state.syncStatusText))"
-        )
+        XCTAssertEqual(practice.all().first?.zhanSecondMinutes, 30)
+        XCTAssertEqual(syncCount.value, 0, "开着也不走页面请求，交给 CheckInSyncCenter")
 
-        // 目标一边写一边存，限 15 个字，不在每个字上都发一次
+        await store.send(.syncStatusChanged(.syncing))
+        XCTAssertEqual(store.state.syncStatusText, "正在同步到每日打卡…")
+        await store.send(.syncStatusChanged(.succeeded))
+        XCTAssertEqual(store.state.syncStatusText, "已同步到每日打卡")
+        await store.send(.syncStatusChanged(.failed("网络不好")))
+        XCTAssertEqual(store.state.syncStatusText, "同步失败：网络不好")
+
+        // 每日反省一边写一边存，限 15 个字
         await store.send(.reflectionChanged("今天少说一句多听一句，心里慢下来再回应对方"))
         XCTAssertEqual(store.state.day.reflection?.count, PracticeDay.reflectionLimit)
         XCTAssertEqual(practice.all().first?.reflection?.count, PracticeDay.reflectionLimit)
-        XCTAssertEqual(syncCount.value, 1)
+        XCTAssertEqual(syncCount.value, 0)
+    }
+
+    func testSyncStatusIsIgnoredWhenTheSwitchIsOff() async {
+        let store = TestStore(initialState: PracticeFeature.State()) {
+            PracticeFeature()
+        } withDependencies: {
+            $0.practiceStore = .testValue
+            $0.waitStore = .testValue
+            $0.listenTime = ListenTimeClient(todayMinutes: { nil })
+            $0.date.now = date(11)
+            $0.practiceCheckIn = PracticeCheckInClient(
+                isAutoSyncEnabled: { false },
+                setAutoSyncEnabled: { _ in },
+                sync: { _, _, _, _ in }
+            )
+        }
+        store.exhaustivity = .off
+        await store.send(.onAppear)
+        await store.receive(\.loaded)
+        await store.send(.syncStatusChanged(.succeeded))
+        XCTAssertNil(store.state.syncStatusText)
     }
 
     // MARK: hub

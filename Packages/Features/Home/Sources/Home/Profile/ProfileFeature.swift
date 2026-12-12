@@ -219,16 +219,16 @@ public struct ProfileView: View {
                 Avatar(url: store.profile.avatar, size: 70)
                 VStack(alignment: .leading, spacing: 6) {
                     Text(store.profile.nickname.isEmpty ? "未设置昵称" : store.profile.nickname)
-                        .font(.system(size: 18, weight: .medium))
+                        .htzFont(18, weight: .medium)
                         .foregroundColor(HTZColor.title)
                     Text(store.profile.signature.isEmpty ? "签名" : store.profile.signature)
-                        .font(.system(size: 14))
+                        .htzFont(14)
                         .foregroundColor(HTZColor.hint)
                         .lineLimit(1)
                 }
                 Spacer()
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 13))
+                    .htzFont(13)
                     .foregroundColor(HTZColor.hint)
             }
             .padding(.horizontal, 20)
@@ -242,12 +242,13 @@ public struct ProfileView: View {
     /// 学习概览: the three numbers a student looks for first, taken from the same study record as the home page.
     private var studyStrip: some View {
         let total = store.study.totalParts
+        let month = store.study.monthParts
         return HStack(spacing: 0) {
             StatNumber(value: total.0, unit: total.1, caption: "累计学习", tint: HTZColor.statsAccent)
             Rectangle().fill(HTZColor.divider).frame(width: 0.5, height: 34)
             StatNumber(value: "\(store.study.completedLessons)", unit: "课", caption: "完成课程", tint: HTZColor.title)
             Rectangle().fill(HTZColor.divider).frame(width: 0.5, height: 34)
-            StatNumber(value: store.study.monthText, unit: "", caption: "本月学习", tint: HTZColor.title)
+            StatNumber(value: month.0, unit: month.1, caption: "本月学习", tint: HTZColor.title)
         }
         .padding(.vertical, 18)
         .background(HTZColor.card)
@@ -257,10 +258,10 @@ public struct ProfileView: View {
     private var footer: some View {
         VStack(spacing: 6) {
             Text("黄庭书院")
-                .font(.system(size: 14, weight: .medium))
+                .htzFont(14, weight: .medium)
                 .foregroundColor(HTZColor.secondary)
             Text("回归内心 · 版本 \(AppInfo.version)")
-                .font(.system(size: 12))
+                .htzFont(12)
                 .foregroundColor(HTZColor.hint)
         }
         .frame(maxWidth: .infinity)

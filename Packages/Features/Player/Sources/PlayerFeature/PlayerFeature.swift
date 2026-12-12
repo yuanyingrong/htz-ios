@@ -126,7 +126,20 @@ public struct PlayerFeature {
                 state.index = min(max(0, startIndex), max(tracks.count - 1, 0))
                 state.showToast(nil)
                 state.lyricLines = []
-                state.resumeSeek = startPosition > 1 ? startPosition : nil
+                // 清掉上一集的进度，避免换歌瞬间进度条还停在旧位置（甚至假终点）。
+                state.currentTime = 0
+                state.duration = 0
+                state.didFinish = false
+                let cue: Double = {
+                    if startPosition > 1 { return startPosition }
+                    if state.queue.indices.contains(state.index),
+                       let trackCue = state.queue[state.index].cueSeconds,
+                       trackCue > 1 {
+                        return trackCue
+                    }
+                    return 0
+                }()
+                state.resumeSeek = cue > 1 ? cue : nil
                 state.isFavorite = false
                 state.favoriteServerId = nil
                 guard state.queue.indices.contains(state.index) else { return .none }
@@ -138,20 +151,46 @@ public struct PlayerFeature {
                     // Record the lesson in the listen history as soon as it starts (like Android), not only on pause.
                     .run { _ in
                         trackResolver.rememberTrack(startTrack)
-                        await trackResolver.reportHistory(itemId, max(0, Int(startPosition)))
+                        await trackResolver.reportHistory(itemId, max(0, Int(cue)))
                     },
                     .send(.refreshFavoriteStatus)
                 )
 
             case let .playRequested(tracks, startIndex, present, startPosition):
+                // 搜索歌词命中会带 startPosition：必须换队列并 seek，不能走「同集续播」短路。
+                let cue: Double = {
+                    if startPosition > 1 { return startPosition }
+                    guard tracks.indices.contains(startIndex) else { return 0 }
+                    return tracks[startIndex].cueSeconds ?? 0
+                }()
+                let wantsCue = cue > 1
+                let sameItem = tracks.indices.contains(startIndex)
+                    && state.currentItem?.id == tracks[startIndex].id
+                    && state.queue.contains(where: { $0.id == tracks[startIndex].id })
+                    && !state.didFinish
+                // 同一集已在播（或暂停）：只跳到新命中点，不要 replaceCurrentItem。
+                // 否则会先从头起播；同 URL 换条目时定位还可能丢，表现为「又从开头播」。
+                if sameItem, wantsCue {
+                    state.queue = tracks
+                    HTZImageCache.prefetch(tracks.compactMap(\.imageUrl))
+                    state.isQueueDescending = false
+                    state.index = startIndex
+                    state.resumeSeek = nil
+                    state.didFinish = false
+                    state.currentTime = cue
+                    let shouldResume = !state.isPlaying
+                    return .merge(
+                        .run { [playerClient] _ in
+                            await playerClient.seek(cue)
+                            if shouldResume { await playerClient.resume() }
+                        },
+                        present ? .send(.openFullPlayer) : .none
+                    )
+                }
                 // Picking the episode that is already loaded anywhere in the app opens the player and,
                 // if it was paused, continues it from where it stopped. It never restarts, re-seeks
                 // or replaces the queue, and a playing episode is left untouched.
-                if tracks.indices.contains(startIndex),
-                   let current = state.currentItem,
-                   current.id == tracks[startIndex].id,
-                   state.queue.contains(where: { $0.id == current.id }),
-                   !state.didFinish {
+                if sameItem, !wantsCue {
                     return .merge(
                         state.isPlaying ? .none : .send(.playButtonTapped),
                         present ? .send(.openFullPlayer) : .none
@@ -273,6 +312,10 @@ public struct PlayerFeature {
                 }
                 // A saved position within the last 15s is a leftover of a cut-off stream (Android does the same):
                 // start that episode over instead of resuming at its very end.
+                // 引擎已经从目标位置起播（时间 > 1.5 秒）：兜底不再需要，免得之后拖到开头又被拉回。
+                if state.resumeSeek != nil, newState.currentTime >= 1.5 {
+                    state.resumeSeek = nil
+                }
                 if let seek = state.resumeSeek, newState.duration > seek, newState.currentTime < 1.5 {
                     state.resumeSeek = nil
                     if newState.duration - seek > 15 {
@@ -335,8 +378,12 @@ public struct PlayerFeature {
                 let item = playerItem(state.queue[index])
                 state.currentItem = item
                 state.isPlaying = true
+                let cue = state.resumeSeek
                 return .merge(
-                    .run { _ in await playerClient.play(item) },
+                    .run { _ in
+                        // 搜索歌词定位：引擎在定位完成后才出声，不会先从头播一小段（resumeSeek 仍作兜底）。
+                        await playerClient.play(item, startingAt: cue ?? 0)
+                    },
                     loadLyrics(for: state.queue[index], kind: state.lyricKind),
                     .send(.refreshFavoriteStatus)
                 )
@@ -718,17 +765,18 @@ public struct PlayerFeature {
         state.didFinish = false
         state.isPlaying = true
         state.lyricLines = []
-        state.resumeSeek = nil
+        let nextTrack = state.queue[index]
+        let cue = nextTrack.cueSeconds ?? 0
+        state.resumeSeek = cue > 1 ? cue : nil
         state.isFavorite = false
         state.favoriteServerId = nil
-        state.currentItem = playerItem(state.queue[index])
-        let nextTrack = state.queue[index]
+        state.currentItem = playerItem(nextTrack)
         let nextId = nextTrack.id
         return .merge(
             .run { _ in
                 trackResolver.rememberTrack(nextTrack)
                 await trackResolver.reportHistory(previousId, position)
-                await trackResolver.reportHistory(nextId, 0)
+                await trackResolver.reportHistory(nextId, max(0, Int(cue)))
             },
             .run { _ in await trackResolver.markPlayed(nextId) },
             playCurrent(state: &state, revertTo: revertTo),
@@ -740,6 +788,7 @@ public struct PlayerFeature {
         guard state.queue.indices.contains(state.index) else { return .none }
         let track = state.queue[state.index]
         let index = state.index
+        let cue = state.resumeSeek
         if let local = trackResolver.localFile(track.id) {
             var localTrack = track
             localTrack.audioURL = local
@@ -750,7 +799,9 @@ public struct PlayerFeature {
             state.currentItem = item
             state.isPlaying = true
             return .merge(
-                .run { _ in await playerClient.play(item) },
+                .run { _ in
+                    await playerClient.play(item, startingAt: cue ?? 0)
+                },
                 loadLyrics(for: localTrack, kind: state.lyricKind)
             )
         }
@@ -761,7 +812,9 @@ public struct PlayerFeature {
             state.currentItem = item
             state.isPlaying = true
             return .merge(
-                .run { _ in await playerClient.play(item) },
+                .run { _ in
+                    await playerClient.play(item, startingAt: cue ?? 0)
+                },
                 loadLyrics(for: track, kind: state.lyricKind)
             )
         }

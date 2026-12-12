@@ -51,6 +51,39 @@ final class AlarmFeatureTests: XCTestCase {
         XCTAssertEqual(store.state.editor?.isNew, true)
     }
 
+    func testNewAlarmDefaultsToOneTimeOfDay() async {
+        let (store, _) = store()
+        await store.send(.onAppear)
+        await store.receive(\.loaded)
+        await store.send(.addTapped)
+        let alarm = store.state.editor?.alarm
+        XCTAssertEqual(alarm?.mode, .once)
+        XCTAssertEqual(alarm?.windows.count, 1)
+        XCTAssertEqual(alarm?.dailyMinutes, [9 * 60])
+        XCTAssertEqual(store.state.editor?.canSave, true)
+    }
+
+    func testPresetsOpenAValidPrefilledEditor() async {
+        let (store, _) = store()
+        await store.send(.onAppear)
+        await store.receive(\.loaded)
+        for preset in AlarmPreset.allCases {
+            XCTAssertTrue(preset.makeAlarm().isValid, preset.title)
+            await store.send(.presetTapped(preset))
+            XCTAssertEqual(store.state.editor?.alarm.name, preset.title)
+            XCTAssertEqual(store.state.editor?.isNew, true)
+        }
+    }
+
+    func testPresetRespectsTheAlarmLimit() async {
+        let (store, _) = store(seeding: (1...9).map { alarm($0) })
+        await store.send(.onAppear)
+        await store.receive(\.loaded)
+        await store.send(.presetTapped(.hourly))
+        XCTAssertNil(store.state.editor)
+        XCTAssertEqual(store.state.toast, "最多 9 个闹铃")
+    }
+
     func testSavingANewAlarmAddsItAndReschedules() async {
         let (store, seeded) = store()
         await store.send(.onAppear)
@@ -136,6 +169,24 @@ final class AlarmFeatureTests: XCTestCase {
             XCTAssertEqual(store.state.alarm.intervalMinutes, minutes)
             XCTAssertTrue(store.state.alarm.isValid)
         }
+    }
+
+    func testModeSwitchCollapsesWindowsAndClearsTone() async {
+        let store = editor()
+        let id = store.state.alarm.windows[0].id
+        await store.send(.windowStartChanged(id, 9 * 60))
+        await store.send(.windowEndChanged(id, 12 * 60))
+        await store.send(.modeSelected(.once))
+        XCTAssertEqual(store.state.alarm.mode, .once)
+        XCTAssertEqual(store.state.alarm.windows[0].startMinutes, 9 * 60)
+        XCTAssertEqual(store.state.alarm.windows[0].endMinutes, 9 * 60)
+        await store.send(.toneSelected(nil))
+        XCTAssertNil(store.state.alarm.tone)
+        XCTAssertTrue(store.state.canSave)
+        await store.send(.modeSelected(.interval))
+        XCTAssertEqual(store.state.alarm.mode, .interval)
+        XCTAssertEqual(store.state.alarm.windows[0].startMinutes, 9 * 60)
+        XCTAssertEqual(store.state.alarm.windows[0].endMinutes, 10 * 60)
     }
 
     func testSavedAlarmsRoundTripThroughTheStore() {

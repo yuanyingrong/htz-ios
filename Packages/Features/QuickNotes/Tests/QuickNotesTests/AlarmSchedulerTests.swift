@@ -137,8 +137,43 @@ final class AlarmSchedulerTests: XCTestCase {
         XCTAssertEqual(a.weekdaysText, "周一、二、三、四、五")
         XCTAssertEqual(a.windowsText, "09:00–11:00、14:00")
         XCTAssertEqual(a.intervalText, "每 2 小时")
+        XCTAssertEqual(a.modeText, "每 2 小时")
         XCTAssertEqual(alarm(interval: 5).intervalText, "每 5 分钟")
         XCTAssertEqual(alarm().weekdaysText, "每天")
+        XCTAssertEqual(alarm().toneText, "钟声")
+    }
+
+    func testOnceModeRingsOnlyAtChosenTimes() {
+        var a = alarm(interval: 5, windows: [(9 * 60, 18 * 60), (20 * 60, 21 * 60)])
+        a.mode = .once
+        // 只响一次：只用每个窗口的开始时刻，忽略间隔和结束。
+        XCTAssertEqual(a.dailyMinutes, [9 * 60, 20 * 60])
+        XCTAssertEqual(a.windowsText, "09:00、20:00")
+        XCTAssertEqual(a.modeText, "只响一次")
+        XCTAssertTrue(a.isValid)
+        let fires = AlarmScheduler.fires(for: a, after: date(11, 0), limit: 3, calendar: calendar)
+        XCTAssertEqual(fires, [date(11, 9), date(11, 20), date(12, 9)])
+    }
+
+    func testOptionalToneRoundTripAndSilentNotification() throws {
+        var a = alarm()
+        a.tone = nil
+        a.audio = AlarmAudio(albumId: "alb-1", albumTitle: "专辑", itemId: "ep-1", itemTitle: "第 1 讲")
+        let data = try JSONEncoder().encode(a)
+        let decoded = try JSONDecoder().decode(Alarm.self, from: data)
+        XCTAssertNil(decoded.tone)
+        XCTAssertEqual(decoded.toneText, "不响铃")
+
+        // 旧数据没有 tone 键时仍按钟声。
+        let legacy = #"{"id":"00000000-0000-0000-0000-000000000001","name":"旧","isOn":true,"vibrates":true,"volume":0.6,"intervalMinutes":60,"windows":[{"id":"00000000-0000-0000-0000-000000000002","startMinutes":540,"endMinutes":600}],"weekdays":[1,2,3,4,5,6,7],"ringSeconds":2}"#
+        let old = try JSONDecoder().decode(Alarm.self, from: Data(legacy.utf8))
+        XCTAssertEqual(old.tone, .bell)
+        XCTAssertEqual(old.mode, .interval)
+
+        let req = AlarmNotifier.makeRequest(for: AlarmScheduler.Fire(alarm: a, date: Date()))
+        XCTAssertNil(req.content.sound)
+        XCTAssertEqual(req.content.userInfo["tone"] as? String, "")
+        XCTAssertEqual(AlarmRinger.audio(from: req.content.userInfo)?.itemTitle, "第 1 讲")
     }
 
     func testAlarmAudioRoundTripAndNotificationPayload() throws {

@@ -287,19 +287,19 @@ public struct QuickNotesView: View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 6) {
                 Text("日课")
-                    .font(.system(size: 24, weight: .semibold))
+                    .htzFont(24, weight: .semibold)
                     .foregroundColor(HTZColor.navTitle)
                 Text("每天的小功课，想起来就做一点。")
-                    .font(.system(size: 13))
+                    .htzFont(13)
                     .foregroundColor(HTZColor.hint)
                 Text(privacyNote)
-                    .font(.system(size: 12))
+                    .htzFont(12)
                     .foregroundColor(HTZColor.hint)
             }
             Spacer()
             Button { store.send(.customizeTapped) } label: {
                 Text("编辑")
-                    .font(.system(size: 14))
+                    .htzFont(14)
                     .foregroundColor(HTZColor.statsAccent)
                     .padding(.horizontal, 14)
                     .frame(height: 30)
@@ -328,7 +328,7 @@ public struct QuickNotesView: View {
         if items.isEmpty {
             VStack(spacing: 10) {
                 Text("日课里的项目都藏起来了")
-                    .font(.system(size: 15))
+                    .htzFont(15)
                     .foregroundColor(HTZColor.secondary)
                 Button("去打开") { store.send(.customizeTapped) }
                     .buttonStyle(HTZPillButtonStyle())
@@ -418,21 +418,21 @@ private struct ToolCard: View {
         Button(action: action) {
             HStack(spacing: 14) {
                 Image(systemName: icon)
-                    .font(.system(size: 20, weight: .medium))
+                    .htzFont(20, weight: .medium)
                     .foregroundColor(tint)
                     .frame(width: 44, height: 44)
                     .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: HTZRadius.md, style: .continuous))
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title)
-                        .font(.system(size: 16, weight: .medium))
+                        .htzFont(16, weight: .medium)
                         .foregroundColor(HTZColor.title)
                     Text(hint)
-                        .font(.system(size: 12))
+                        .htzFont(12)
                         .foregroundColor(HTZColor.hint)
                 }
                 Spacer(minLength: 8)
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 12))
+                    .htzFont(12)
                     .foregroundColor(HTZColor.stroke)
             }
             .padding(.horizontal, 16)
@@ -477,31 +477,31 @@ private struct RecordCard: View {
         Button(action: action) {
             HStack(spacing: 14) {
                 Image(systemName: icon)
-                    .font(.system(size: 20, weight: .medium))
+                    .htzFont(20, weight: .medium)
                     .foregroundColor(tint)
                     .frame(width: 44, height: 44)
                     .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: HTZRadius.md, style: .continuous))
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title)
-                        .font(.system(size: 16, weight: .medium))
+                        .htzFont(16, weight: .medium)
                         .foregroundColor(HTZColor.title)
                     Text(hint)
-                        .font(.system(size: 12))
+                        .htzFont(12)
                         .foregroundColor(HTZColor.hint)
                 }
                 Spacer(minLength: 8)
                 VStack(alignment: .trailing, spacing: 2) {
                     HStack(alignment: .firstTextBaseline, spacing: 2) {
                         Text("\(stats.today)")
-                            .font(.system(size: 26, weight: .light))
+                            .htzFont(26, weight: .light)
                             .foregroundColor(HTZColor.navTitle)
                             .monospacedDigit()
                         Text(goal.map { "/ \($0) \(unit)" } ?? unit)
-                            .font(.system(size: 11))
+                            .htzFont(11)
                             .foregroundColor(HTZColor.hint)
                     }
                     Text(caption ?? "今日 · 累计 \(stats.total)")
-                        .font(.system(size: 11))
+                        .htzFont(11)
                         .foregroundColor(HTZColor.hint)
                         .monospacedDigit()
                     if let goal {
@@ -511,7 +511,7 @@ private struct RecordCard: View {
                     }
                 }
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 12))
+                    .htzFont(12)
                     .foregroundColor(HTZColor.stroke)
             }
             .padding(.horizontal, 16)
@@ -532,13 +532,13 @@ private struct CheckInCard: View {
         VStack(spacing: 14) {
             HStack {
                 Image(systemName: "calendar")
-                    .font(.system(size: 16, weight: .medium))
+                    .htzFont(16, weight: .medium)
                     .foregroundColor(HTZColor.statsAccent)
                 Text("每日打卡")
-                    .font(.system(size: 16, weight: .medium))
+                    .htzFont(16, weight: .medium)
                     .foregroundColor(HTZColor.title)
                 Text("公开")
-                    .font(.system(size: 10))
+                    .htzFont(10)
                     .foregroundColor(HTZColor.hint)
                     .padding(.horizontal, 6)
                     .frame(height: 16)
@@ -546,14 +546,14 @@ private struct CheckInCard: View {
                 Spacer()
                 if summary.checkedInToday {
                     Label("今日已打卡", systemImage: "checkmark.circle.fill")
-                        .font(.system(size: 12))
+                        .htzFont(12)
                         .foregroundColor(HTZColor.statsAccent)
                 } else {
                     HStack(spacing: 2) {
                         Text("去打卡")
-                        Image(systemName: "chevron.right").font(.system(size: 10))
+                        Image(systemName: "chevron.right").htzFont(10)
                     }
-                    .font(.system(size: 13))
+                    .htzFont(13)
                     .foregroundColor(HTZColor.statsAccent)
                 }
             }
@@ -571,7 +571,7 @@ private struct CheckInCard: View {
                             .fill(day.checked ? HTZColor.statsAccent : HTZColor.statsTrack)
                             .frame(width: 10, height: 10)
                         Text(day.label)
-                            .font(.system(size: 11))
+                            .htzFont(11)
                             .foregroundColor(HTZColor.hint)
                     }
                     .frame(maxWidth: .infinity)
@@ -589,15 +589,15 @@ private struct CheckInCard: View {
         VStack(spacing: 4) {
             HStack(alignment: .firstTextBaseline, spacing: 2) {
                 Text("\(value)")
-                    .font(.system(size: 26, weight: .light))
+                    .htzFont(26, weight: .light)
                     .foregroundColor(highlight ? HTZColor.statsAccent : HTZColor.navTitle)
                     .monospacedDigit()
                 Text("天")
-                    .font(.system(size: 11))
+                    .htzFont(11)
                     .foregroundColor(HTZColor.hint)
             }
             Text(caption)
-                .font(.system(size: 12))
+                .htzFont(12)
                 .foregroundColor(HTZColor.hint)
         }
         .frame(maxWidth: .infinity)

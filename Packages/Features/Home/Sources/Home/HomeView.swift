@@ -19,7 +19,10 @@ public struct HomeView: View {
         WithPerceptionTracking {
             NavigationStack(path: $store.scope(state: \.path, action: \.path)) {
                 VStack(spacing: 0) {
-                    LibrarySearchBar { store.send(.historyMoreTapped) }
+                    LibrarySearchBar(
+                        onSearch: { store.send(.searchTapped) },
+                        onHistory: { store.send(.historyMoreTapped) }
+                    )
                     ScrollView {
                         VStack(alignment: .leading, spacing: 10) {
                             recommendations
@@ -266,13 +269,12 @@ public struct HomeView: View {
 
 /// Search entry shared by the Home and Album tabs: grey search field + the calendar button that opens the listening history.
 struct LibrarySearchBar: View {
+    var onSearch: () -> Void
     var onHistory: () -> Void
 
     var body: some View {
         HStack(spacing: 20) {
-            NavigationLink {
-                SearchView()
-            } label: {
+            Button(action: onSearch) {
                 HStack(spacing: 15) {
                     Image(systemName: "magnifyingglass")
                         .htzFont(14, weight: .semibold)
@@ -353,6 +355,8 @@ struct LibraryDestination: View {
             AlbumDetailView(store: store)
         case let .history(store):
             HistoryView(store: store)
+        case let .search(store):
+            SearchView(store: store)
         }
     }
 }

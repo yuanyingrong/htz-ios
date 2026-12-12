@@ -125,7 +125,8 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
             // 日课 does not know about the player: tell it how long the student listened today.
             $0.listenTime = ListenTimeClient(
                 todayMinutes: {
-                    (StudyTimeTracker.shared.totals()[NoteCalendar.dayKey(Date())] ?? 0) / 60_000
+                    // 经典学习不计助眠专辑；首页学习统计仍用 totals()。
+                    (StudyTimeTracker.shared.classicTotals()[NoteCalendar.dayKey(Date())] ?? 0) / 60_000
                 },
                 todayAlbumNames: {
                     StudyTimeTracker.shared.albumNames()

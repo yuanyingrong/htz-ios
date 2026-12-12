@@ -55,6 +55,7 @@ struct RootView: View {
     @Shared(.hidesBottomChrome) private var hidesChrome
     @Shared(.quickNotesEnabled) private var quickNotesEnabled
     @Shared(.checkInEnabled) private var checkInEnabled
+    @Shared(.htzFontScale) private var fontScaleRaw
 
     private static let quickNotesTab = 3
 
@@ -166,6 +167,7 @@ struct RootView: View {
             #endif
             // Light-only app; blocks system Dark Mode from flashing white back chevrons.
             .preferredColorScheme(.light)
+            .environment(\.htzFontScale, HTZFontScale.resolve(fontScaleRaw))
             // 善本 / 养气功课小组件点一下，用 htznext://quicknotes/… 打开对应的页面。
             .onOpenURL { openQuickNotesLink($0) }
             // The 宽两秒 widget cannot read the Keychain, so tell it who is signed in.

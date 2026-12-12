@@ -53,11 +53,24 @@ final class CheckInTests: XCTestCase {
         let storage = CheckInPage.storage(unionid: "u1", profile: profile)
         XCTAssertEqual(storage["unionid"], "u1")
         XCTAssertEqual(storage["htz_gender"], "2")
+        XCTAssertEqual(storage["htz_font_scale"], HTZFontScale.resolve(UserDefaults.standard.string(forKey: "htz_font_scale")).rawValue)
         XCTAssertTrue(CheckInPage.storage(unionid: "", profile: profile).isEmpty)
 
         let script = try XCTUnwrap(HTZWebView.storageScript(["unionid": "u1", "htz_nickname": "张'三"]))
         XCTAssertTrue(script.contains(#"localStorage.setItem("unionid", JSON.stringify("u1"));"#))
         XCTAssertTrue(script.contains(#"JSON.stringify("张'三")"#))
+    }
+
+    func testLoadPrefersFullCheckInListOverMonthly() async {
+        var library = LibraryClient()
+        library.checkInStartMonth = { _ in "2020-01" }
+        library.checkInDates = { _, _ in
+            XCTFail("monthly fallback should not run")
+            return []
+        }
+        library.checkInAllDates = { _ in ["2026-01-01", "2025-06-15", "2024-12-01"] }
+        let summary = await CheckInStats.load(unionid: "u1", library: library)
+        XCTAssertEqual(summary.totalDays, 3)
     }
 
     func testTurningOnCheckInLoadsItOnce() async {
@@ -66,6 +79,7 @@ final class CheckInTests: XCTestCase {
         } withDependencies: {
             $0.library.checkInStartMonth = { _ in nil }
             $0.library.checkInDates = { _, _ in [] }
+            $0.library.checkInAllDates = { _ in [] }
         }
         store.exhaustivity = .off
         await store.send(.flagsChanged(notes: true, checkIn: true))

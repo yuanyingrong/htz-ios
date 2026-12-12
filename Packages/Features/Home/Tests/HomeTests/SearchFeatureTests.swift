@@ -1,12 +1,13 @@
 import XCTest
 import ComposableArchitecture
 import NetworkKit
+import PlayerFeature
 @testable import Home
 
 @MainActor
 final class SearchFeatureTests: XCTestCase {
-    private func hit(_ album: String, _ title: String, id: String? = nil) -> SearchHit {
-        SearchHit(id: id ?? "\(album)-\(title)", sutraTitle: album, title: title, time: "00:10", content: "内容", lrcType: "explanation")
+    private func hit(_ album: String, _ title: String, id: String? = nil, time: String = "00:10") -> SearchHit {
+        SearchHit(id: id ?? "\(album)-\(title)", sutraTitle: album, title: title, time: time, content: "内容", lrcType: "explanation")
     }
 
     // MARK: Highlight
@@ -111,10 +112,16 @@ final class SearchFeatureTests: XCTestCase {
         XCTAssertEqual(store.state.keyword, "金刚")
         XCTAssertEqual(store.state.hits.count, 1)
         XCTAssertFalse(store.state.hasMore)
-        XCTAssertEqual(calls.value.first, [0, 20])
-        // Background album-hit scan should list A without needing to scroll the result list.
+        XCTAssertTrue(calls.value.allSatisfy { $0[1] == SearchFeature.pageSize }, "搜索本身不再顺带翻命中专辑（100 条一页的扫描）")
+        XCTAssertTrue(store.state.albumHitNames.isEmpty)
+        XCTAssertFalse(store.state.albumHitsLoading)
+
+        // 打开筛选弹窗才统计命中专辑。
+        await store.send(.filterOpened)
+        await store.skipReceivedActions()
         XCTAssertEqual(store.state.albumHitNames, ["A"])
         XCTAssertFalse(store.state.albumHitsLoading)
+        XCTAssertTrue(calls.value.contains([0, SearchFeature.albumHitsPageSize]))
 
         await store.send(.binding(.set(\.query, "金")))
         XCTAssertEqual(store.state.keyword, "")
@@ -197,6 +204,10 @@ final class SearchFeatureTests: XCTestCase {
 
         await store.send(.submit)
         await store.skipReceivedActions()
+        XCTAssertTrue(store.state.albumHitNames.isEmpty, "没打开筛选前不扫")
+
+        await store.send(.filterOpened)
+        await store.skipReceivedActions()
 
         XCTAssertEqual(store.state.albumHitNames, ["A", "B", "C"])
         XCTAssertEqual(store.state.filterOptions, ["A", "B", "C"])
@@ -229,20 +240,22 @@ final class SearchFeatureTests: XCTestCase {
 
     func testAlbumFilterSortsHitsByLessonAscending() {
         let hits = [
-            hit("开悟的距离", "第三集", id: "3"),
-            hit("开悟的距离", "第一集", id: "1"),
-            hit("开悟的距离", "第二集", id: "2"),
-            hit("开悟的距离", "未知", id: "x"),
+            hit("开悟的距离", "第三集", id: "3", time: "01:00"),
+            hit("开悟的距离", "第一集", id: "1b", time: "02:00"),
+            hit("开悟的距离", "第一集", id: "1a", time: "00:30"),
+            hit("开悟的距离", "第二集", id: "2", time: "00:10"),
+            hit("开悟的距离", "未知", id: "x", time: "00:05"),
         ]
         let lessons = ["第一集": 1, "第二集": 2, "第三集": 3]
         XCTAssertEqual(
             SearchFeature.sortByLessonAscending(hits, lessons: lessons).map(\.id),
-            ["1", "2", "3", "x"]
+            ["1a", "1b", "2", "3", "x"],
+            "先按集数，同一集再按时间升序"
         )
         XCTAssertEqual(
             SearchFeature.sortByLessonAscending(hits, lessons: [:]).map(\.id),
-            ["3", "1", "2", "x"],
-            "没有本地集数时保持原序"
+            ["3", "1a", "1b", "2", "x"],
+            "没有本地集数时不同标题保持原序，同一标题内按时间升序"
         )
 
         var state = SearchFeature.State()
@@ -250,7 +263,7 @@ final class SearchFeatureTests: XCTestCase {
         state.hits = hits
         state.lessonOrderAlbum = "开悟的距离"
         state.lessonByTitle = lessons
-        XCTAssertEqual(state.visibleHits.map(\.id), ["1", "2", "3", "x"])
+        XCTAssertEqual(state.visibleHits.map(\.id), ["1a", "1b", "2", "3", "x"])
     }
 
     func testAllowsHitKeepsAlbumsMissingFromLocalLibrary() {
@@ -444,6 +457,214 @@ final class SearchFeatureTests: XCTestCase {
         XCTAssertEqual(store.state.hits.count, 1, "同一专辑同一标题去重后只留一条")
         XCTAssertEqual(SearchFeature.plainTitle(store.state.hits[0].title), "金刚一")
         XCTAssertTrue(store.state.matchedAlbums.isEmpty)
-        XCTAssertEqual(store.state.albumHitsTitleOnly, true)
+        XCTAssertEqual(store.state.albumHitsKeyword, "", "范围变了，旧的命中专辑统计作废，等打开筛选再扫")
+        XCTAssertTrue(store.state.albumHitNames.isEmpty)
+    }
+
+    // MARK: Performance regressions
+
+    func testResultsArrivingBeforeLibraryAreHeldThenShownWithoutResearching() async {
+        let firstPageCalls = LockIsolated(0)
+        let albums = [Album(id: "a", name: "A", imageUrl: nil)]
+        var initial = SearchFeature.State()
+        initial.query = "金刚"
+        let store = TestStore(initialState: initial) {
+            SearchFeature()
+        } withDependencies: {
+            $0.library.coverURL = { _ in nil }
+            $0.library.search = { _, offset, _ in
+                if offset == 0 { firstPageCalls.withValue { $0 += 1 } }
+                guard offset == 0 else { return [] }
+                return [SearchHit(id: "1", sutraTitle: "A", title: "t", time: "00:01", content: "c", lrcType: "explanation")]
+            }
+        }
+        store.exhaustivity = .off
+
+        await store.send(.submit)
+        await store.skipReceivedActions()
+        XCTAssertTrue(store.state.hits.isEmpty)
+        XCTAssertTrue(store.state.isLoading, "书架没好之前保持加载中")
+        XCTAssertEqual(store.state.pendingHits?.count, 1)
+
+        await store.send(.albumsLoaded(albums, trialItemIDs: []))
+        await store.skipReceivedActions()
+        XCTAssertEqual(store.state.hits.map(\.id), ["1"])
+        XCTAssertFalse(store.state.isLoading)
+        XCTAssertNil(store.state.pendingHits)
+        XCTAssertEqual(firstPageCalls.value, 1, "书架到了不用重搜")
+    }
+
+    func testPendingHitsAreFilteredByTeaserTrialItems() async {
+        let teaser = Album(id: "t", name: "T", imageUrl: nil, isPaid: true, isPurchased: false, hasTrial: true)
+        var initial = SearchFeature.State()
+        initial.query = "金刚"
+        initial.keyword = "金刚"
+        initial.pendingHits = [
+            SearchHit(id: "ok", itemId: "trial", sutraTitle: "T", title: "试听", time: "00:01", content: "c", lrcType: "explanation"),
+            SearchHit(id: "no", itemId: "locked", sutraTitle: "T", title: "正课", time: "00:01", content: "c", lrcType: "explanation"),
+        ]
+        initial.isLoading = true
+        let store = TestStore(initialState: initial) {
+            SearchFeature()
+        } withDependencies: {
+            $0.library.coverURL = { _ in nil }
+        }
+        store.exhaustivity = .off
+
+        await store.send(.albumsLoaded([teaser], trialItemIDs: ["trial"]))
+        await store.skipReceivedActions()
+        XCTAssertEqual(store.state.hits.map(\.id), ["ok"])
+    }
+
+    func testBackspaceToSearchedKeywordCancelsPendingDebounce() async {
+        let clock = TestClock()
+        let calls = LockIsolated<[String]>([])
+        let albums = [Album(id: "a", name: "A", imageUrl: nil)]
+        var initial = SearchFeature.State()
+        initial.albumsReady = true
+        initial.allAlbums = albums
+        initial.keyword = "金刚"
+        initial.query = "金刚"
+        let store = TestStore(initialState: initial) {
+            SearchFeature()
+        } withDependencies: {
+            $0.continuousClock = clock
+            $0.library.search = { key, _, _ in
+                calls.withValue { $0.append(key) }
+                return []
+            }
+        }
+        store.exhaustivity = .off
+
+        await store.send(.binding(.set(\.query, "金刚经")))
+        await store.send(.binding(.set(\.query, "金刚")))
+        await clock.advance(by: .milliseconds(500))
+        XCTAssertTrue(calls.value.isEmpty, "退格回已搜的词，不应再搜「金刚经」")
+    }
+
+    func testStripTagsMatchesTagRegex() {
+        let samples = [
+            "plain", "前<em>金刚</em>后", #"<span style="color:red">x</span>y"#,
+            "a < b", "a <> b", "<<b>c", "尾巴<", "<b>粗</b><i>斜</i>",
+        ]
+        for raw in samples {
+            XCTAssertEqual(
+                SearchFeature.stripTags(raw),
+                raw.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression),
+                raw
+            )
+        }
+    }
+
+    func testAlbumNamedNormalizesBookTitleMarks() {
+        let albums = [Album(id: "d", name: "张庆祥讲道德经", imageUrl: nil)]
+        XCTAssertEqual(SearchFeature.album(named: "张庆祥讲《道德经》", in: albums)?.id, "d")
+        XCTAssertEqual(SearchFeature.album(named: "张庆祥讲道德经", in: albums)?.id, "d")
+        XCTAssertNil(SearchFeature.album(named: "别的", in: albums))
+    }
+
+    func testMatchItemPrefersItemIdThenTitleThenFileId() {
+        let items = [
+            SutraItem(id: "ep1", title: "第一集", originalLyricId: "lrc-a", explanationLyricId: "lrc-b", audioId: "aud-1"),
+            SutraItem(id: "ep2", title: "第二集"),
+        ]
+        let byItem = SearchHit(id: "x", itemId: "ep2", sutraTitle: "A", title: "第二集", time: "01:00", content: "c", lrcType: "explanation")
+        XCTAssertEqual(SearchFeature.matchItem(byItem, in: items)?.id, "ep2")
+
+        let byTitle = SearchHit(id: "x", itemId: "", sutraTitle: "A", title: "<em>第一集</em>", time: "01:00", content: "c", lrcType: "original")
+        XCTAssertEqual(SearchFeature.matchItem(byTitle, in: items)?.id, "ep1")
+
+        let byFile = SearchHit(id: "lrc-b", itemId: "", sutraTitle: "A", title: "其它", time: "01:00", content: "c", lrcType: "explanation")
+        XCTAssertEqual(SearchFeature.matchItem(byFile, in: items)?.id, "ep1")
+    }
+
+    func testHitTappedPlaysAlbumQueueAtLyricCue() async {
+        let albums = [Album(id: "a", name: "论语", imageUrl: "https://cover/a.jpg")]
+        let items = [
+            SutraItem(id: "i1", sutraId: "a", title: "学而", duration: 600_000),
+            SutraItem(id: "i2", sutraId: "a", title: "为政", duration: 600_000),
+            SutraItem(id: "i3", sutraId: "a", title: "八佾", duration: 600_000),
+        ]
+        var initial = SearchFeature.State()
+        initial.albumsReady = true
+        initial.catalogAlbums = albums
+        initial.allAlbums = albums
+        let hit = SearchHit(
+            id: "h3",
+            itemId: "i1",
+            sutraTitle: "论语",
+            title: "学而",
+            time: "02:00",
+            content: "c3",
+            lrcType: "original"
+        )
+        initial.hits = [hit]
+        let played = LockIsolated<(tracks: [QueueTrack], index: Int, position: Double)?>(nil)
+        let store = TestStore(initialState: initial) {
+            SearchFeature()
+        } withDependencies: {
+            $0.library.cachedItems = { _ in items }
+            $0.library.items = { _ in
+                XCTFail("有缓存时不应再打网络")
+                return items
+            }
+            $0.playback.play = { tracks, index, _, position in
+                played.withValue { $0 = (tracks, index, position) }
+            }
+        }
+        store.exhaustivity = .off
+
+        await store.send(.hitTapped(hit))
+        await store.finish()
+
+        guard let result = played.value else {
+            return XCTFail("playback.play was not called")
+        }
+        XCTAssertEqual(result.tracks.map(\.id), ["i1", "i2", "i3"], "播放列表应是整张专辑")
+        XCTAssertEqual(result.index, 0)
+        XCTAssertEqual(result.position, 120)
+    }
+
+    func testHitTappedResolvesAlbumWithBookTitleMarks() async {
+        let albums = [Album(id: "d", name: "张庆祥讲道德经", imageUrl: nil)]
+        let items = [SutraItem(id: "ep", sutraId: "d", title: "第一章")]
+        let hit = SearchHit(
+            id: "h",
+            itemId: "ep",
+            sutraTitle: "张庆祥讲《道德经》",
+            title: "第一章",
+            time: "03:00",
+            content: "c",
+            lrcType: "explanation"
+        )
+        var initial = SearchFeature.State()
+        initial.albumsReady = true
+        initial.catalogAlbums = albums
+        initial.allAlbums = albums
+        initial.hits = [hit]
+        let played = LockIsolated<(tracks: [QueueTrack], index: Int, position: Double)?>(nil)
+        let store = TestStore(initialState: initial) {
+            SearchFeature()
+        } withDependencies: {
+            $0.library.cachedItems = { _ in nil }
+            $0.library.items = { id in
+                XCTAssertEqual(id, "d")
+                return items
+            }
+            $0.playback.play = { tracks, index, _, position in
+                played.withValue { $0 = (tracks, index, position) }
+            }
+        }
+        store.exhaustivity = .off
+
+        await store.send(.hitTapped(hit))
+        await store.finish()
+
+        guard let result = played.value else {
+            return XCTFail("playback.play was not called")
+        }
+        XCTAssertEqual(result.tracks.map(\.id), ["ep"])
+        XCTAssertEqual(result.index, 0)
+        XCTAssertEqual(result.position, 180)
     }
 }

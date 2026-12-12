@@ -168,14 +168,14 @@ struct PhoneLoginView: View {
                                 store.send(.sendCodeTapped)
                             } label: {
                                 Text(store.countdown > 0 ? "\(store.countdown)s 后重发" : "获取验证码")
-                                    .font(.system(size: 14))
+                                    .htzFont(14)
                                     .foregroundColor(store.countdown > 0 ? HTZColor.hint : HTZColor.orange)
                             }
                             .disabled(store.countdown > 0 || store.isSending)
                         }
                         .frame(height: 52)
                     }
-                    .font(.system(size: 16))
+                    .htzFont(16)
                     .padding(.horizontal, 16)
                     .background(HTZColor.card, in: RoundedRectangle(cornerRadius: 10))
                     .padding(16)
@@ -195,7 +195,7 @@ struct PhoneLoginView: View {
                     .padding(.horizontal, 16)
 
                     Text("仅支持已绑定手机号的账号登录")
-                        .font(.system(size: 12))
+                        .htzFont(12)
                         .foregroundColor(HTZColor.hint)
                         .padding(.top, 12)
                     Spacer()

@@ -74,6 +74,28 @@ public struct SearchHit: Equatable, Identifiable, Sendable {
             .compactMap { Double($0.replacingOccurrences(of: ",", with: ".")) }
         return parts.reduce(0) { $0 * 60 + $1 }
     }
+
+    /// 列表行唯一身份。`itemId` 只表示条目，同一集不同歌词时间必须能区分开。
+    public static func rowID(
+        itemId: String,
+        time: String,
+        lineNumber: String = "",
+        index: Int,
+        sutraTitle: String = "",
+        title: String = ""
+    ) -> String {
+        if !itemId.isEmpty {
+            return "\(itemId)|\(time)|\(lineNumber)|\(index)"
+        }
+        return "\(index)|\(sutraTitle)|\(title)|\(time)|\(lineNumber)"
+    }
+
+    /// 结果行展示用的时间：精确到秒，不要小数（`01:30.50` → `01:30`）。
+    public var displayTime: String {
+        let raw = time.trimmingCharacters(in: CharacterSet(charactersIn: "[] "))
+        guard !raw.isEmpty else { return "" }
+        return MediaTime.clock(Int(startSeconds))
+    }
 }
 
 public struct FavoriteItem: Equatable, Identifiable, Sendable {

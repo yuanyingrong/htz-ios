@@ -101,12 +101,17 @@ enum AlarmNotifier {
         } else {
             content.body = "\(AlarmWindow.text(minutesOfDay(fire.date))) 到点了"
         }
-        let loudness = AlarmLoudness(volume: alarm.volume)
-        content.sound = UNNotificationSound(named: UNNotificationSoundName(rawValue: alarm.tone.fileName(loudness)))
+        if let tone = alarm.tone {
+            let loudness = AlarmLoudness(volume: alarm.volume)
+            content.sound = UNNotificationSound(named: UNNotificationSoundName(rawValue: tone.fileName(loudness)))
+        } else {
+            // 不选铃声：静音通知，仍可点开播专辑。
+            content.sound = nil
+        }
         var info: [AnyHashable: Any] = [
             "alarmID": alarm.id.uuidString,
             "name": alarm.trimmedName,
-            "tone": alarm.tone.rawValue,
+            "tone": alarm.tone?.rawValue ?? "",
             "volume": alarm.volume,
             "vibrates": alarm.vibrates,
             "seconds": alarm.effectiveRingSeconds,

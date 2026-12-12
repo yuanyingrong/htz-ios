@@ -139,12 +139,15 @@ extension SettingsFeature {
 
 struct SettingsView: View {
     @Perception.Bindable var store: StoreOf<SettingsFeature>
+    @Shared(.htzFontScale) private var fontScaleRaw
 
     var body: some View {
         WithPerceptionTracking {
             ScrollView {
                 VStack(spacing: 12) {
                     group {
+                        fontScaleRow
+                        HTZDivider()
                         HTZSwitchRow(
                             "日课",
                             subtitle: "打开后，底栏会出现日课",
@@ -187,7 +190,7 @@ struct SettingsView: View {
                     group {
                         Button { store.send(.binding(.set(\.isLogoutConfirmPresented, true))) } label: {
                             Text("退出登录")
-                                .font(.system(size: 15))
+                                .htzFont(15)
                                 .foregroundColor(HTZColor.danger)
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 52)
@@ -212,13 +215,55 @@ struct SettingsView: View {
             .htzConfirmSheet(
                 isPresented: $store.isRestoreConfirmPresented,
                 title: "提示",
-                message: "恢复默认设置将重置播放模式、歌词字号、打卡和同步开关，不会影响登录状态和已下载内容。确定要恢复吗？"
+                message: "恢复默认设置将重置播放模式、歌词字号、界面字号、打卡和同步开关，不会影响登录状态和已下载内容。确定要恢复吗？"
             ) { store.send(.restoreConfirmed) }
             .htzConfirmSheet(
                 isPresented: $store.isLogoutConfirmPresented,
                 message: "确定要退出登录吗？登录后功能使用更精彩"
             ) { store.send(.logoutConfirmed) }
         }
+    }
+
+    private var fontScaleRow: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("字体大小")
+                .htzFont(15)
+                .foregroundColor(HTZColor.title)
+            Text("打卡与善本页也会跟着变")
+                .htzFont(12)
+                .foregroundColor(HTZColor.hint)
+            HStack(spacing: 8) {
+                ForEach(HTZFontScale.allCases, id: \.rawValue) { scale in
+                    Button {
+                        $fontScaleRaw.withLock { $0 = scale.rawValue }
+                    } label: {
+                        Text(scale.label)
+                            .htzFont(13, weight: scale.rawValue == fontScaleRaw ? .semibold : .regular)
+                            .foregroundColor(scale.rawValue == fontScaleRaw ? HTZColor.statsAccent : HTZColor.secondary)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 34)
+                            .background(
+                                RoundedRectangle(cornerRadius: 17)
+                                    .fill(scale.rawValue == fontScaleRaw
+                                          ? HTZColor.statsAccent.opacity(0.12)
+                                          : HTZColor.page)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 17)
+                                    .stroke(
+                                        scale.rawValue == fontScaleRaw ? HTZColor.statsAccent : HTZColor.stroke,
+                                        lineWidth: 1
+                                    )
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(HTZColor.card)
     }
 
     private func group<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {

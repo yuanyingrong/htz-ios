@@ -284,6 +284,17 @@ final class HomeTests: XCTestCase {
         XCTAssertEqual(hit("").startSeconds, 0)
     }
 
+    func testSearchHitRowIDsDistinguishSameEpisodeDifferentTimes() {
+        let a = SearchHit.rowID(itemId: "ep85", time: "01:10", lineNumber: "3", index: 0)
+        let b = SearchHit.rowID(itemId: "ep85", time: "02:20", lineNumber: "8", index: 1)
+        let c = SearchHit.rowID(itemId: "ep85", time: "01:10", lineNumber: "3", index: 0)
+        XCTAssertNotEqual(a, b, "同一集不同时间必须是不同行身份")
+        XCTAssertEqual(a, c)
+        XCTAssertEqual(SearchHit(id: "x", sutraTitle: "", title: "", time: "[01:02]", content: "", lrcType: "").displayTime, "01:02")
+        XCTAssertEqual(SearchHit(id: "x", sutraTitle: "", title: "", time: "[01:30.50]", content: "", lrcType: "").displayTime, "01:30")
+        XCTAssertEqual(SearchHit(id: "x", sutraTitle: "", title: "", time: "1:02:03.9", content: "", lrcType: "").displayTime, "01:02:03")
+    }
+
     @MainActor
     func testGroupsLoadedKeepsPreviousOnFailure() async {
         var state = HomeFeature.State()

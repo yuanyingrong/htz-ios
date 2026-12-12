@@ -22,9 +22,16 @@ public enum ShanbenWebPage: String, Equatable, Sendable {
     }
 
     /// 要写进页面 localStorage 的东西。没登录就什么都不写，页面会提示「请在 App 里打开」。
+    /// `htz_from_app` 让 H5 认出是 App 打开的，避免再跳到网页登录页。
     static func storage(token: String?) -> [String: String] {
-        guard let token, !token.isEmpty else { return [:] }
-        return ["htz_token": token]
+        var values: [String: String] = [
+            "htz_from_app": "1",
+            "htz_font_scale": HTZFontScale.resolve(UserDefaults.standard.string(forKey: "htz_font_scale")).rawValue
+        ]
+        if let token, !token.isEmpty {
+            values["htz_token"] = token
+        }
+        return values
     }
 }
 
@@ -74,6 +81,8 @@ public struct ShanbenWebView: View {
 
     @Perception.Bindable var store: StoreOf<ShanbenWebFeature>
     @State private var resetsSiteData: Bool
+    @StateObject private var webBack = ShanbenWebBackHost()
+    @Environment(\.dismiss) private var dismiss
 
     public init(store: StoreOf<ShanbenWebFeature>) {
         self.store = store
@@ -89,16 +98,22 @@ public struct ShanbenWebView: View {
                         url: store.page.url,
                         localStorage: ShanbenWebPage.storage(token: token),
                         resetsSiteData: resetsSiteData,
-                        includesPageChrome: false
+                        includesPageChrome: false,
+                        backBridge: webBack.bridge
                     )
                 } else {
                     Text("请先登录黄庭书院")
-                        .font(.system(size: 15))
+                        .htzFont(15)
                         .foregroundColor(HTZColor.hint)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            .htzPage(store.page.title) {
+            .htzPage(store.page.title, onBack: {
+                Task {
+                    if await webBack.bridge.handleBack() { return }
+                    dismiss()
+                }
+            }) {
                 Button("提醒") { store.send(.reminderTapped) }
                     .font(.system(size: 15))
                     .foregroundColor(HTZColor.title)
@@ -136,4 +151,9 @@ public struct ShanbenWebView: View {
         defaults.set(unionid, forKey: lastUnionIdKey)
         return switched
     }
+}
+
+@MainActor
+private final class ShanbenWebBackHost: ObservableObject {
+    let bridge = HTZWebBackBridge()
 }

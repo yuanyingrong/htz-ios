@@ -155,7 +155,6 @@ public struct WaitView: View {
                     counter
                     plusButton
                     noteCard
-                    guide
                     ReminderSettingsView(
                         store: store.scope(state: \.reminder, action: \.reminder),
                         subtitle: WaitReminderCopy.explanation
@@ -218,14 +217,11 @@ public struct WaitView: View {
             .frame(width: 176, height: 176)
 
             VStack(spacing: 4) {
+                // 目标次数已经写在圆环里的「/ N」，这里只在达成时说一句。
                 if progress.isDone {
                     Label(WaitContent.goalDone, systemImage: "checkmark.circle.fill")
                         .font(.system(size: 14, weight: .medium))
                         .foregroundColor(HTZColor.statsAccent)
-                } else {
-                    Text("\(WaitContent.goalLabel) \(progress.goal) 次")
-                        .font(.system(size: 14))
-                        .foregroundColor(HTZColor.secondary)
                 }
                 Text("总 \(store.stats.total) 次")
                     .font(.system(size: 13))
@@ -295,25 +291,6 @@ public struct WaitView: View {
                         .allowsHitTesting(false)
                 }
             }
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(HTZColor.card)
-        .clipShape(RoundedRectangle(cornerRadius: HTZRadius.md, style: .continuous))
-    }
-
-    private var guide: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(store.stage.title)
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundColor(HTZColor.navTitle)
-            Text(WaitContent.tagline(store.stage))
-                .font(.system(size: 14))
-                .foregroundColor(HTZColor.secondary)
-            Text(WaitContent.goalText(store.stage))
-                .font(.system(size: 13, weight: .medium))
-                .foregroundColor(HTZColor.statsAccent)
-            WaitStepsList(stage: store.stage)
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)

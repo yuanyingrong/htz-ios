@@ -66,7 +66,9 @@ struct CustomTabView<Content: View>: View {
             }
             .frame(height: tabBarHeight)
         }
-        .background(Color.white.ignoresSafeArea(edges: .bottom))
+        // Home-indicator white fill is handled by `htzTabRoot` (layout height, not
+        // a clipped ignoresSafeArea background).
+        .background(Color.white)
     }
 }
 
@@ -101,9 +103,9 @@ private struct TabBarItemView: View {
     var body: some View {
         VStack(spacing: 3) {
             Image(systemName: icon)
-                .font(.system(size: 21, weight: isSelected ? .semibold : .regular))
+                .htzFont(21, weight: isSelected ? .semibold : .regular)
             Text(title)
-                .font(.system(size: 11))
+                .htzFont(11)
         }
         .foregroundColor(isSelected ? accentColor : unselectedColor)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

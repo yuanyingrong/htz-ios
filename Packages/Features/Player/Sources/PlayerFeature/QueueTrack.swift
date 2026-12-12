@@ -11,6 +11,8 @@ public struct QueueTrack: Equatable, Sendable, Identifiable {
     public var explanationLyricURL: URL?
     /// Length in seconds when the list that queued it knew it (shown in the playlist).
     public var duration: Int?
+    /// 搜索命中等场景：切到这一集时跳到的秒数（>1 才生效，对齐 `resumeSeek`）。
+    public var cueSeconds: Double?
 
     public init(
         id: String,
@@ -21,9 +23,11 @@ public struct QueueTrack: Equatable, Sendable, Identifiable {
         audioURL: URL? = nil,
         originalLyricURL: URL? = nil,
         explanationLyricURL: URL? = nil,
-        duration: Int? = nil
+        duration: Int? = nil,
+        cueSeconds: Double? = nil
     ) {
         self.duration = duration
+        self.cueSeconds = cueSeconds
         self.id = id
         self.sutraId = sutraId
         self.title = title

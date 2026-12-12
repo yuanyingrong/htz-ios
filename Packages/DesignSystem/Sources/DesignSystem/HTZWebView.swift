@@ -6,6 +6,43 @@ public enum HTZWebContent: Equatable {
     case html(String, baseURL: URL?)
 }
 
+/// Lets the surrounding page chrome ask the WebView to step back one H5 route before dismissing.
+@MainActor
+public final class HTZWebBackBridge {
+    weak var webView: WKWebView?
+
+    public init() {}
+
+    /// Returns `true` when the H5 page (or WebView history) handled the back action.
+    public func handleBack() async -> Bool {
+        guard let webView else { return false }
+        // 十年持志等 SPA 会挂 window.__htzHandleBack；优先走它，不依赖 hash 是否进了 WK 历史栈。
+        let script = """
+        return await (async function () {
+          try {
+            if (typeof window.__htzHandleBack === 'function') {
+              return !!(await window.__htzHandleBack());
+            }
+          } catch (e) {}
+          return false;
+        })();
+        """
+        if let handled = try? await webView.callAsyncJavaScript(
+            script,
+            arguments: [:],
+            in: nil,
+            in: .page
+        ) as? Bool, handled {
+            return true
+        }
+        if webView.canGoBack {
+            webView.goBack()
+            return true
+        }
+        return false
+    }
+}
+
 /// In-app browser page used for agreements, purchase, check-in and help pages.
 public struct HTZWebPage: View {
     private let title: String
@@ -13,6 +50,7 @@ public struct HTZWebPage: View {
     private let localStorage: [String: String]
     private let resetsSiteData: Bool
     private let includesPageChrome: Bool
+    private let backBridge: HTZWebBackBridge?
     @State private var progress: Double = 0
 
     /// `localStorage` is written before any page script runs; `resetsSiteData` wipes the site's
@@ -24,13 +62,15 @@ public struct HTZWebPage: View {
         url: URL,
         localStorage: [String: String] = [:],
         resetsSiteData: Bool = false,
-        includesPageChrome: Bool = true
+        includesPageChrome: Bool = true,
+        backBridge: HTZWebBackBridge? = nil
     ) {
         self.title = title
         self.content = .url(url)
         self.localStorage = localStorage
         self.resetsSiteData = resetsSiteData
         self.includesPageChrome = includesPageChrome
+        self.backBridge = backBridge
     }
 
     public init(title: String, content: HTZWebContent) {
@@ -39,10 +79,17 @@ public struct HTZWebPage: View {
         self.localStorage = [:]
         self.resetsSiteData = false
         self.includesPageChrome = true
+        self.backBridge = nil
     }
 
     public var body: some View {
-        HTZWebView(content: content, localStorage: localStorage, resetsSiteData: resetsSiteData, progress: $progress)
+        HTZWebView(
+            content: content,
+            localStorage: localStorage,
+            resetsSiteData: resetsSiteData,
+            progress: $progress,
+            backBridge: backBridge
+        )
             .overlay(alignment: .top) {
                 if progress < 1 {
                     ProgressView(value: progress)
@@ -72,24 +119,28 @@ public struct HTZWebView: UIViewRepresentable {
     private let content: HTZWebContent
     private let localStorage: [String: String]
     private let resetsSiteData: Bool
+    private let backBridge: HTZWebBackBridge?
     @Binding private var progress: Double
 
     public init(
         content: HTZWebContent,
         localStorage: [String: String] = [:],
         resetsSiteData: Bool = false,
-        progress: Binding<Double> = .constant(1)
+        progress: Binding<Double> = .constant(1),
+        backBridge: HTZWebBackBridge? = nil
     ) {
         self.content = content
         self.localStorage = localStorage
         self.resetsSiteData = resetsSiteData
         self._progress = progress
+        self.backBridge = backBridge
     }
 
     public func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.userContentController.add(context.coordinator, name: HTZWebMediaPicker.messageName)
         configuration.userContentController.addUserScript(HTZWebMediaPicker.bridgeScript)
+        context.coordinator.localStorage = localStorage
         if let script = Self.storageScript(localStorage) {
             configuration.userContentController.addUserScript(
                 WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true)
@@ -99,7 +150,11 @@ public struct HTZWebView: UIViewRepresentable {
         webView.navigationDelegate = context.coordinator
         // 关掉长按链接的系统预览（Open Link / Copy Link），App 内 H5 导航不需要这个。
         webView.allowsLinkPreview = false
+        // SPA 里前进后退靠 hash / history；打开后顶栏返回才能先退 H5 再关页。
+        webView.allowsBackForwardNavigationGestures = true
         context.coordinator.webView = webView
+        context.coordinator.backBridge = backBridge
+        backBridge?.webView = webView
         context.coordinator.observation = webView.observe(\.estimatedProgress, options: [.new]) { view, _ in
             let value = view.estimatedProgress
             DispatchQueue.main.async { context.coordinator.progress.wrappedValue = value }
@@ -120,6 +175,9 @@ public struct HTZWebView: UIViewRepresentable {
 
     public func updateUIView(_ uiView: WKWebView, context: Context) {
         context.coordinator.webView = uiView
+        context.coordinator.backBridge = backBridge
+        context.coordinator.localStorage = localStorage
+        backBridge?.webView = uiView
         if let loaded = context.coordinator.loaded, loaded != content {
             context.coordinator.load(content, in: uiView)
         }
@@ -127,12 +185,13 @@ public struct HTZWebView: UIViewRepresentable {
 
     public static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
         uiView.configuration.userContentController.removeScriptMessageHandler(forName: HTZWebMediaPicker.messageName)
+        coordinator.backBridge?.webView = nil
         coordinator.webView = nil
         coordinator.mediaSession = nil
     }
 
     public func makeCoordinator() -> Coordinator {
-        Coordinator(progress: $progress)
+        Coordinator(progress: $progress, backBridge: backBridge)
     }
 
     /// Mirrors the Android app: every value is stored as `JSON.stringify(value)`.
@@ -153,13 +212,16 @@ public struct HTZWebView: UIViewRepresentable {
 
     public final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         let progress: Binding<Double>
+        var backBridge: HTZWebBackBridge?
         var observation: NSKeyValueObservation?
         var loaded: HTZWebContent?
+        var localStorage: [String: String] = [:]
         weak var webView: WKWebView?
         var mediaSession: HTZWebMediaPicker.Session?
 
-        init(progress: Binding<Double>) {
+        init(progress: Binding<Double>, backBridge: HTZWebBackBridge?) {
             self.progress = progress
+            self.backBridge = backBridge
         }
 
         func load(_ content: HTZWebContent, in webView: WKWebView) {
@@ -180,6 +242,12 @@ public struct HTZWebView: UIViewRepresentable {
             case let .html(html, baseURL):
                 webView.loadHTMLString(html, baseURL: baseURL)
             }
+        }
+
+        /// 文档加载后再写一遍：清站点数据 / SPA 跳转后，避免 documentStart 注入被盖掉或没跟上。
+        func reapplyLocalStorage(in webView: WKWebView) {
+            guard let script = HTZWebView.storageScript(localStorage) else { return }
+            webView.evaluateJavaScript(script, completionHandler: nil)
         }
 
         public func userContentController(
@@ -212,6 +280,10 @@ public struct HTZWebView: UIViewRepresentable {
             let session = HTZWebMediaPicker.Session(webView: webView, requestId: requestId, maxCount: maxCount)
             mediaSession = session
             session.present(source: source, from: host)
+        }
+
+        public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            reapplyLocalStorage(in: webView)
         }
 
         public func webView(

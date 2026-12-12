@@ -1,7 +1,7 @@
 import Foundation
 
 // 养气功课的计分。规则取自独立 App「养气功课」，一日七项、满分 100：
-// 作息 24 · 打坐 20 · 站桩 12 · 宽两秒 16 · 读经典 12 · 饮食 10 · 运动 6。
+// 作息 24 · 静坐 20 · 站桩 12 · 宽两秒 16 · 读经典 12 · 饮食 10 · 运动 6。
 // 宽两秒的 16 分不再单独手填，而是取宽两秒里今天的次数，按当前阶段的每日目标算满分。
 
 public enum PracticeKind: String, Codable, CaseIterable, Identifiable, Sendable {
@@ -18,7 +18,7 @@ public enum PracticeKind: String, Codable, CaseIterable, Identifiable, Sendable 
     public var title: String {
         switch self {
         case .sleep: return "作息"
-        case .zuo: return "打坐"
+        case .zuo: return "静坐"
         case .zhan: return "站桩"
         case .emotion: return "宽两秒"
         case .classic: return "经典"

@@ -27,7 +27,7 @@ extension DependencyValues {
 }
 
 public extension QueueTrack {
-    init(item: SutraItem, sutraId: String, albumName: String, cover: String?) {
+    init(item: SutraItem, sutraId: String, albumName: String, cover: String?, cueSeconds: Double? = nil) {
         self.init(
             id: item.id,
             sutraId: item.sutraId ?? sutraId,
@@ -36,7 +36,8 @@ public extension QueueTrack {
             imageUrl: cover.flatMap(URL.init(string:)),
             originalLyricURL: item.originalLyricFileURL,
             explanationLyricURL: item.explanationLyricFileURL,
-            duration: item.durationSeconds > 0 ? item.durationSeconds : nil
+            duration: item.durationSeconds > 0 ? item.durationSeconds : nil,
+            cueSeconds: cueSeconds
         )
     }
 

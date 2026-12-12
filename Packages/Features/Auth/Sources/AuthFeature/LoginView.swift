@@ -116,7 +116,7 @@ public struct LoginView: View {
                                         .bold()
                                 } else {
                                     Image(systemName: "apple.logo")
-                                        .font(.system(size: 18, weight: .semibold))
+                                        .htzFont(18, weight: .semibold)
                                     Text("通过 Apple 登录")
                                         .font(.htzHeadline)
                                         .bold()
@@ -270,7 +270,7 @@ private struct DeletionPendingCard: View {
 
                 if let errorMessage, !errorMessage.isEmpty {
                     Text(errorMessage)
-                        .font(.system(size: 13))
+                        .htzFont(13)
                         .foregroundStyle(.red)
                         .multilineTextAlignment(.center)
                 }

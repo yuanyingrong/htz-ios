@@ -3,8 +3,9 @@ import DesignSystem
 import NetworkKit
 import SwiftUI
 
-/// 微信 / Apple 登录后未绑定手机号时的引导页：
-/// 引导绑定以统一账号，同时提供「跳过」（Apple 侧也满足 App Store 4.8）。
+/// 微信 / Apple 登录后未绑定手机号时的引导页。
+/// 微信：`allowSkip=false`，必须绑定才能进主界面。
+/// Apple：`allowSkip=true`，可跳过（App Store 4.8）。
 @Reducer
 public struct BindMobileAfterLoginFeature {
     @ObservableState
@@ -154,19 +155,21 @@ struct BindMobileAfterLoginView: View {
         WithPerceptionTracking {
             NavigationStack {
                 VStack(spacing: 20) {
-                    Text("绑定手机号后，微信、Apple 与手机号将统一为同一个账号；若该手机号已绑定老账号，将自动关联原有数据。")
-                        .font(.system(size: 13))
+                    Text(store.allowSkip
+                         ? "绑定手机号后，微信、Apple 与手机号将统一为同一个账号；若该手机号已绑定老账号，将自动关联原有数据。"
+                         : "微信登录需要绑定手机号后才能使用。绑定后与手机号统一为同一个账号；若该手机号已绑定老账号，将自动关联原有数据。")
+                        .htzFont(13)
                         .foregroundStyle(Color.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
 
                     VStack(spacing: 0) {
                         HStack {
                             Text("+86")
-                                .font(.system(size: 15))
+                                .htzFont(15)
                                 .foregroundStyle(Color.secondary)
                             TextField("请输入手机号", text: $store.phone)
                                 .keyboardType(.numberPad)
-                                .font(.system(size: 15))
+                                .htzFont(15)
                         }
                         .padding(.horizontal, 16)
                         .frame(height: 52)
@@ -176,12 +179,12 @@ struct BindMobileAfterLoginView: View {
                         HStack {
                             TextField("请输入验证码", text: $store.code)
                                 .keyboardType(.numberPad)
-                                .font(.system(size: 15))
+                                .htzFont(15)
                             Button {
                                 store.send(.sendCodeTapped)
                             } label: {
                                 Text(store.countdown > 0 ? "\(store.countdown)s" : "获取验证码")
-                                    .font(.system(size: 14))
+                                    .htzFont(14)
                                     .foregroundStyle(store.countdown > 0 || !store.isPhoneValid ? Color.secondary : HTZColor.orange)
                             }
                             .disabled(store.countdown > 0 || !store.isPhoneValid || store.isSending)
@@ -199,7 +202,7 @@ struct BindMobileAfterLoginView: View {
                                 ProgressView().tint(.white)
                             }
                             Text("绑定并进入")
-                                .font(.system(size: 16, weight: .semibold))
+                                .htzFont(16, weight: .semibold)
                         }
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity)
@@ -215,13 +218,13 @@ struct BindMobileAfterLoginView: View {
                         Button("暂不绑定，先跳过") {
                             store.send(.skipTapped)
                         }
-                        .font(.system(size: 14))
+                        .htzFont(14)
                         .foregroundStyle(Color.secondary)
                     }
 
                     if let message = store.message {
                         Text(message)
-                            .font(.system(size: 13))
+                            .htzFont(13)
                             .foregroundStyle(.white)
                             .padding(.horizontal, 16)
                             .padding(.vertical, 10)

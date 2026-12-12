@@ -24,7 +24,7 @@ public struct PracticeFeature {
         /// Minutes listened in the app today (a hint for 经典 · 学习); nil when unknown.
         public var listenMinutes: Int?
         public var isAutoSyncEnabled = false
-        public var isSyncingCheckIn = false
+        /// 来自 `CheckInSyncCenter` 的进度文案；关着同步时清掉。
         public var syncStatusText: String?
         public var reminder = ReminderSettingsFeature.State(module: .practice)
 
@@ -50,12 +50,11 @@ public struct PracticeFeature {
         case fillListenTapped
         case classicReadTitleChanged(String)
         case reflectionChanged(String)
-        case syncCheckInSucceeded
-        case syncCheckInFailed(String)
+        case syncStatusChanged(CheckInSyncUIStatus)
         case reminder(ReminderSettingsFeature.Action)
     }
 
-    private enum CancelID { case syncCheckIn }
+    private enum CancelID { case observeSync }
 
     @Dependency(\.practiceStore) var store
     @Dependency(\.waitStore) var waitStore
@@ -97,14 +96,26 @@ public struct PracticeFeature {
                     now: now
                 )
                 let autoSync = checkIn.isAutoSyncEnabled()
-                return .send(.loaded(
-                    day: day,
-                    waitCount: wait.count,
-                    waitGoal: wait.goal,
-                    waitStage: stage,
-                    listenMinutes: listened,
-                    autoSync: autoSync
-                ))
+                // 只存盘；发十年持志交给 CheckInSyncCenter（存盘时 kick，1 秒合并）。
+                // 页面只听它的进度通知，更新那一行小字。
+                return .merge(
+                    .send(.loaded(
+                        day: day,
+                        waitCount: wait.count,
+                        waitGoal: wait.goal,
+                        waitStage: stage,
+                        listenMinutes: listened,
+                        autoSync: autoSync
+                    )),
+                    .run { send in
+                        let notes = NotificationCenter.default.notifications(named: CheckInSyncCenter.statusDidChange)
+                        for await note in notes {
+                            guard let status = CheckInSyncCenter.status(from: note) else { continue }
+                            await send(.syncStatusChanged(status))
+                        }
+                    }
+                    .cancellable(id: CancelID.observeSync, cancelInFlight: true)
+                )
 
             case let .loaded(day, waitCount, waitGoal, waitStage, listenMinutes, autoSync):
                 state.day = day
@@ -136,12 +147,24 @@ public struct PracticeFeature {
                 let minutes = max(0, value)
                 return change(&state) {
                     switch field {
-                    case .zuoFirst: $0.zuoFirstMinutes = minutes
-                    case .zuoSecond: $0.zuoSecondMinutes = minutes
-                    case .zhanFirst: $0.zhanFirstMinutes = minutes
-                    case .zhanSecond: $0.zhanSecondMinutes = minutes
-                    case .classic: $0.classicMinutes = minutes
-                    case .move: $0.moveMinutes = minutes
+                    case .zuoFirst:
+                        $0.zuoFirstMinutes = minutes
+                        $0.touch(.zuo)
+                    case .zuoSecond:
+                        $0.zuoSecondMinutes = minutes
+                        $0.touch(.zuo)
+                    case .zhanFirst:
+                        $0.zhanFirstMinutes = minutes
+                        $0.touch(.zhan)
+                    case .zhanSecond:
+                        $0.zhanSecondMinutes = minutes
+                        $0.touch(.zhan)
+                    case .classic:
+                        $0.classicMinutes = minutes
+                        $0.touch(.classic)
+                    case .move:
+                        $0.moveMinutes = minutes
+                        $0.touch(.move)
                     }
                 }
 
@@ -161,7 +184,10 @@ public struct PracticeFeature {
 
             case .fillListenTapped:
                 guard let minutes = state.listenMinutes, minutes > 0 else { return .none }
-                return change(&state) { $0.classicMinutes = max($0.classicMinutes, Double(minutes)) }
+                return change(&state) {
+                    $0.classicMinutes = max($0.classicMinutes, Double(minutes))
+                    $0.touch(.classic)
+                }
 
             case let .classicReadTitleChanged(text):
                 state.day.classicReadTitle = text
@@ -174,46 +200,30 @@ public struct PracticeFeature {
                 store.upsert(state.day)
                 return .none
 
-            case .syncCheckInSucceeded:
-                state.isSyncingCheckIn = false
-                state.syncStatusText = "已同步到每日打卡"
-                return .none
-
-            case let .syncCheckInFailed(message):
-                state.isSyncingCheckIn = false
-                state.syncStatusText = "同步失败：\(message)"
+            case let .syncStatusChanged(status):
+                guard state.isAutoSyncEnabled else {
+                    state.syncStatusText = nil
+                    return .none
+                }
+                switch status {
+                case .syncing:
+                    state.syncStatusText = "正在同步到每日打卡…"
+                case .succeeded:
+                    state.syncStatusText = "已同步到每日打卡"
+                case let .failed(message):
+                    state.syncStatusText = "同步失败：\(message)"
+                }
                 return .none
 
             }
         }
     }
 
-    /// Applies one edit to today and saves it right away.
+    /// 改完立刻存盘；十年持志由 `PracticeStoreClient.didChange` → `CheckInSyncCenter.kick` 排队发。
     private func change(_ state: inout State, _ edit: (inout PracticeDay) -> Void) -> Effect<Action> {
         edit(&state.day)
         store.upsert(state.day)
-        guard state.isAutoSyncEnabled else { return .none }
-        return syncNow(&state)
-    }
-
-    private func syncNow(_ state: inout State) -> Effect<Action> {
-        state.isSyncingCheckIn = true
-        state.syncStatusText = "正在同步到每日打卡…"
-        let day = state.day
-        let waitCount = state.waitCount
-        let stage = state.waitStage
-        let now = now
-        return .run { send in
-            do {
-                try await checkIn.sync(day, waitCount, stage, now)
-                await send(.syncCheckInSucceeded)
-            } catch {
-                let message = (error as? LocalizedError)?.errorDescription
-                    ?? error.localizedDescription
-                await send(.syncCheckInFailed(message.isEmpty ? "请稍后重试" : message))
-            }
-        }
-        .cancellable(id: CancelID.syncCheckIn, cancelInFlight: true)
+        return .none
     }
 }
 
@@ -233,7 +243,6 @@ public struct PracticeView: View {
                         card(kind)
                     }
                     reflectionCard
-                    autoSyncCard
                     ReminderSettingsView(store: store.scope(state: \.reminder, action: \.reminder))
                         .clipShape(RoundedRectangle(cornerRadius: HTZRadius.md, style: .continuous))
                 }
@@ -281,11 +290,27 @@ public struct PracticeView: View {
             Text(ScoreCopy.phrase(for: total))
                 .font(.system(size: 15, weight: .medium))
                 .foregroundColor(total >= 90 ? HTZColor.statsAccent : HTZColor.title)
+            syncLine
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 16)
         .background(HTZColor.card)
         .clipShape(RoundedRectangle(cornerRadius: HTZRadius.md, style: .continuous))
+    }
+
+    /// 同步状态缩成一行小字；开关在「系统设置 → 同步到十年持志」，呼吸灯提示开/关。
+    private var syncLine: some View {
+        let on = store.isAutoSyncEnabled
+        return HStack(spacing: 6) {
+            SyncBreathingDot(isOn: on)
+            Text(on
+                ? (store.syncStatusText ?? "自动同步到每日打卡")
+                : "未同步到每日打卡，可在「系统设置」打开")
+                .font(.system(size: 12))
+                .foregroundColor(HTZColor.hint)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 16)
     }
 
     static func dayLabel(_ date: Date) -> String {
@@ -396,56 +421,32 @@ public struct PracticeView: View {
         }
     }
 
-    /// 目标：同步到十年持志的备注栏（H5 里叫「每日反省总结」，最多 15 个字；打卡圈上显示成「……朝着目标：xxx」）。
+    /// 每日反省：同步到十年持志的 `note`（H5 同名，最多 15 个字；打卡圈显示成「……朝着目标：xxx」）。
     /// 「精气神长养」不用选，按得分自动定。
     private var reflectionCard: some View {
         let total = store.breakdown.displayTotal
         let reached = total >= CheckInPayload.growthScore
         return VStack(alignment: .leading, spacing: 10) {
-            Text("目标")
+            Text("每日反省")
                 .font(.system(size: 16, weight: .medium))
                 .foregroundColor(HTZColor.title)
-            TextField("今天的目标", text: Binding(
-                get: { store.day.reflection ?? "" },
-                set: { store.send(.reflectionChanged($0)) }
-            ))
-            .font(.system(size: 15))
-            .padding(.horizontal, 12)
-            .frame(height: 42)
-            .background(HTZColor.page, in: RoundedRectangle(cornerRadius: HTZRadius.sm, style: .continuous))
-            HStack {
-                caption(reached
-                    ? "今天已到 \(CheckInPayload.growthScore) 分，十年持志里会选「精气神得到长养」"
-                    : "到 \(CheckInPayload.growthScore) 分会自动选「精气神得到长养」；一天过去了仍没到，则选「没有长养」")
+            HStack(spacing: 8) {
+                TextField("今天的反省", text: Binding(
+                    get: { store.day.reflection ?? "" },
+                    set: { store.send(.reflectionChanged($0)) }
+                ))
+                .font(.system(size: 15))
                 Text("\((store.day.reflection ?? "").count)/\(PracticeDay.reflectionLimit)")
                     .font(.system(size: 12))
                     .foregroundColor(HTZColor.hint)
                     .monospacedDigit()
             }
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(HTZColor.card)
-        .clipShape(RoundedRectangle(cornerRadius: HTZRadius.md, style: .continuous))
-    }
-
-    /// 同步状态。开关在「系统设置 → 同步到每日打卡」；这里用开关文案 + 呼吸灯提示开/关。
-    private var autoSyncCard: some View {
-        let on = store.isAutoSyncEnabled
-        return HStack(alignment: .center, spacing: 10) {
-            SyncBreathingDot(isOn: on)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(on ? "同步已开启" : "同步已关闭")
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundColor(HTZColor.title)
-                Text(on
-                    ? (store.syncStatusText
-                        ?? "宽两秒、养气功课、善本会自动同步到每日打卡")
-                    : "可在「系统设置」里打开；关闭时记录只存在本机")
-                    .font(.system(size: 13))
-                    .foregroundColor(HTZColor.secondary)
-            }
-            Spacer(minLength: 0)
+            .padding(.horizontal, 12)
+            .frame(height: 42)
+            .background(HTZColor.page, in: RoundedRectangle(cornerRadius: HTZRadius.sm, style: .continuous))
+            caption(reached
+                ? "今天已到 \(CheckInPayload.growthScore) 分，十年持志里会选「精气神得到长养」"
+                : "到 \(CheckInPayload.growthScore) 分会自动选「精气神得到长养」；一天过去了仍没到，则选「没有长养」")
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -576,7 +577,6 @@ public struct PracticeView: View {
                 chip("无零食", isOn: store.day.noSnacks) { store.send(.snacksToggled) }
                 chip("饮食洁净", isOn: store.day.noAdditives) { store.send(.additivesToggled) }
             }
-            caption("同步到十年持志「七分饱」：\(PracticeCheckInSync.debugDietDigits(store.day))")
         }
     }
 

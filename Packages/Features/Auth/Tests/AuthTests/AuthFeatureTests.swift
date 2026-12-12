@@ -84,12 +84,12 @@ final class AuthFeatureTests: XCTestCase {
         // 2. Receive auth code from WeChat callback
         await store.send(.receiveAuthCode("wechat_code_abc"))
         
-        // 3. 未绑手机：先落 token / unionid，再弹出绑定页（可跳过）
+        // 3. 未绑手机：先落 token / unionid，再弹出绑定页（微信强制，不可跳过）
         await store.receive(.tokenResponse(.success(mockLoginModel))) {
             $0.isLoading = false
             $0.bindMobile = BindMobileAfterLoginFeature.State(
                 loginModel: mockLoginModel,
-                allowSkip: true
+                allowSkip: false
             )
         }
         

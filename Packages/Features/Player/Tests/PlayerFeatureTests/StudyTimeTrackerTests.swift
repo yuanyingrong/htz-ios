@@ -67,4 +67,41 @@ final class StudyTimeTrackerTests: XCTestCase {
         _ = tracker.tick(isPlaying: true, albumName: "  ")
         XCTAssertEqual(tracker.albumNames(), ["黄庭经", "道德经"])
     }
+
+    func testExcludesSleepAlbumFromClassicStudyButKeepsOverallTotals() {
+        let clock = Clock()
+        let tracker = makeTracker(clock: clock)
+
+        // 黄庭经 2 秒 → 经典 + 总时长
+        _ = tracker.tick(isPlaying: true, albumName: "黄庭经")
+        clock.time += 1
+        _ = tracker.tick(isPlaying: true, albumName: "黄庭经")
+        clock.time += 1
+        _ = tracker.tick(isPlaying: true, albumName: "黄庭经")
+        _ = tracker.tick(isPlaying: false, albumName: "黄庭经")
+
+        // 助眠 2 秒 → 只进总时长
+        clock.time += 5
+        _ = tracker.tick(isPlaying: true, albumName: "黄庭禅静心助眠养生（站桩静坐）")
+        clock.time += 1
+        _ = tracker.tick(isPlaying: true, albumName: "黄庭禅静心助眠养生（站桩静坐）")
+        clock.time += 1
+        _ = tracker.tick(isPlaying: true, albumName: "黄庭禅静心助眠养生（站桩静坐）")
+        _ = tracker.tick(isPlaying: false, albumName: "黄庭禅静心助眠养生（站桩静坐）")
+
+        // 道德经 2 秒 → 经典 + 总时长
+        clock.time += 5
+        _ = tracker.tick(isPlaying: true, albumName: "道德经")
+        clock.time += 1
+        _ = tracker.tick(isPlaying: true, albumName: "道德经")
+        clock.time += 1
+        _ = tracker.tick(isPlaying: true, albumName: "道德经")
+
+        XCTAssertEqual(tracker.totals().values.reduce(0, +), 6000)
+        XCTAssertEqual(tracker.classicTotals().values.reduce(0, +), 4000)
+        XCTAssertEqual(tracker.albumNames(), ["黄庭经", "道德经"])
+        XCTAssertTrue(StudyTimeTracker.isExcludedFromClassicStudy("静心助眠养生"))
+        XCTAssertTrue(StudyTimeTracker.isExcludedFromClassicStudy("黄庭禅静心助眠养生"))
+        XCTAssertFalse(StudyTimeTracker.isExcludedFromClassicStudy("黄庭经"))
+    }
 }

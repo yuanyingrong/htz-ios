@@ -34,7 +34,10 @@ public struct SearchFeature {
         /// Raw (unfiltered) lyric hits loaded so far.
         public var hits: [SearchHit] = []
         public var matchedAlbums: [Album] = []
+        /// 书架可见专辑（筛选 / 本地名匹配用）。
         public var allAlbums: [Album] = []
+        /// 全量专辑（含未上架可见的），搜索点播放时按名解析。
+        public var catalogAlbums: [Album] = []
         /// Set after the first albums fetch so empty `allAlbums` means "none visible", not "not loaded".
         public var albumsReady = false
         /// Trial episode ids for unpaid paid (teaser) albums — other hits from those albums are hidden.
@@ -60,6 +63,8 @@ public struct SearchFeature {
         /// 专辑统计是按哪个搜索范围扫的；范围变了要重扫。
         public var albumHitsTitleOnly = false
         public var albumHitsLoading = false
+        /// 结果比书架先到时先放这里（已按范围筛过），书架好了再按可见性过滤上屏，不用重搜一遍。
+        var pendingHits: [SearchHit]?
         /// 「找相似」排除的源行条目 id，发一次请求后清空。
         public var similarExcludeItemIds: [String] = []
         public var toast: String?
@@ -88,7 +93,7 @@ public struct SearchFeature {
 
         /// Android: the server can't scope a search to one album, so filtering happens on the client.
         /// 模糊匹配没有专辑维度，不做客户端专辑过滤。
-        /// 选定专辑后按本地集数升序；本地还没有集数时保持服务端相关度顺序。
+        /// 选定专辑后按本地集数升序，同一集再按命中时间升序；本地还没有集数时保持服务端相关度顺序。
         public var visibleHits: [SearchHit] {
             if searchScope.similar || filterAlbum.isEmpty { return hits }
             let filtered = hits.filter { $0.sutraTitle == filterAlbum }
@@ -152,6 +157,8 @@ public struct SearchFeature {
         case deleteRecent(String)
         case selectScope(SearchScope)
         case selectFilter(String)
+        /// 打开「筛选专辑」弹窗：此时才开始统计命中专辑（最多翻 10 页），不在每次搜索时白跑。
+        case filterOpened
         case loadMore
         case page(keyword: String, hits: [SearchHit], rawCount: Int, reset: Bool, titleOnly: Bool)
         case similarLoaded(keyword: String, hits: [SearchHit])
@@ -184,7 +191,8 @@ public struct SearchFeature {
             case .binding(\.query):
                 let trimmed = state.query.trimmingCharacters(in: .whitespacesAndNewlines)
                 if trimmed.count > 1 {
-                    guard trimmed != state.keyword else { return .none }
+                    // 退格回到已搜的词时，要把等待中的另一个词的防抖撤掉，否则它还会触发。
+                    guard trimmed != state.keyword else { return .cancel(id: SearchDebounce.id) }
                     return .run { send in
                         try await clock.sleep(for: .milliseconds(350))
                         await send(.liveSearch)
@@ -199,6 +207,7 @@ public struct SearchFeature {
                 state.albumHitsKeyword = ""
                 state.albumHitsTitleOnly = false
                 state.albumHitsLoading = false
+                state.pendingHits = nil
                 state.lessonOrderAlbum = ""
                 state.lessonByTitle = [:]
                 state.isLoading = false
@@ -218,12 +227,21 @@ public struct SearchFeature {
                 return .merge(
                     state.allAlbums.isEmpty
                         ? .run { send in
-                            await send(await Self.fetchAlbums(library: library))
+                            // 先用上次拉到的书架出结果，再后台刷新；刷新失败不覆盖已有书架。
+                            let cached = library.cachedAlbums() ?? []
+                            if !cached.isEmpty {
+                                await send(await Self.gated(cached, library: library))
+                            }
+                            if let fresh = await Self.fetchAlbums(library: library, keepOnFailure: !cached.isEmpty) {
+                                await send(fresh)
+                            }
                         }
                         : .none,
                     .run { send in
                         for await _ in NotificationCenter.default.notifications(named: .htzLibraryShouldRefresh) {
-                            await send(await Self.fetchAlbums(library: library))
+                            if let fresh = await Self.fetchAlbums(library: library, keepOnFailure: false) {
+                                await send(fresh)
+                            }
                         }
                     }
                     .cancellable(id: SearchLibraryWatch.id, cancelInFlight: true)
@@ -237,23 +255,35 @@ public struct SearchFeature {
                 return .none
 
             case let .albumsLoaded(albums, trialItemIDs):
-                let firstLoad = !state.albumsReady
                 state.albumsReady = true
                 let visible = albums.libraryVisible
+                state.catalogAlbums = albums
                 state.allAlbums = visible
                 state.teaserItemIDs = trialItemIDs
                 let indexed = Self.coverIndex(albums)
                 state.hitCovers.merge(indexed.covers) { _, new in new }
                 state.coverAlbumIDs.merge(indexed.ids) { _, new in new }
-                state.hits = state.hits.filter { Self.allowsHit($0, albums: visible, trialItemIDs: trialItemIDs) }
+                let index = Self.nameIndex(visible)
+                state.hits = state.hits.filter { Self.allowsHit($0, index: index, trialItemIDs: trialItemIDs) }
+                var effects: [Effect<Action>] = []
                 if state.isSearching {
                     state.matchedAlbums = Self.match(visible, keyword: state.keyword)
-                    // Search may have finished before albums; re-run so hits are not stuck empty.
-                    if firstLoad {
-                        return startSearch(&state, keyword: state.keyword)
+                    // 结果比书架先到：现在按可见性过滤上屏（不再重搜一遍）。
+                    if let pending = state.pendingHits {
+                        state.pendingHits = nil
+                        if state.searchScope.similar {
+                            effects.append(applySimilar(&state, pending))
+                        } else {
+                            effects.append(applyPage(
+                                &state,
+                                keyword: state.keyword,
+                                scoped: pending,
+                                reset: true,
+                                titleOnly: state.searchScope.titleOnly
+                            ))
+                        }
                     }
                 }
-                var effects: [Effect<Action>] = []
                 // 书架晚到时补拉筛选专辑的集数，才能按升序排。
                 if !state.filterAlbum.isEmpty {
                     effects.append(loadLessonOrder(albumName: state.filterAlbum, albums: visible))
@@ -337,8 +367,6 @@ public struct SearchFeature {
                 guard keyword == state.keyword,
                       !state.searchScope.similar,
                       titleOnly == state.searchScope.titleOnly else { return .none }
-                state.isLoading = false
-                state.isLoadingMore = false
                 // `offset` is a document offset: it advances by the requested size, not by the returned count.
                 state.offset += state.requestSize
                 // The server drops hits with empty highlights, so only an empty raw page means the end.
@@ -347,50 +375,34 @@ public struct SearchFeature {
                 let scoped = titleOnly
                     ? hits
                     : hits.filter { $0.lrcType.isEmpty || $0.lrcType == "explanation" }
-                let kept = scoped.filter {
-                    state.albumsReady
-                        && Self.allowsHit($0, albums: state.allAlbums, trialItemIDs: state.teaserItemIDs)
+                // 书架还没好：先存着（保持加载中），书架到了再过滤上屏，不重搜。
+                guard state.albumsReady else {
+                    state.pendingHits = scoped
+                    return .none
                 }
-                let merged = reset ? kept : state.hits + kept
-                state.hits = titleOnly ? Self.dedupeByAlbumAndTitle(merged) : merged
-
-                // Library list not ready yet — albumsLoaded will restart the search.
-                guard state.albumsReady else { return .none }
-
-                // Filtering may leave less than a screenful; keep paging (bounded) like Android.
-                if state.hasMore, state.visibleHits.count < Self.pageSize, state.autoFillPages < Self.maxAutoFillPages {
-                    state.autoFillPages += 1
-                    state.isLoadingMore = true
-                    return .merge(
-                        fetch(
-                            keyword: keyword,
-                            offset: state.offset,
-                            limit: state.requestSize,
-                            reset: false,
-                            titleOnly: titleOnly
-                        ),
-                        prefetchMissingCovers(state)
-                    )
-                }
-                if state.visibleHits.isEmpty {
-                    state.hasMore = false
-                    if state.visibleAlbums.isEmpty { state.toast = "未查询到数据" }
-                }
-                return prefetchMissingCovers(state)
+                return applyPage(&state, keyword: keyword, scoped: scoped, reset: reset, titleOnly: titleOnly)
 
             case let .similarLoaded(keyword, hits):
                 guard keyword == state.keyword, state.searchScope.similar else { return .none }
-                state.isLoading = false
-                state.isLoadingMore = false
                 state.hasMore = false
-                // 库列表还没好时先空着，albumsLoaded 会重搜。
-                state.hits = state.albumsReady
-                    ? hits.filter { Self.allowsHit($0, albums: state.allAlbums, trialItemIDs: state.teaserItemIDs) }
-                    : []
-                if state.albumsReady, state.hits.isEmpty {
-                    state.toast = "未查询到数据"
+                guard state.albumsReady else {
+                    state.pendingHits = hits
+                    return .none
                 }
-                return prefetchMissingCovers(state)
+                return applySimilar(&state, hits)
+
+            case .filterOpened:
+                guard state.isSearching, !state.searchScope.similar else { return .none }
+                let titleOnly = state.searchScope.titleOnly
+                // 这个关键词和范围已经统计过（或正在统计）就不再重扫。
+                guard state.albumHitsKeyword != state.keyword || state.albumHitsTitleOnly != titleOnly else {
+                    return .none
+                }
+                state.albumHitNames = []
+                state.albumHitsKeyword = state.keyword
+                state.albumHitsTitleOnly = titleOnly
+                state.albumHitsLoading = true
+                return fetchAlbumHits(keyword: state.keyword, titleOnly: titleOnly)
 
             case let .albumHits(keyword, names, done, titleOnly):
                 guard keyword == state.keyword,
@@ -404,6 +416,7 @@ public struct SearchFeature {
 
             case let .failed(keyword, message):
                 guard keyword == state.keyword else { return .none }
+                state.pendingHits = nil
                 state.isLoading = false
                 state.isLoadingMore = false
                 state.hasMore = false
@@ -412,26 +425,35 @@ public struct SearchFeature {
                 return .none
 
             case let .hitTapped(hit):
-                guard let album = state.allAlbums.first(where: { $0.name == hit.sutraTitle }) else {
-                    state.toast = "未找到对应专辑"
-                    return .none
-                }
-                let teaserOnly = album.isPaid && !album.isPurchased
-                let plainTitle = Self.plainTitle(hit.title)
-                return .run { send in
-                    let loaded = AlbumDetailFeature.sortedAscending((try? await library.items(album.id)) ?? [])
-                    let items = AlbumDetailFeature.accessibleItems(loaded, needsPurchase: teaserOnly)
-                    guard let index = items.firstIndex(where: {
-                        $0.id == hit.itemId
-                            || $0.title == hit.title
-                            || $0.title == plainTitle
-                            || $0.id == hit.id
-                    }) else {
+                // 播放列表用整张专辑；只把歌词命中时间当作起播点（seek）。
+                let albums = state.catalogAlbums.isEmpty ? state.allAlbums : state.catalogAlbums
+                let covers = state.hitCovers
+                return .run { [library, playback] send in
+                    guard let album = Self.album(named: hit.sutraTitle, in: albums) else {
+                        await send(.toast("未找到对应专辑"))
+                        return
+                    }
+                    let teaserOnly = album.isPaid && !album.isPurchased
+                    let raw: [SutraItem]
+                    if let cached = library.cachedItems(album.id), !cached.isEmpty {
+                        raw = cached
+                    } else {
+                        raw = (try? await library.items(album.id)) ?? []
+                    }
+                    let items = AlbumDetailFeature.accessibleItems(
+                        AlbumDetailFeature.sortedAscending(raw),
+                        needsPurchase: teaserOnly
+                    )
+                    guard let matched = Self.matchItem(hit, in: items),
+                          let startIndex = items.firstIndex(where: { $0.id == matched.id }) else {
                         await send(.toast("未找到对应章节"))
                         return
                     }
-                    let tracks = items.map { QueueTrack(item: $0, sutraId: album.id, albumName: album.name, cover: album.imageUrl) }
-                    await playback.play(tracks, index, true, hit.startSeconds)
+                    let cover = Self.coverURL(forAlbumNamed: hit.sutraTitle, covers: covers) ?? album.imageUrl
+                    let tracks = items.map {
+                        QueueTrack(item: $0, sutraId: album.id, albumName: album.name, cover: cover)
+                    }
+                    await playback.play(tracks, startIndex, true, hit.startSeconds)
                 }
 
             case let .findSimilar(hit):
@@ -456,6 +478,7 @@ public struct SearchFeature {
         let scope = state.searchScope
         state.keyword = keyword
         state.hits = []
+        state.pendingHits = nil
         state.offset = 0
         state.autoFillPages = 0
         state.isLoading = true
@@ -466,6 +489,8 @@ public struct SearchFeature {
 
         if scope.similar {
             state.albumHitNames = []
+            state.albumHitsKeyword = ""
+            state.albumHitsTitleOnly = false
             state.albumHitsLoading = false
             let exclude = state.similarExcludeItemIds
             state.similarExcludeItemIds = []
@@ -476,19 +501,16 @@ public struct SearchFeature {
         }
 
         let titleOnly = scope.titleOnly
-        // 关键词或搜索范围变了才重扫命中专辑。
-        let startAlbumHits = state.albumHitsKeyword != keyword || state.albumHitsTitleOnly != titleOnly
-        if startAlbumHits {
-            state.albumHitNames = []
-            state.albumHitsKeyword = keyword
-            state.albumHitsTitleOnly = titleOnly
-            state.albumHitsLoading = true
-        }
-
+        // 关键词或搜索范围变了：旧的命中专辑统计作废。新的统计等用户打开筛选弹窗再扫（`filterOpened`），
+        // 不在每次搜索（含输入中的实时搜索）时白翻最多 10 页。
         let list = fetch(keyword: keyword, offset: 0, limit: state.requestSize, reset: true, titleOnly: titleOnly)
         var effects: [Effect<Action>] = [list]
-        if startAlbumHits {
-            effects.append(fetchAlbumHits(keyword: keyword, titleOnly: titleOnly))
+        if state.albumHitsKeyword != keyword || state.albumHitsTitleOnly != titleOnly {
+            state.albumHitNames = []
+            state.albumHitsKeyword = ""
+            state.albumHitsTitleOnly = false
+            state.albumHitsLoading = false
+            effects.append(.cancel(id: AlbumHitsRequest.id))
         }
         if state.filterAlbum.isEmpty {
             state.lessonOrderAlbum = ""
@@ -498,6 +520,55 @@ public struct SearchFeature {
             effects.append(loadLessonOrder(albumName: state.filterAlbum, albums: state.allAlbums))
         }
         return .merge(effects)
+    }
+
+    /// 一页结果上屏：按书架可见性过滤、合并、必要时继续自动翻页。
+    private func applyPage(
+        _ state: inout State,
+        keyword: String,
+        scoped: [SearchHit],
+        reset: Bool,
+        titleOnly: Bool
+    ) -> Effect<Action> {
+        state.isLoading = false
+        state.isLoadingMore = false
+        let index = Self.nameIndex(state.allAlbums)
+        let kept = scoped.filter { Self.allowsHit($0, index: index, trialItemIDs: state.teaserItemIDs) }
+        let merged = reset ? kept : state.hits + kept
+        state.hits = titleOnly ? Self.dedupeByAlbumAndTitle(merged) : merged
+
+        // Filtering may leave less than a screenful; keep paging (bounded) like Android.
+        let visibleCount = state.visibleHits.count
+        if state.hasMore, visibleCount < Self.pageSize, state.autoFillPages < Self.maxAutoFillPages {
+            state.autoFillPages += 1
+            state.isLoadingMore = true
+            return .merge(
+                fetch(
+                    keyword: keyword,
+                    offset: state.offset,
+                    limit: state.requestSize,
+                    reset: false,
+                    titleOnly: titleOnly
+                ),
+                prefetchMissingCovers(state)
+            )
+        }
+        if visibleCount == 0 {
+            state.hasMore = false
+            if state.visibleAlbums.isEmpty { state.toast = "未查询到数据" }
+        }
+        return prefetchMissingCovers(state)
+    }
+
+    private func applySimilar(_ state: inout State, _ hits: [SearchHit]) -> Effect<Action> {
+        state.isLoading = false
+        state.isLoadingMore = false
+        let index = Self.nameIndex(state.allAlbums)
+        state.hits = hits.filter { Self.allowsHit($0, index: index, trialItemIDs: state.teaserItemIDs) }
+        if state.hits.isEmpty {
+            state.toast = "未查询到数据"
+        }
+        return prefetchMissingCovers(state)
     }
 
     /// 结果行对不上书架封面时，按专辑 id 补签一轮（安卓用本地条目的 sutraId 取封面）。
@@ -631,23 +702,57 @@ public struct SearchFeature {
     /// - 免费 / 已购：全展示。
     /// - 未购有试听：只留能对上试听集 id 的行；搜索没带条目 id 时先展示，点播再拦。
     static func allowsHit(_ hit: SearchHit, albums: [Album], trialItemIDs: Set<String>) -> Bool {
-        guard let album = albums.first(where: { $0.name == hit.sutraTitle }) else { return true }
+        allowsHit(hit, index: nameIndex(albums), trialItemIDs: trialItemIDs)
+    }
+
+    /// 专辑名 → 专辑；同名取第一个（和原来的 `first(where:)` 一致）。
+    static func nameIndex(_ albums: [Album]) -> [String: Album] {
+        Dictionary(albums.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    static func allowsHit(_ hit: SearchHit, index: [String: Album], trialItemIDs: Set<String>) -> Bool {
+        guard let album = index[hit.sutraTitle] else { return true }
         if album.showsAllEpisodes { return true }
         if hit.itemId.isEmpty { return true }
         return trialItemIDs.contains(hit.itemId)
     }
 
-    /// 选定专辑后按集数升序；同一集内保持原相对顺序；对不上集数的排后面。
+    /// 选定专辑后按集数升序；同一集再按命中时间升序；对不上集数的排后面。
+    /// 没有本地集数时保持服务端相关度顺序（同一标题内仍按时间升序）。
     static func sortByLessonAscending(_ hits: [SearchHit], lessons: [String: Int]) -> [SearchHit] {
-        guard hits.count > 1, !lessons.isEmpty else { return hits }
-        return hits.enumerated()
-            .sorted { lhs, rhs in
-                let left = lessons[plainTitle(lhs.element.title)] ?? Int.max
-                let right = lessons[plainTitle(rhs.element.title)] ?? Int.max
-                if left == right { return lhs.offset < rhs.offset }
-                return left < right
+        guard hits.count > 1 else { return hits }
+        let keyed = hits.enumerated().map { offset, hit in
+            (
+                offset: offset,
+                lesson: lessons[plainTitle(hit.title)] ?? Int.max,
+                time: hit.startSeconds,
+                title: plainTitle(hit.title),
+                hit: hit
+            )
+        }
+        if lessons.isEmpty {
+            // 没有集数：不同标题保持原相对顺序，同一标题内按时间升序。
+            var titleOrder: [String: Int] = [:]
+            for item in keyed where titleOrder[item.title] == nil {
+                titleOrder[item.title] = item.offset
             }
-            .map(\.element)
+            return keyed
+                .sorted { lhs, rhs in
+                    let leftGroup = titleOrder[lhs.title] ?? lhs.offset
+                    let rightGroup = titleOrder[rhs.title] ?? rhs.offset
+                    if leftGroup != rightGroup { return leftGroup < rightGroup }
+                    if lhs.time != rhs.time { return lhs.time < rhs.time }
+                    return lhs.offset < rhs.offset
+                }
+                .map(\.hit)
+        }
+        return keyed
+            .sorted { lhs, rhs in
+                if lhs.lesson != rhs.lesson { return lhs.lesson < rhs.lesson }
+                if lhs.time != rhs.time { return lhs.time < rhs.time }
+                return lhs.offset < rhs.offset
+            }
+            .map(\.hit)
     }
 
     static func titleNumber(_ title: String) -> Int {
@@ -667,6 +772,32 @@ public struct SearchFeature {
             .replacingOccurrences(of: "『", with: "")
             .replacingOccurrences(of: "』", with: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func album(named name: String, in albums: [Album]) -> Album? {
+        if let exact = albums.first(where: { $0.name == name }) { return exact }
+        let norm = normalizedAlbumName(name)
+        return albums.first { normalizedAlbumName($0.name) == norm }
+    }
+
+    /// 条目 id 优先；标题带高亮时用纯标题；原文行可能是歌词 / 音频文件 id（对齐安卓 `resolveSutraItem`）。
+    static func matchItem(_ hit: SearchHit, in items: [SutraItem]) -> SutraItem? {
+        if !hit.itemId.isEmpty, let byId = items.first(where: { $0.id == hit.itemId }) {
+            return byId
+        }
+        let plain = plainTitle(hit.title)
+        if let byTitle = items.first(where: { $0.title == hit.title || $0.title == plain }) {
+            return byTitle
+        }
+        if !hit.id.isEmpty {
+            return items.first(where: {
+                $0.id == hit.id
+                    || $0.originalLyricId == hit.id
+                    || $0.explanationLyricId == hit.id
+                    || $0.audioId == hit.id
+            })
+        }
+        return nil
     }
 
     static func coverIndex(_ albums: [Album]) -> (covers: [String: String], ids: [String: String]) {
@@ -703,16 +834,53 @@ public struct SearchFeature {
     }
 
     static func plainTitle(_ raw: String) -> String {
-        raw.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        stripTags(raw).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    static func fetchAlbums(library: LibraryClient) async -> Action {
-        let albums = (try? await library.albums()) ?? []
-        let gate = await LibraryVisibility.gate(albums: albums) { id in
-            (try? await library.items(id)) ?? library.cachedItems(id) ?? []
+    /// 等价于去掉正则 `<[^>]+>`，但不编正则、不分配中间字符串；排序、去重、高亮每行都在用。
+    static func stripTags(_ raw: String) -> String {
+        guard raw.contains("<") else { return raw }
+        var out = ""
+        out.reserveCapacity(raw.utf8.count)
+        var i = raw.startIndex
+        while i < raw.endIndex {
+            let next = raw.index(after: i)
+            if raw[i] == "<", let close = raw[next...].firstIndex(of: ">"), close != next {
+                i = raw.index(after: close)
+                continue
+            }
+            out.append(raw[i])
+            i = next
         }
-        return .albumsLoaded(albums, trialItemIDs: gate.trialItemIDs)
+        return out
+    }
+
+    /// 拉书架并算试听集 id。`keepOnFailure`：已经有可用书架时，刷新失败就别用空书架盖掉它（返回 `nil`）。
+    static func fetchAlbums(library: LibraryClient, keepOnFailure: Bool) async -> Action? {
+        let albums: [Album]
+        do {
+            albums = try await library.albums()
+        } catch {
+            return keepOnFailure ? nil : .albumsLoaded([], trialItemIDs: [])
+        }
+        return await gated(albums, library: library)
+    }
+
+    /// 未购但带试听的专辑要知道哪些是试听集：并行取章节，**先用缓存**（`ItemsCache` 7 天），缺的才走网络。
+    static func gated(_ albums: [Album], library: LibraryClient) async -> Action {
+        let teasers = albums.filter { $0.isPaid && !$0.isPurchased && $0.hasTrial }
+        var trialIDs = Set<String>()
+        await withTaskGroup(of: [String].self) { group in
+            for album in teasers {
+                group.addTask {
+                    var items = library.cachedItems(album.id) ?? []
+                    if items.isEmpty { items = (try? await library.items(album.id)) ?? [] }
+                    return items.filter(\.isTrialItem).map(\.id)
+                }
+            }
+            for await ids in group { trialIDs.formUnion(ids) }
+        }
+        return .albumsLoaded(albums, trialItemIDs: trialIDs)
     }
 }
 
@@ -763,13 +931,33 @@ enum SearchHighlight {
     /// `Html.fromHtml`). Without marks, the keyword itself is highlighted (album names matched
     /// locally). Other tags are stripped.
     static func segments(_ raw: String, keyword: String) -> [Segment] {
+        // 行视图每次重绘都会取一遍；同一 (原文, 关键词) 只解析一次。
+        let key = (keyword + "\u{0}" + raw) as NSString
+        if let cached = cache.object(forKey: key) { return cached.segments }
+        let parsed = parse(raw, keyword: keyword)
+        cache.setObject(SegmentBox(parsed), forKey: key)
+        return parsed
+    }
+
+    private final class SegmentBox {
+        let segments: [Segment]
+        init(_ segments: [Segment]) { self.segments = segments }
+    }
+
+    private static let cache: NSCache<NSString, SegmentBox> = {
+        let cache = NSCache<NSString, SegmentBox>()
+        cache.countLimit = 2000
+        return cache
+    }()
+
+    private static func parse(_ raw: String, keyword: String) -> [Segment] {
         if let marked = segmentsFromServerMarks(raw) {
             return marked
         }
 
         var result: [Segment] = []
         func append(_ text: Substring, _ highlighted: Bool) {
-            let clean = String(text).replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+            let clean = SearchFeature.stripTags(String(text))
             guard !clean.isEmpty else { return }
             result.append(Segment(text: clean, highlighted: highlighted))
         }
@@ -792,7 +980,7 @@ enum SearchHighlight {
     private static func segmentsFromServerMarks(_ raw: String) -> [Segment]? {
         var result: [Segment] = []
         func append(_ text: Substring, _ highlighted: Bool) {
-            let clean = String(text).replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+            let clean = SearchFeature.stripTags(String(text))
             guard !clean.isEmpty else { return }
             result.append(Segment(text: clean, highlighted: highlighted))
         }
@@ -870,7 +1058,8 @@ public struct SearchView: View {
             VStack(spacing: 0) {
                 // 搜索框做在页内（跟其他页同一套 htzPage），不用系统导航栏 `.searchable`，
                 // 避免 push 时系统返回键和搜索框不同步滑动造成抖动。
-                searchField
+                // 搜索框是独立子视图：每敲一个字只重绘它，不带动下面整个结果列表。
+                SearchField(store: store, focused: $fieldFocused)
                 if store.isSearching {
                     scopeBar
                     if store.showsAlbumFilter {
@@ -896,7 +1085,8 @@ public struct SearchView: View {
             .htzToast($store.toast)
             .onAppear {
                 store.send(.onAppear)
-                fieldFocused = true
+                // 已有结果时不要抢焦点，避免从播放器返回时键盘顶掉列表观感。
+                if !store.isSearching { fieldFocused = true }
             }
             .onDisappear { store.send(.onDisappear) }
             .sheet(isPresented: $showFilter) {
@@ -911,39 +1101,6 @@ public struct SearchView: View {
                 }
             }
         }
-    }
-
-    private var searchField: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundColor(HTZColor.secondary)
-            TextField(store.searchPrompt, text: $store.query)
-                .font(.system(size: 15))
-                .foregroundColor(HTZColor.navTitle)
-                .focused($fieldFocused)
-                .submitLabel(.search)
-                .onSubmit { store.send(.submit) }
-            if !store.query.isEmpty {
-                Button {
-                    store.query = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 16))
-                        .foregroundColor(HTZColor.hint)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("清除")
-            }
-        }
-        .padding(.horizontal, 14)
-        .frame(height: 36)
-        .background(HTZColor.field, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .frame(maxWidth: .infinity)
-        .background(HTZColor.card)
-        .overlay(alignment: .bottom) { Rectangle().fill(HTZColor.divider).frame(height: 0.5) }
     }
 
     // MARK: Scope + filter bars
@@ -979,6 +1136,8 @@ public struct SearchView: View {
 
     private var filterBar: some View {
         Button {
+            // 打开弹窗时才开始统计命中专辑。
+            store.send(.filterOpened)
             showFilter = true
         } label: {
             HStack(spacing: 6) {
@@ -1035,18 +1194,21 @@ public struct SearchView: View {
     private var results: some View {
         let keyword = store.keyword
         let covers = store.hitCovers
+        // 只算一次：带专辑筛选时 `visibleHits` 要过滤 + 排序，不能每行 onAppear 都重算。
+        let visible = store.visibleHits
+        let lastID = visible.last?.id
         return Group {
             ForEach(store.visibleAlbums) { album in
                 albumRow(album, keyword: keyword)
             }
-            ForEach(store.visibleHits) { hit in
+            ForEach(visible) { hit in
                 hitRow(
                     hit,
                     keyword: keyword,
                     cover: SearchFeature.coverURL(forAlbumNamed: hit.sutraTitle, covers: covers)
                 )
                 .onAppear {
-                    if hit.id == store.visibleHits.last?.id { store.send(.loadMore) }
+                    if hit.id == lastID { store.send(.loadMore) }
                 }
             }
             footer
@@ -1104,10 +1266,19 @@ public struct SearchView: View {
                             .lineLimit(1)
                         SearchHighlight.text(hit.title, keyword: keyword, size: 15, color: HTZColor.title)
                             .lineLimit(1)
-                        if !hit.content.isEmpty {
-                            SearchHighlight.text(hit.content, keyword: keyword, size: 12, color: HTZColor.secondary)
-                                .lineLimit(2)
-                                .multilineTextAlignment(.leading)
+                        if !hit.content.isEmpty || !hit.displayTime.isEmpty {
+                            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                if !hit.displayTime.isEmpty {
+                                    Text(hit.displayTime)
+                                        .font(.system(size: 11).monospacedDigit())
+                                        .foregroundColor(HTZColor.hint)
+                                }
+                                if !hit.content.isEmpty {
+                                    SearchHighlight.text(hit.content, keyword: keyword, size: 12, color: HTZColor.secondary)
+                                        .lineLimit(2)
+                                        .multilineTextAlignment(.leading)
+                                }
+                            }
                         }
                     }
                     Spacer(minLength: 0)
@@ -1151,6 +1322,47 @@ public struct SearchView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 16)
                 .listRowSeparator(.hidden)
+        }
+    }
+}
+
+/// 搜索框。单独成视图，`store.query` 的变化只刷新这里。
+private struct SearchField: View {
+    @Perception.Bindable var store: StoreOf<SearchFeature>
+    var focused: FocusState<Bool>.Binding
+
+    var body: some View {
+        WithPerceptionTracking {
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(HTZColor.secondary)
+                TextField(store.searchPrompt, text: $store.query)
+                    .font(.system(size: 15))
+                    .foregroundColor(HTZColor.navTitle)
+                    .focused(focused)
+                    .submitLabel(.search)
+                    .onSubmit { store.send(.submit) }
+                if !store.query.isEmpty {
+                    Button {
+                        store.query = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 16))
+                            .foregroundColor(HTZColor.hint)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("清除")
+                }
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 36)
+            .background(HTZColor.field, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity)
+            .background(HTZColor.card)
+            .overlay(alignment: .bottom) { Rectangle().fill(HTZColor.divider).frame(height: 0.5) }
         }
     }
 }

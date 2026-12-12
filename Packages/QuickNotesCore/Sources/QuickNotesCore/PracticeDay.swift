@@ -1,5 +1,11 @@
 import Foundation
 
+/// 养气功课里用户手改过的分钟组。同步时这些组即使是 0 也要写回十年持志，
+/// 和「从没动过、分钟仍是 0」区分开，避免只点了宽两秒就把 H5 填好的静坐盖成 0。
+public enum PracticeMinuteGroup: String, Codable, Equatable, Sendable {
+    case zuo, zhan, classic, move
+}
+
 /// One day of 养气功课 as the student filled it in. 宽两秒 is not stored here: its count comes from
 /// the 宽两秒 records, so it is never typed twice.
 public struct PracticeDay: Codable, Equatable, Identifiable, Sendable {
@@ -26,9 +32,11 @@ public struct PracticeDay: Codable, Equatable, Identifiable, Sendable {
     public var noSnacks: Bool
     public var noAdditives: Bool
     public var moveMinutes: Double
-    /// 目标（十年持志的「备注」，H5 里叫「每日反省总结」，最多 15 个字，和 H5 一样）。`nil` = 在 App 里没写过，
+    /// 每日反省（十年持志的 `note`，H5 同名，最多 15 个字）。`nil` = 在 App 里没写过，
     /// 同步时保留十年持志里已有的；写过再清空是 `""`，同步时也会清掉。
     public var reflection: String?
+    /// 用户在 App 里改过的分钟组；旧数据没有这一项时当作空集合。
+    public var touchedMinuteGroups: Set<PracticeMinuteGroup>
 
     public static let reflectionLimit = 15
 
@@ -51,6 +59,7 @@ public struct PracticeDay: Codable, Equatable, Identifiable, Sendable {
         self.noAdditives = false
         self.moveMinutes = 0
         self.reflection = nil
+        self.touchedMinuteGroups = []
     }
 
     public init(from decoder: Decoder) throws {
@@ -74,6 +83,15 @@ public struct PracticeDay: Codable, Equatable, Identifiable, Sendable {
         noAdditives = try c.decodeIfPresent(Bool.self, forKey: .noAdditives) ?? false
         moveMinutes = try c.decodeIfPresent(Double.self, forKey: .moveMinutes) ?? 0
         reflection = try c.decodeIfPresent(String.self, forKey: .reflection)
+        touchedMinuteGroups = try c.decodeIfPresent(Set<PracticeMinuteGroup>.self, forKey: .touchedMinuteGroups) ?? []
+    }
+
+    public mutating func touch(_ group: PracticeMinuteGroup) {
+        touchedMinuteGroups.insert(group)
+    }
+
+    public func hasTouched(_ group: PracticeMinuteGroup) -> Bool {
+        touchedMinuteGroups.contains(group)
     }
 
     public func record(kuanCount: Int, kuanGoal: Int) -> DayRecord {
