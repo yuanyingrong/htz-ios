@@ -28,16 +28,21 @@
 - 底栏画在每个 Tab 的 NavigationStack 根上（`htzTabRoot`）。子页面盖住它；不要再单独收起/展开底栏。不要在 `RootView` body 里观察 `HTZChrome`（会在推页动画结束时整壳刷新）。
 - 封面与个人头像用 `HTZRemoteImage` / `HTZImageCache`（内存+磁盘，按路径缓存，忽略签名 query）。专辑网格、收藏、播放历史、下载、迷你条、播放列表、「我的」头像走这套；不要用 `AsyncImage` 做这些。首页推荐 banner 仍是 `AsyncImage`（未改）。
 - 头像以服务器 `headimgurl` 为准：微信登录只在服务器还没有头像时写入；已有头像（含旧的微信 `qlogo`）不再被微信新地址覆盖。手机号登录与微信登录同一 `unionid`，读同一份服务器资料。
+- 登录后绑手机：微信**必须绑**（`allowSkip=false`）；Apple **可跳过**（App Store 4.8）。登录 / 会签发会话的请求体带 `LoginDeviceInfo`（`device_id` / `platform=ios` / `device_name` / `app_version`）。
+- 应用内字号三档 `HTZFontScale`（`standard` / `large` / `xlarge`，设置页），与 H5 `htz_font_scale` 对齐；打开十年持志 / 善本 WebView 时写入。
+- 搜索（`SearchFeature`）：书架可先用 `library.cachedAlbums()`；命中专辑统计只在打开「筛选专辑」时扫（`filterOpened`）；按专辑筛选时先集数升序、同一集再按命中时间升序。
 - OpenSpec：`openspec/`；提交：`<Type>: <imperative>`。密钥走 xcconfig，模拟器样例凭据包在 `#if targetEnvironment(simulator)`。
-- 播放：点上一集/下一集**始终按列表顺序**；随机模式只在**播完自动切歌**时生效；切歌失败须恢复上一集。
+- 播放：点上一集/下一集**始终按列表顺序**；随机模式只在**播完自动切歌**时生效；切歌失败须恢复上一集。带定位的起播用 `AudioEngine.play(startAt:)`（定位完成才出声）；**同一集已在播时再点另一命中只 `seek`，不要 `replaceCurrentItem` 重开**。
+- 「经典学习」分钟（养气功课 / 十年持志同步）走 `StudyTimeTracker.classicTotals()`，**排除助眠专辑**（「黄庭禅静心助眠养生」及带括号后缀同名）；首页学习统计仍用 `totals()`，助眠计入。
+- H5 页顶栏返回：优先走 `HTZWebBackBridge` / 页内 `onBack`（SPA `window.__htzHandleBack`），有历史先退 H5 再 dismiss。
 - **远端推送**：只推 **GitHub**（`origin`）。本地可以留着 `gitee` remote，但日常推送、PR/合并申请都走 GitHub；**不要再推 Gitee**。仍推 Gitee 的只有 sibling 仓 `../sutra`。`TenYeas-Vue` 同样只推 GitHub。
 
-## Current status (2026-12-09)
-- `feature/rf-zhihao` 已合并进 GitHub `master`（PR #1 → `fed0c47`）。日常开发跟 `origin/master`；只推 GitHub，不推 Gitee。本地目录现为 `htz-ios`。
-- 已提交：日课整包 / 底栏 / 封面缓存（11-29）、同步到十年持志 `CheckInSync`（`e44f687`，默认开）、微信 / Apple 绑定手机可跳过、善本全 H5 并删原生本机善本（`c75d16d`）、宽两秒条件式归零提醒与登录/同步加固（`0f89f2e`）、同步时跳过十年持志模板里的空槽（`fa95679`）、十年持志补档不再把昵称盖成「黄庭禅用户」（`0902a3c`）。
-- 善本后续仍待：部署 sutra `api-server` + `storage-server` → H5 `deploy.sh` → App；真机验 WKWebView 选图/拍照。方案与清单见 `openspec/changes/shanben-circle/`（第 3 节原生本机优先已作废）。
-- 签名与发布：Bundle `cn.org.htz.next.HTZNext`（小组件 `cn.org.htz.next.HTZNext.widgets`）、团队 `QCGC77U855`、App Group `group.cn.org.htz.next.HTZNext`；已加 `PrivacyInfo.xcprivacy`、`ITSAppUsesNonExemptEncryption=false`、Associated Domains `applinks:app.neixinchan.com:9500`。版本 `2.1.0`（build `1`，每次上传需递增）。仓库内 AASA 已含旧版 `QCGC77U855.cn.org.htz` 与新版 `QCGC77U855.cn.org.htz.next.HTZNext`，**生产 cert-server 仍待发布**。Release 未签名编译通过（2026-11-29）；TestFlight / 外测清单见`TESTFLIGHT-EXTERNAL.md`。
-- Apple 登录与注销：iOS `AppleSignInClient`；服务端 sutra `POST /post/login/apple`（分支 `feature/shanben` @ `f3924e5`）。本机联调过；**生产 `api-server` 未部署、`HTZ_APPLE_*` 未配置**；手册在 `~/Desktop/htz-apple-deploy/`（仓外）。
-- 进行中、未归档：`openspec/changes/quick-notes/`（打卡入口和底栏以该变更为准；`openspec/specs/` 里旧的首页打卡 / 三 Tab 合同已过时）。仍开着的项：善本微信卡片分享与四施文案复核、小组件真机验收、同步到十年持志真机联调（4g.4）、宽两秒归零提醒真机验收、Siri 短语、安卓打卡入口、社区 / 导出 / 换号提醒。
-- 闹钟真机测试通过（2026-11-29）。底栏返回与封面列表出图、日课小组件尚未真机验收。主机：`http://app.htzchina.org:9100`（fake-IP 代理会导致 9100 超时，需直连）。
-- 2026-11-11 真机验收过：手机号发码登录、反馈 `image_urls`、微信分享、Keychain 登录态。`audio-engine-v2` 已归档；播放器以 `openspec/specs/player/spec.md` 为准。任务 4.5–4.7 延期。ADR-004 已废弃。
+## Current status (2026-12-12)
+- 日常开发跟 GitHub `origin/master`；只推 GitHub，不推 Gitee。本地目录 `htz-ios`。
+- **已上 master（`473c175`）**：搜索性能（书架缓存、延迟扫命中专辑、筛选按集数+时间）；搜索歌词起播定位（`play(startAt:)`、同集二次命中原地 seek、进度条不在时长未知时冲终点）；微信强制绑手机 / Apple 可跳过；`LoginDeviceInfo`；字号三档；经典学习排除助眠；闹钟编辑页与声音二级页；养气功课同步进度与「未改项不盖 H5」；WebView 返回桥与底栏安全区。包测 `SearchFeatureTests` / `PlayerFeatureTests` 已过；**真机回归见会话清单，未标 live verified**。
+- 此前已合：日课整包 / 底栏 / 封面缓存、`CheckInSync`（默认开）、善本全 H5、宽两秒归零提醒、同步跳过模板空槽、十年持志补档昵称等（详见 git log）。
+- 善本后续仍待：部署 sutra `api-server` + `storage-server` → H5 `deploy.sh` → App；真机验 WKWebView 选图/拍照。方案见 `openspec/changes/shanben-circle/`（第 3 节原生本机优先已作废；另有草稿 `main-admin-proxy.md`）。
+- 签名与发布：Bundle `cn.org.htz.next.HTZNext`（小组件 `…widgets`）、团队 `QCGC77U855`、App Group `group.cn.org.htz.next.HTZNext`；版本 `2.1.0`（build `1`，上传需递增）。**生产 cert-server / Apple 登录生产配置仍待**。TestFlight 外测见 `TESTFLIGHT-EXTERNAL.md`。
+- 进行中、未归档：`openspec/changes/quick-notes/`（`openspec/specs/` 里旧首页打卡 / 三 Tab 合同已过时）。仍开着：善本分享文案复核、小组件真机验收、同步到十年持志真机联调（4g.4）、宽两秒归零提醒真机验收、Siri 短语、安卓打卡入口、社区 / 导出 / 换号提醒。
+- 闹钟真机测过（2026-11-29）；本次闹钟 UI 改版需再验。底栏返回与封面列表出图、日课小组件尚未真机验收。主机：`http://app.htzchina.org:9100`（fake-IP 代理会导致 9100 超时，需直连）。
+- sibling：**TenYeas-Vue** / **htz-api-server-python** 各有本地提交未推（打卡/团队/善本 H5；扫码回调 HTTPS），不在本仓合并范围内。
