@@ -85,6 +85,13 @@ public class NetworkManager<Target: TargetType> {
             .eraseToAnyPublisher()
     }
 
+    /// 原始响应（含状态码与响应头）。模糊搜索要用 `X-Search-Similar` 区分失败原因。
+    public func requestResponse(_ target: Target) -> AnyPublisher<Response, NetworkError> {
+        responsePublisher(target)
+            .mapError { NetworkError.transport(Self.transportDescription($0)) }
+            .eraseToAnyPublisher()
+    }
+
     public func request<T: Codable>(_ target: Target) -> AnyPublisher<T, NetworkError> {
         return responsePublisher(target)
             .tryMap { (response: Response) -> Data in

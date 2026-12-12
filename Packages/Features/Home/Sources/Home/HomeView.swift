@@ -2,10 +2,13 @@ import SwiftUI
 import ComposableArchitecture
 import DesignSystem
 import NetworkKit
+import PlayerFeature
 
 public struct HomeView: View {
     @Perception.Bindable var store: StoreOf<HomeFeature>
     var onShowAlbums: () -> Void
+    /// 与安卓一致：日课/打卡开关关掉时不展示「我的团队」。
+    @Shared(.quickNotesEnabled) private var quickNotesEnabled
 
     public init(store: StoreOf<HomeFeature>, onShowAlbums: @escaping () -> Void = {}) {
         self.store = store
@@ -22,6 +25,9 @@ public struct HomeView: View {
                             recommendations
                             if !store.recentHistories.isEmpty {
                                 historyCard
+                            }
+                            if quickNotesEnabled {
+                                groupCard
                             }
                             studyCard
                         }
@@ -53,14 +59,14 @@ public struct HomeView: View {
 
             if store.isLoading && store.albums.isEmpty && store.recommendations.isEmpty {
                 Text("正在加载推荐内容…")
-                    .font(.system(size: 13))
+                    .htzFont(13)
                     .foregroundColor(HTZColor.hint)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 28)
             } else if let error = store.errorMessage, store.albums.isEmpty {
                 VStack(spacing: 12) {
                     Text(error)
-                        .font(.system(size: 14))
+                        .htzFont(14)
                         .foregroundColor(HTZColor.hint)
                     Button("重试") { store.send(.refresh) }
                         .buttonStyle(HTZPillButtonStyle())
@@ -87,7 +93,7 @@ public struct HomeView: View {
                 }
             } else {
                 Text("暂无推荐内容，下拉可刷新")
-                    .font(.system(size: 13))
+                    .htzFont(13)
                     .foregroundColor(HTZColor.hint)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 28)
@@ -100,7 +106,7 @@ public struct HomeView: View {
             VStack(alignment: .leading, spacing: 4) {
                 HomeModuleHeader(
                     title: "收听历史",
-                    icon: Image(systemName: "clock").font(.system(size: 16)).foregroundColor(HTZColor.secondary),
+                    icon: Image(systemName: "clock").htzFont(16).foregroundColor(HTZColor.secondary),
                     actionTitle: "更多",
                     actionColor: HTZColor.title
                 ) { store.send(.historyMoreTapped) }
@@ -125,6 +131,74 @@ public struct HomeView: View {
         }
     }
 
+    private var groupCard: some View {
+        WithPerceptionTracking {
+            Group {
+                if AuthManager.shared.unionid != nil {
+                    NavigationLink {
+                        TenYearsGroupPage()
+                    } label: {
+                        groupCardBody
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    Button {
+                        store.send(.groupTapped)
+                    } label: {
+                        groupCardBody
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private var groupCardBody: some View {
+        HTZCard {
+            VStack(alignment: .leading, spacing: 4) {
+                HomeModuleHeader(
+                    title: "我的团队",
+                    icon: Image(systemName: "person.2.fill").htzFont(15).foregroundColor(HTZColor.secondary),
+                    actionTitle: "去查看",
+                    actionColor: HTZColor.statsAccent,
+                    actionSize: 13
+                )
+                if store.groupsReady, store.groups.isEmpty {
+                    Text("还没有加入团队，点击去查看")
+                        .htzFont(13)
+                        .foregroundColor(HTZColor.hint)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 6)
+                        .padding(.bottom, 4)
+                } else {
+                    ForEach(Array(store.groups.enumerated()), id: \.element.id) { index, group in
+                        HStack(spacing: 8) {
+                            Text(group.displayName)
+                                .htzFont(14)
+                                .foregroundColor(HTZColor.title)
+                                .lineLimit(1)
+                            if group.isOwner {
+                                Text("组长")
+                                    .htzFont(11)
+                                    .foregroundColor(HTZColor.statsAccent)
+                            }
+                            Spacer(minLength: 8)
+                            Text("已打卡 \(group.checkedIn)/\(group.total)")
+                                .htzFont(13)
+                                .foregroundColor(HTZColor.statsAccent)
+                        }
+                        .padding(.vertical, 8)
+                        if index < store.groups.count - 1 {
+                            HTZDivider(leading: 0)
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+        }
+    }
+
     private var studyCard: some View {
         // ScrollView's escaping content closure loses the outer tracking scope; re-wrap
         // so accesses to `store.study` stay observable.
@@ -133,7 +207,7 @@ public struct HomeView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     HomeModuleHeader(
                         title: "学习统计",
-                        icon: Image(systemName: "chart.bar.xaxis").font(.system(size: 16)).foregroundColor(HTZColor.secondary)
+                        icon: Image(systemName: "chart.bar.xaxis").htzFont(16).foregroundColor(HTZColor.secondary)
                     )
                     HStack {
                         let parts = store.study.totalParts
@@ -148,7 +222,7 @@ public struct HomeView: View {
                         period("本月", store.study.monthText)
                     }
                     Text("近七日学习时长")
-                        .font(.system(size: 12))
+                        .htzFont(12)
                         .foregroundColor(HTZColor.hint)
                     HStack(alignment: .bottom) {
                         let peak = max(store.study.bars.map(\.milliseconds).max() ?? 0, 3_600_000)
@@ -158,7 +232,7 @@ public struct HomeView: View {
                                     .fill(index == store.study.bars.count - 1 ? HTZColor.statsAccent : HTZColor.statsTrack)
                                     .frame(width: 14, height: barHeight(bar.milliseconds, peak: peak))
                                 Text(bar.label)
-                                    .font(.system(size: 12))
+                                    .htzFont(12)
                                     .foregroundColor(HTZColor.hint)
                             }
                             .frame(maxWidth: .infinity)
@@ -180,10 +254,10 @@ public struct HomeView: View {
     private func period(_ title: String, _ value: String) -> some View {
         VStack(spacing: 4) {
             Text(title)
-                .font(.system(size: 12))
+                .htzFont(12)
                 .foregroundColor(HTZColor.hint)
             Text(value)
-                .font(.system(size: 14, weight: .bold))
+                .htzFont(14, weight: .bold)
                 .foregroundColor(HTZColor.title)
         }
         .frame(maxWidth: .infinity)
@@ -201,10 +275,10 @@ struct LibrarySearchBar: View {
             } label: {
                 HStack(spacing: 15) {
                     Image(systemName: "magnifyingglass")
-                        .font(.system(size: 14, weight: .semibold))
+                        .htzFont(14, weight: .semibold)
                         .frame(width: 16)
                     Text("搜索专辑、原文、讲解")
-                        .font(.system(size: 14))
+                        .htzFont(14)
                     Spacer()
                 }
                 .foregroundColor(HTZColor.secondary)
@@ -245,7 +319,7 @@ private struct HomeModuleHeader<Icon: View>: View {
         HStack(spacing: 6) {
             icon
             Text(title)
-                .font(.system(size: 16, weight: .bold))
+                .htzFont(16, weight: .bold)
                 .foregroundColor(HTZColor.title)
             Spacer(minLength: 0)
             if let actionTitle {
@@ -263,7 +337,7 @@ private struct HomeModuleHeader<Icon: View>: View {
     private func trailing(_ text: String) -> some View {
         HStack(spacing: 4) {
             Text(text).font(.system(size: actionSize))
-            Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
+            Image(systemName: "chevron.right").htzFont(10, weight: .semibold)
         }
         .foregroundColor(actionColor)
         .contentShape(Rectangle())
@@ -314,7 +388,7 @@ private struct RecommendationBanner: View {
                 .clipped()
 
             Text(title)
-                .font(.system(size: 15, weight: .bold))
+                .htzFont(15, weight: .bold)
                 .foregroundColor(HTZColor.title)
                 .lineLimit(1)
                 .padding(.horizontal, 12)
@@ -344,11 +418,11 @@ private struct HomeHistoryRow: View {
                 .frame(width: 44, height: 44)
             VStack(alignment: .leading, spacing: 4) {
                 Text(title)
-                    .font(.system(size: 14, weight: .bold))
+                    .htzFont(14, weight: .bold)
                     .foregroundColor(HTZColor.title)
                     .lineLimit(1)
                 Text(album)
-                    .font(.system(size: 12))
+                    .htzFont(12)
                     .foregroundColor(HTZColor.hint)
                     .lineLimit(1)
             }
@@ -356,7 +430,7 @@ private struct HomeHistoryRow: View {
             Image(systemName: "play.circle.fill")
                 .symbolRenderingMode(.palette)
                 .foregroundStyle(Color.white, Color(hex: 0x43C56A))
-                .font(.system(size: 18))
+                .htzFont(18)
         }
         .frame(minHeight: 60)
         .contentShape(Rectangle())
@@ -372,13 +446,19 @@ struct StatNumber: View {
     var body: some View {
         VStack(spacing: 2) {
             HStack(alignment: .lastTextBaseline, spacing: 2) {
-                Text(value).font(.system(size: 24, weight: .bold))
-                Text(unit).font(.system(size: 12, weight: .medium))
+                Text(value)
+                    .htzFont(24, weight: .bold)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                Text(unit)
+                    .htzFont(12, weight: .medium)
+                    .lineLimit(1)
             }
             .foregroundColor(tint)
             Text(caption)
-                .font(.system(size: 12))
+                .htzFont(12)
                 .foregroundColor(HTZColor.hint)
+                .lineLimit(1)
         }
         .frame(maxWidth: .infinity)
     }

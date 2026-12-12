@@ -119,21 +119,66 @@ public enum LibraryAPI {
         _ = try? await request(.playedCountInc(itemId: itemId))
     }
 
-    public static func search(key: String, offset: Int = 0, limit: Int = 30) async throws -> [SearchHit] {
-        let data = try await request(.search(key: key, offset: offset, limit: limit))
-        let rows = arrayPayload(try jsonObject(data))
-        return rows.enumerated().map { index, row in
+    public static func search(key: String, offset: Int = 0, limit: Int = 30, titleOnly: Bool = false) async throws -> [SearchHit] {
+        let endpoint: HTZAPI = titleOnly
+            ? .searchTitle(key: key, offset: offset, limit: limit)
+            : .search(key: key, offset: offset, limit: limit)
+        let data = try await request(endpoint)
+        return parseSearchHits(arrayPayload(try jsonObject(data)))
+    }
+
+    /// 模糊（语义）搜索：单页 top-N。失败不回落关键词搜索，文案对齐安卓 `SearchSimilarTask`。
+    public static func searchSimilar(
+        key: String,
+        limit: Int = 20,
+        excludeItemIds: [String] = []
+    ) async throws -> [SearchHit] {
+        let response = try await NetworkManager<HTZAPI>()
+            .requestResponse(.searchSimilar(key: key, limit: limit, excludeItemIds: excludeItemIds))
+            .eraseToAnyPublisher()
+            .async()
+        if response.statusCode != 200 {
+            let state = response.response?.value(forHTTPHeaderField: "X-Search-Similar")
+            throw NetworkError.apiError(similarErrorMessage(status: response.statusCode, state: state))
+        }
+        // 登录态失效仍走统一校验（401 + token invalid）。
+        if NetworkManager<HTZAPI>.consumeMainAPITokenRejection(response) {
+            throw NetworkError.unauthorized
+        }
+        return parseSearchHits(arrayPayload(try jsonObject(response.data)))
+    }
+
+    private static func parseSearchHits(_ rows: [[String: Any]]) -> [SearchHit] {
+        rows.enumerated().map { index, row in
             let sutraTitle = string(row, "sutraTitle", "sutra_title", "sutra_name")
             let title = string(row, "title", "sutra_item_title")
             let time = string(row, "time")
+            let itemId = string(row, "id")
             return SearchHit(
-                id: "\(index)-\(sutraTitle)-\(title)-\(time)",
+                id: itemId.isEmpty ? "\(index)-\(sutraTitle)-\(title)-\(time)" : itemId,
+                itemId: itemId,
                 sutraTitle: sutraTitle,
                 title: title,
                 time: time,
                 content: string(row, "content"),
                 lrcType: string(row, "lrcType", "lrc_type")
             )
+        }
+    }
+
+    private static func similarErrorMessage(status: Int, state: String?) -> String {
+        switch state {
+        case "disabled": return "模糊匹配暂未开放"
+        case "invalid": return "输入内容过长"
+        case "throttled": return "搜索的人有点多，请稍后再试"
+        case "encode-failed", "knn-failed", "upstream-failed":
+            return "模糊匹配暂不可用，请稍后再试"
+        default:
+            switch status {
+            case 400: return "输入内容过长"
+            case 429: return "搜索的人有点多，请稍后再试"
+            default: return "模糊匹配暂不可用，请稍后再试"
+            }
         }
     }
 
@@ -693,6 +738,40 @@ public enum LibraryAPI {
         return rows.compactMap { $0["date"] as? String }
     }
 
+    /// 全部打卡日期（与 H5 统计页 / 打卡首页同一接口）。失败返回 `nil`，由调用方退回按月拉取。
+    public static func checkInAllDates(userId: String) async -> [String]? {
+        guard let data = try? await request(.checkInAll(userId: userId)),
+              let json = try? JSONSerialization.jsonObject(with: data) else { return nil }
+        let rows = (json as? [[String: Any]]) ?? arrayPayload(json as? [String: Any] ?? [:])
+        return rows.compactMap { $0["date"] as? String }
+    }
+
+    /// 首页「我的团队」当日概况。成功返回列表（可空）；失败返回 `nil`（调用方保留上次结果）。
+    /// 5 分钟内复用内存缓存，对齐安卓 `GroupStatusManager`。
+    public static func groupsDailyStatus(userId: String, now: Date = Date()) async -> [GroupDailyStatus]? {
+        guard !userId.isEmpty else { return [] }
+        let date = dayKey(now)
+        if let cached = GroupsDailyStatusCache.load(userId: userId, date: date, now: now) {
+            return cached
+        }
+        guard let data = try? await request(.groupsDailyStatus(unionId: userId, date: date)),
+              let json = try? JSONSerialization.jsonObject(with: data) else { return nil }
+        let rows = (json as? [[String: Any]]) ?? arrayPayload(json as? [String: Any] ?? [:])
+        let groups = rows.compactMap { row -> GroupDailyStatus? in
+            let groupId = string(row, "groupId")
+            guard !groupId.isEmpty else { return nil }
+            return GroupDailyStatus(
+                groupId: groupId,
+                groupName: string(row, "groupName"),
+                isOwner: boolValue(row, "isOwner"),
+                total: intValue(row, "total"),
+                checkedIn: intValue(row, "checkedIn")
+            )
+        }
+        GroupsDailyStatusCache.store(groups, userId: userId, date: date, now: now)
+        return groups
+    }
+
     public static func studyRecord(userId: String) async throws -> StudyRecord {
         async let durationData = Result { try await request(.studyDuration(userId: userId)) }
         async let completedData = Result { try await request(.studyCompleted(userId: userId)) }
@@ -1013,6 +1092,42 @@ private extension Album {
 
 private extension String {
     var nilIfEmpty: String? { isEmpty ? nil : self }
+}
+
+/// 内存缓存：对齐安卓 `GroupStatusManager`（不落库，失败保留上次成功结果）。
+private enum GroupsDailyStatusCache {
+    private static let interval: TimeInterval = 5 * 60
+    private static let lock = NSLock()
+    private static var userId = ""
+    private static var date = ""
+    private static var fetchedAt: Date?
+    private static var groups: [GroupDailyStatus]?
+
+    static func load(userId: String, date: String, now: Date) -> [GroupDailyStatus]? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard self.userId == userId, self.date == date, let groups, let fetchedAt,
+              now.timeIntervalSince(fetchedAt) < interval else { return nil }
+        return groups
+    }
+
+    static func store(_ groups: [GroupDailyStatus], userId: String, date: String, now: Date) {
+        lock.lock()
+        defer { lock.unlock() }
+        self.userId = userId
+        self.date = date
+        self.fetchedAt = now
+        self.groups = groups
+    }
+}
+
+private func dayKey(_ date: Date) -> String {
+    let formatter = DateFormatter()
+    formatter.calendar = Calendar(identifier: .gregorian)
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.timeZone = .current
+    formatter.dateFormat = "yyyy-MM-dd"
+    return formatter.string(from: date)
 }
 
 

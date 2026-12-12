@@ -37,8 +37,20 @@ final class HomeTests: XCTestCase {
         XCTAssertEqual(stats.todayText, "10分钟")
         XCTAssertEqual(stats.weekText, "12分钟")
         XCTAssertEqual(stats.monthText, "12分钟")
+        XCTAssertEqual(stats.monthParts.0, "12")
+        XCTAssertEqual(stats.monthParts.1, "分钟")
         XCTAssertEqual(stats.completedLessons, 1)
         XCTAssertEqual(stats.bars.last?.milliseconds, 10 * 60 * 1000)
+
+        let longMonth = HomeStats.study(
+            durations: ["2026-10-16": 90 * 60 * 1000],
+            completed: 0,
+            now: now,
+            calendar: calendar
+        )
+        XCTAssertEqual(longMonth.monthText, "1小时30分钟")
+        XCTAssertEqual(longMonth.monthParts.0, "1.5")
+        XCTAssertEqual(longMonth.monthParts.1, "小时")
     }
 
     @MainActor
@@ -270,6 +282,39 @@ final class HomeTests: XCTestCase {
         XCTAssertEqual(hit("[01:30.50]").startSeconds, 90.5)
         XCTAssertEqual(hit("1:02:03").startSeconds, 3723)
         XCTAssertEqual(hit("").startSeconds, 0)
+    }
+
+    @MainActor
+    func testGroupsLoadedKeepsPreviousOnFailure() async {
+        var state = HomeFeature.State()
+        state.groups = [
+            GroupDailyStatus(groupId: "g1", groupName: "晨课组", isOwner: true, total: 3, checkedIn: 1)
+        ]
+        state.groupsReady = true
+        let store = TestStore(initialState: state) {
+            HomeFeature()
+        }
+        store.exhaustivity = .off
+
+        await store.send(.groupsLoaded(nil))
+        XCTAssertEqual(store.state.groups.count, 1)
+        XCTAssertTrue(store.state.groupsReady)
+
+        await store.send(.groupsLoaded([])) {
+            $0.groups = []
+            $0.groupsReady = true
+        }
+
+        await store.send(.groupsLoaded([
+            GroupDailyStatus(groupId: "g2", groupName: "晚课组", total: 5, checkedIn: 2)
+        ])) {
+            $0.groups = [GroupDailyStatus(groupId: "g2", groupName: "晚课组", total: 5, checkedIn: 2)]
+            $0.groupsReady = true
+        }
+
+        await store.send(.groupTapped) {
+            $0.toast = "请先登录"
+        }
     }
 
     private func date(_ text: String, calendar: Calendar) -> Date {

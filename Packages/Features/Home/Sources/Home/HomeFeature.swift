@@ -23,6 +23,10 @@ public struct HomeFeature {
         public var recentHistories: [ListenHistoryItem] = []
         public var historyCovers: [String: String] = [:]
         public var study = HomeStats.study(durations: [:], completed: 0)
+        /// 我的团队当日概况；失败时保留上次，未拉过则为空。
+        public var groups: [GroupDailyStatus] = []
+        /// 至少成功拉过一次（含空列表）后才显示空态文案。
+        public var groupsReady = false
         public var isLoading = false
         public var errorMessage: String?
         /// One silent retry after cold-start / post-login network blips.
@@ -45,10 +49,12 @@ public struct HomeFeature {
         case refreshStudy
         case refreshStudyLocal
         case studyLoaded(HomeStats.Study)
+        case groupsLoaded([GroupDailyStatus]?)
         case albumTapped(Album)
         case recommendationTapped(Recommendation)
         case playHistory(ListenHistoryItem)
         case historyMoreTapped
+        case groupTapped
         case path(StackActionOf<LibraryPath>)
     }
 
@@ -137,6 +143,13 @@ public struct HomeFeature {
                 state.study = study
                 return .none
 
+            case let .groupsLoaded(groups):
+                // nil = 失败且无新数据，保留原样（对齐安卓 bindGroupStatus）。
+                guard let groups else { return .none }
+                state.groups = groups
+                state.groupsReady = true
+                return .none
+
             case let .albumTapped(album):
                 state.path.append(.albumDetail(AlbumDetailFeature.State(album: album)))
                 return .none
@@ -158,6 +171,10 @@ public struct HomeFeature {
 
             case .historyMoreTapped:
                 state.path.append(.history(HistoryFeature.State()))
+                return .none
+
+            case .groupTapped:
+                state.toast = "请先登录"
                 return .none
 
             case .path:
@@ -250,6 +267,10 @@ public struct HomeFeature {
             loadRecentHistories(),
             .run { send in
                 await send(.studyLoaded(await HomeStats.loadStudy(unionid: AuthManager.shared.unionid ?? "", library: library)))
+            },
+            .run { send in
+                let unionid = AuthManager.shared.unionid ?? ""
+                await send(.groupsLoaded(await library.groupsDailyStatus(unionid)))
             }
         )
     }

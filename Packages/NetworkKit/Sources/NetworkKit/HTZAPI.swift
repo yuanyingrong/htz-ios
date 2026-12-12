@@ -35,6 +35,10 @@ public enum HTZAPI {
     case sutraCoverURL(sutraId: String, expireSeconds: Int?)
     case sutraItemFileURL(sutraId: String, sutraItemId: String, expireSeconds: Int?)
     case search(key: String, offset: Int, limit: Int)
+    /// 只匹配音频标题。参数、分页、结果结构与 `search` 相同；服务端已按专辑+标题去重。
+    case searchTitle(key: String, offset: Int, limit: Int)
+    /// 模糊（语义）匹配：单页 top-N，不分页；可选排除源行所属条目。
+    case searchSimilar(key: String, limit: Int, excludeItemIds: [String])
     case postListenHistory(itemId: String, position: Int)
     case listenHistories(pageIndex: Int, pageSize: Int)
     case deleteListenHistory(id: String)
@@ -61,10 +65,14 @@ public enum HTZAPI {
     case reportStudyCompleted(userId: String, itemIds: [String])
     case checkInUser(id: String)
     case checkInMonth(userId: String, monthDate: String)
+    /// 该用户全部打卡（统计页 / 日课累计同一口径）。
+    case checkInAll(userId: String)
     case checkInTemplate(id: String)
     case checkInDefaultTemplate
     case checkInReportByDate(userId: String, date: String)
     case saveCheckInReport(fields: [String: String])
+    /// 首页「我的团队」：当前用户相关团队某日打卡完成概况（十年持志 8081）。
+    case groupsDailyStatus(unionId: String, date: String)
     /// 善本（sutra 主服务）：全部 POST + JSON，路径形如 `get/shanben/stats`。App 只读统计，见 `ShanbenService`；
     /// 记录、行事历、善本圈都在 H5 里。
     case shanben(path: String, parameters: [String: Any])
@@ -142,9 +150,16 @@ public enum WebPage {
     public static let agreement = URL(string: "http://android.neixinchan.com/resources/agreement.html")!
     public static let privacy = URL(string: "http://android.neixinchan.com/resources/privacy.html")!
     /// 十年持志打卡 H5。Debug 可用 `HTZ_H5_BASE`（如 `http://10.255.160.19:8080/`）指到本机 TenYeas-Vue。
+    /// 打卡页挂在 `/shanben/`，但必须用 **http** 打开：H5 打卡接口是 `http://…:8081`，
+    /// 用 https 进页会被 WKWebView 当混合内容拦掉（旧 `/tenyears/` 也是 http）。
     public static var tenYears: URL {
         h5Override(path: "#/tenyearsHome")
-            ?? URL(string: "http://app.htzchina.org/tenyears/#/tenyearsHome")!
+            ?? URL(string: "http://app.htzchina.org/shanben/#/tenyearsHome")!
+    }
+    /// 十年持志「我的团队」H5（与打卡同站、同鉴权；安卓 `HTZ_TEN_YEARS_GROUP_URL`）。
+    public static var tenYearsGroup: URL {
+        h5Override(path: "#/group")
+            ?? URL(string: "http://app.htzchina.org/shanben/#/group")!
     }
     /// 善本 H5（独立目录 `/shanben/`，不跟十年持志共用站点目录）：行事历、我的善本、善本圈都在里面。
     /// 登录靠 App 往 localStorage 写的 `htz_token`。
@@ -169,13 +184,14 @@ public enum WebPage {
 extension HTZAPI: TargetType {
     public var baseURL: URL {
         switch self {
-        case .search:
+        case .search, .searchTitle, .searchSimilar:
             return APIHost.search
         case .addUserInfo, .userInfo, .userInfoByPhone, .updateUserInfo, .sendSms, .secureKey, .bindTelephone, .notifications,
              .markNotificationsRead, .feedbackAdd, .feedbackUpload, .studyDuration, .studyCompleted,
              .reportUsage, .reportStudyCompleted:
             return APIHost.personal
-        case .checkInUser, .checkInMonth, .checkInTemplate, .checkInDefaultTemplate, .checkInReportByDate, .saveCheckInReport, .ensureCheckInUser:
+        case .checkInUser, .checkInMonth, .checkInAll, .checkInTemplate, .checkInDefaultTemplate,
+             .checkInReportByDate, .saveCheckInReport, .ensureCheckInUser, .groupsDailyStatus:
             return APIHost.checkIn
         default:
             return APIHost.main
@@ -201,6 +217,8 @@ extension HTZAPI: TargetType {
         case .sutraCoverURL: return "get/sutra/cover_url"
         case .sutraItemFileURL: return "get/sutra/item/file_url"
         case .search: return "search"
+        case .searchTitle: return "search_title"
+        case .searchSimilar: return "similar"
         case .postListenHistory: return "post/listen/history"
         case .listenHistories: return "get/listen/histories"
         case .deleteListenHistory: return "delete/listen/history"
@@ -227,10 +245,12 @@ extension HTZAPI: TargetType {
         case .reportStudyCompleted: return "study/completed/report"
         case .checkInUser: return "getById"
         case .checkInMonth: return "getReportInfoListByIdAndMonth"
+        case .checkInAll: return "getReportInfoListById"
         case .checkInTemplate: return "getReportTemplateById"
         case .checkInDefaultTemplate: return "getAllDefaultTemplate2"
         case .checkInReportByDate: return "getReportInfoByUserIdAndDate"
         case .saveCheckInReport: return "saveReportInfo"
+        case .groupsDailyStatus: return "getMyGroupsDailyStatus"
         case let .shanben(path, _): return path
         }
     }
@@ -238,8 +258,8 @@ extension HTZAPI: TargetType {
     public var method: Moya.Method {
         switch self {
         case .userInfo, .userInfoByPhone, .sendSms, .secureKey, .bindTelephone,
-             .studyDuration, .studyCompleted, .checkInUser, .checkInMonth,
-             .checkInTemplate, .checkInDefaultTemplate, .checkInReportByDate:
+             .studyDuration, .studyCompleted, .checkInUser, .checkInMonth, .checkInAll,
+             .checkInTemplate, .checkInDefaultTemplate, .checkInReportByDate, .groupsDailyStatus:
             return .get
         case .playedCountInc:
             return .put
@@ -259,16 +279,17 @@ extension HTZAPI: TargetType {
         case let .playedCountInc(itemId):
             return json(["id": itemId])
         case let .login(code):
-            return json(["code": code])
+            return json(LoginDeviceInfo.merge(into: ["code": code]))
         case let .loginWithSms(mobile, code):
-            return json(["mobile": mobile, "code": code])
+            return json(LoginDeviceInfo.merge(into: ["mobile": mobile, "code": code]))
         case let .sendLoginSms(mobile):
             return json(["mobile": mobile])
         case let .ensureCheckInUser(parameters):
             // 只补用户档（人），不写 templateId；open=1 才会进打卡圈。
             return .requestParameters(parameters: parameters, encoding: URLEncoding.httpBody)
-        case let .loginWithUnionid(parameters), let .loginWithApple(parameters), let .updateUserInfo(parameters),
-             let .feedbackAdd(parameters), let .addUserInfo(parameters):
+        case let .loginWithUnionid(parameters), let .loginWithApple(parameters):
+            return json(LoginDeviceInfo.merge(into: parameters))
+        case let .updateUserInfo(parameters), let .feedbackAdd(parameters), let .addUserInfo(parameters):
             return json(parameters)
         case .deleteAccount, .cancelDeleteAccount:
             return .requestPlain
@@ -280,8 +301,14 @@ extension HTZAPI: TargetType {
             var params: [String: Any] = ["sutra_id": sutraId, "sutra_item_id": sutraItemId]
             if let expireSeconds { params["expire_seconds"] = expireSeconds }
             return json(params)
-        case let .search(key, offset, limit):
+        case let .search(key, offset, limit), let .searchTitle(key, offset, limit):
             return json(["key": key, "output_offset": offset, "max_outputs": limit])
+        case let .searchSimilar(key, limit, excludeItemIds):
+            var params: [String: Any] = ["key": key, "max_outputs": limit]
+            if !excludeItemIds.isEmpty {
+                params["exclude_item_ids"] = excludeItemIds
+            }
+            return json(params)
         case let .postListenHistory(itemId, position):
             return json(["sutra_item_id": itemId, "last_position": position])
         case let .listenHistories(pageIndex, pageSize), let .notifications(pageIndex, pageSize):
@@ -316,7 +343,7 @@ extension HTZAPI: TargetType {
             if let existingUnionID, !existingUnionID.isEmpty {
                 params["existing_union_id"] = existingUnionID
             }
-            return json(params)
+            return json(LoginDeviceInfo.merge(into: params))
         case let .feedbackUpload(attachment, filename):
             let file: MultipartFormData
             switch attachment {
@@ -339,6 +366,8 @@ extension HTZAPI: TargetType {
             return query(["id": id])
         case let .checkInMonth(userId, monthDate):
             return query(["userId": userId, "monthDate": monthDate])
+        case let .checkInAll(userId):
+            return query(["userId": userId])
         case let .checkInTemplate(id):
             return query(["id": id])
         case .checkInDefaultTemplate:
@@ -347,6 +376,8 @@ extension HTZAPI: TargetType {
             return query(["userId": userId, "date": date])
         case let .saveCheckInReport(fields):
             return .requestParameters(parameters: fields, encoding: URLEncoding.httpBody)
+        case let .groupsDailyStatus(unionId, date):
+            return query(["unionId": unionId, "date": date])
         case let .shanben(_, parameters):
             return json(parameters)
         }

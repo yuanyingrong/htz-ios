@@ -14,6 +14,10 @@ public struct LibraryClient: Sendable {
     public var purchase: @Sendable (_ sutraId: String) async throws -> AlbumPurchase
     public var fileURL: @Sendable (_ sutraId: String, _ itemId: String) async throws -> MediaFileURLs
     public var search: @Sendable (_ key: String, _ offset: Int, _ limit: Int) async throws -> [SearchHit]
+    /// 只搜音频标题（`/search/search_title`）。参数与 `search` 相同。
+    public var searchTitle: @Sendable (_ key: String, _ offset: Int, _ limit: Int) async throws -> [SearchHit] = { _, _, _ in [] }
+    /// 模糊匹配（`/search/similar`），单页；`excludeItemIds` 用于「找相似」排除源行条目。
+    public var searchSimilar: @Sendable (_ key: String, _ limit: Int, _ excludeItemIds: [String]) async throws -> [SearchHit] = { _, _, _ in [] }
     public var incrementPlayedCount: @Sendable (_ itemId: String) async -> Void
 
     public var favorites: @Sendable () async throws -> [FavoriteItem]
@@ -49,6 +53,10 @@ public struct LibraryClient: Sendable {
 
     public var checkInStartMonth: @Sendable (_ userId: String) async -> String? = { _ in nil }
     public var checkInDates: @Sendable (_ userId: String, _ month: String) async -> [String] = { _, _ in [] }
+    /// 全量打卡日期；`nil` = 接口失败，调用方按月回退。
+    public var checkInAllDates: @Sendable (_ userId: String) async -> [String]? = { _ in nil }
+    /// 首页「我的团队」；`nil` = 请求失败，调用方保留上次结果。
+    public var groupsDailyStatus: @Sendable (_ userId: String) async -> [GroupDailyStatus]? = { _ in nil }
     public var studyRecord: @Sendable (_ userId: String) async throws -> StudyRecord
     public var reportStudyDuration: @Sendable (_ durations: [String: Int]) async -> Bool = { _ in false }
     public var reportStudyCompleted: @Sendable (_ itemIds: [String]) async -> Bool = { _ in false }
@@ -67,6 +75,8 @@ extension LibraryClient: DependencyKey {
         purchase: { try await LibraryAPI.purchase(sutraId: $0) },
         fileURL: { try await LibraryAPI.fileURL(sutraId: $0, itemId: $1) },
         search: { try await LibraryAPI.search(key: $0, offset: $1, limit: $2) },
+        searchTitle: { try await LibraryAPI.search(key: $0, offset: $1, limit: $2, titleOnly: true) },
+        searchSimilar: { try await LibraryAPI.searchSimilar(key: $0, limit: $1, excludeItemIds: $2) },
         incrementPlayedCount: { await LibraryAPI.incrementPlayedCount(itemId: $0) },
         favorites: { try await LibraryAPI.favorites() },
         addFavorite: { try await LibraryAPI.addFavorite(itemId: $0) },
@@ -90,6 +100,8 @@ extension LibraryClient: DependencyKey {
         uploadFeedbackAttachment: { try await LibraryAPI.uploadFeedbackAttachment($0, filename: $1) },
         checkInStartMonth: { await LibraryAPI.checkInStartMonth(userId: $0) },
         checkInDates: { await LibraryAPI.checkInDates(userId: $0, month: $1) },
+        checkInAllDates: { await LibraryAPI.checkInAllDates(userId: $0) },
+        groupsDailyStatus: { await LibraryAPI.groupsDailyStatus(userId: $0) },
         studyRecord: { try await LibraryAPI.studyRecord(userId: $0) },
         reportStudyDuration: { await LibraryAPI.reportStudyDuration($0) },
         reportStudyCompleted: { await LibraryAPI.reportStudyCompleted(itemIds: $0) },

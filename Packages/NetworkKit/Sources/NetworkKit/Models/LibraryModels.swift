@@ -41,14 +41,25 @@ public struct AlbumPurchase: Equatable, Sendable {
 
 public struct SearchHit: Equatable, Identifiable, Sendable {
     public var id: String
+    /// 服务端条目 id（响应里的 `id`）。有值时结果行可「找相似」并做排除；没有则空串。
+    public var itemId: String
     public var sutraTitle: String
     public var title: String
     public var time: String
     public var content: String
     public var lrcType: String
 
-    public init(id: String, sutraTitle: String, title: String, time: String, content: String, lrcType: String) {
+    public init(
+        id: String,
+        itemId: String = "",
+        sutraTitle: String,
+        title: String,
+        time: String,
+        content: String,
+        lrcType: String
+    ) {
         self.id = id
+        self.itemId = itemId
         self.sutraTitle = sutraTitle
         self.title = title
         self.time = time
@@ -180,6 +191,34 @@ public struct StudyRecord: Equatable, Sendable {
     public init(durations: [String: Int] = [:], completedLessons: Int = 0) {
         self.durations = durations
         self.completedLessons = completedLessons
+    }
+}
+
+/// 首页「我的团队」一行：十年持志 `getMyGroupsDailyStatus` 的当日完成概况。
+public struct GroupDailyStatus: Equatable, Identifiable, Sendable {
+    public var id: String { groupId }
+    public var groupId: String
+    public var groupName: String
+    public var isOwner: Bool
+    public var total: Int
+    public var checkedIn: Int
+
+    public init(
+        groupId: String,
+        groupName: String,
+        isOwner: Bool = false,
+        total: Int = 0,
+        checkedIn: Int = 0
+    ) {
+        self.groupId = groupId
+        self.groupName = groupName
+        self.isOwner = isOwner
+        self.total = total
+        self.checkedIn = checkedIn
+    }
+
+    public var displayName: String {
+        groupName.isEmpty ? groupId : groupName
     }
 }
 
