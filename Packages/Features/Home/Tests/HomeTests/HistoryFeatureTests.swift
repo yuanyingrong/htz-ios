@@ -74,6 +74,7 @@ extension HistoryFeatureTests {
             $0.library.albums = { [Album(id: "s", name: "A", imageUrl: nil)] }
             $0.library.cachedHistories = { cached }
             $0.library.coverURL = { _ in nil }
+            $0.library.cachedCoverURL = { _ in nil }
             $0.library.histories = {
                 for await _ in gate.stream { break }
                 return cached
