@@ -65,6 +65,18 @@ public enum HTZImage {
     public static var menu: Image { Image("htzMenu", bundle: .module) }
     public static var download: Image { Image("htzDownload", bundle: .module) }
     public static var downloaded: Image { Image("htzDownloaded", bundle: .module) }
+    // 功能图标：与 Android 同一套（favorite / play_icn_loved / history / notification / setting），
+    // 「我的」菜单、空状态、播放页、专辑页都用这些，不再混用 SF Symbols。
+    /// 收藏（空心星）。
+    public static var favorite: Image { Image("htzFavorite", bundle: .module) }
+    /// 已收藏（实心星）。
+    public static var favorited: Image { Image("htzFavorited", bundle: .module) }
+    /// 播放历史（时钟）。
+    public static var history: Image { Image("htzHistory", bundle: .module) }
+    /// 系统通知（铃铛）。
+    public static var notification: Image { Image("htzNotification", bundle: .module) }
+    /// 系统设置（齿轮）。
+    public static var settings: Image { Image("htzSettings", bundle: .module) }
     public static var playCount: Image { Image("htzPlayCount", bundle: .module) }
     public static var time: Image { Image("htzTime", bundle: .module) }
     public static var shareWeChat: Image { Image("htzShareWeChat", bundle: .module) }
@@ -180,6 +192,7 @@ public struct HTZSectionHeader: View {
 /// A white settings/menu row: optional icon, title, trailing value, red dot and chevron.
 public struct HTZMenuRow: View {
     private let icon: String?
+    private let iconImage: Image?
     private let title: String
     private let value: String?
     private let showsDot: Bool
@@ -187,6 +200,17 @@ public struct HTZMenuRow: View {
 
     public init(icon: String? = nil, title: String, value: String? = nil, showsDot: Bool = false, showsChevron: Bool = true) {
         self.icon = icon
+        self.iconImage = nil
+        self.title = title
+        self.value = value
+        self.showsDot = showsDot
+        self.showsChevron = showsChevron
+    }
+
+    /// 用 `HTZImage` 里的位图图标（与 Android 同款）。
+    public init(image: Image, title: String, value: String? = nil, showsDot: Bool = false, showsChevron: Bool = true) {
+        self.icon = nil
+        self.iconImage = image
         self.title = title
         self.value = value
         self.showsDot = showsDot
@@ -195,7 +219,13 @@ public struct HTZMenuRow: View {
 
     public var body: some View {
         HStack(spacing: 12) {
-            if let icon {
+            if let iconImage {
+                iconImage
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 22, height: 22)
+                    .frame(width: 24)
+            } else if let icon {
                 Image(systemName: icon)
                     .htzFont(18)
                     .foregroundColor(HTZColor.title)
@@ -397,17 +427,34 @@ public struct HTZRemoteImage: View {
 public struct HTZEmptyView: View {
     private let text: String
     private let icon: String
+    private let image: Image?
 
     public init(_ text: String = "暂无数据", icon: String = "tray") {
         self.text = text
         self.icon = icon
+        self.image = nil
+    }
+
+    /// 用 `HTZImage` 里的位图图标（与 Android 同款）。
+    public init(_ text: String, image: Image) {
+        self.text = text
+        self.icon = ""
+        self.image = image
     }
 
     public var body: some View {
         VStack(spacing: 10) {
-            Image(systemName: icon)
-                .htzFont(36)
-                .foregroundColor(HTZColor.hint.opacity(0.6))
+            if let image {
+                image
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 40, height: 40)
+                    .opacity(0.4)
+            } else {
+                Image(systemName: icon)
+                    .htzFont(36)
+                    .foregroundColor(HTZColor.hint.opacity(0.6))
+            }
             Text(text)
                 .htzFont(14)
                 .foregroundColor(HTZColor.hint)

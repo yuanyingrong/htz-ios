@@ -267,9 +267,16 @@ public struct FullPlayerView: View {
                 }
                 .buttonStyle(.plain)
                 Spacer()
-                panelButton(store.isFavorite ? "star.fill" : "star") {
-                    store.send(.toggleFavorite)
+                Button { store.send(.toggleFavorite) } label: {
+                    (store.isFavorite ? HTZImage.favorited : HTZImage.favorite)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 22, height: 22)
+                        .frame(width: 40, height: 40)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel(store.isFavorite ? "取消收藏" : "收藏")
                 Spacer()
                 Button {
                     store.send(.cyclePlayMode)
@@ -759,9 +766,10 @@ private struct PlaylistRow: View {
             .buttonStyle(.plain)
 
             Button(action: onFavorite) {
-                Image(systemName: isFavorite ? "star.fill" : "star")
-                    .htzFont(17)
-                    .foregroundColor(isFavorite ? PlayerPalette.title : PlaylistStyle.normalTitle)
+                (isFavorite ? HTZImage.favorited : HTZImage.favorite)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 20, height: 20)
                     .frame(width: 34, height: 44)
                     .contentShape(Rectangle())
             }

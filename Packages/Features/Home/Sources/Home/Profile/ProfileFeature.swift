@@ -218,18 +218,18 @@ public struct ProfileView: View {
                         header
                         studyStrip
                         VStack(spacing: 0) {
-                            menu("heart", "我的收藏") { store.send(.favoritesTapped) }
+                            menu(HTZImage.favorite, "我的收藏") { store.send(.favoritesTapped) }
                             HTZDivider(leading: 52)
-                            menu("clock", "播放历史") { store.send(.historyTapped) }
+                            menu(HTZImage.history, "播放历史") { store.send(.historyTapped) }
                             HTZDivider(leading: 52)
-                            menu("arrow.down.circle", "下载管理") { store.send(.downloadsTapped) }
+                            menu(HTZImage.download, "下载管理") { store.send(.downloadsTapped) }
                         }
                         VStack(spacing: 0) {
-                            menu("bell", "系统通知", dot: store.unreadNotices > 0) { store.send(.notificationsTapped) }
+                            menu(HTZImage.notification, "系统通知", dot: store.unreadNotices > 0) { store.send(.notificationsTapped) }
                             HTZDivider(leading: 52)
                             menu("text.bubble", "意见反馈") { store.send(.feedbackTapped) }
                             HTZDivider(leading: 52)
-                            menu("gearshape", "系统设置") { store.send(.settingsTapped) }
+                            menu(HTZImage.settings, "系统设置") { store.send(.settingsTapped) }
                         }
                         footer
                     }
@@ -314,6 +314,14 @@ public struct ProfileView: View {
         .frame(maxWidth: .infinity)
         .padding(.top, 36)
         .padding(.bottom, 8)
+    }
+
+    /// 位图图标（与 Android 同款，见 `HTZImage`）。
+    private func menu(_ image: Image, _ title: String, dot: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HTZMenuRow(image: image, title: title, showsDot: dot)
+        }
+        .buttonStyle(.plain)
     }
 
     private func menu(_ icon: String, _ title: String, dot: Bool = false, action: @escaping () -> Void) -> some View {

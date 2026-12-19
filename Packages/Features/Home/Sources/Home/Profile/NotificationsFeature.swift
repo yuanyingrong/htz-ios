@@ -175,7 +175,7 @@ struct NotificationsView: View {
                 if store.isLoading && store.items.isEmpty {
                     ProgressView()
                 } else if store.items.isEmpty && store.inbox.retry.isEmpty {
-                    HTZEmptyView("暂无通知", icon: "bell")
+                    HTZEmptyView("暂无通知", image: HTZImage.notification)
                 }
             }
             .refreshable { await store.send(.onAppear).finish() }

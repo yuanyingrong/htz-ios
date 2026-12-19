@@ -226,12 +226,20 @@ public struct AlbumDetailView: View {
                         Button {
                             store.send(.favoriteTapped(item))
                         } label: {
-                            Label(store.favorites[item.id] != nil ? "取消收藏" : "收藏", systemImage: "heart")
+                            Label {
+                                Text(store.favorites[item.id] != nil ? "取消收藏" : "收藏")
+                            } icon: {
+                                store.favorites[item.id] != nil ? HTZImage.favorited : HTZImage.favorite
+                            }
                         }
                         Button {
                             store.send(.downloadTapped(item))
                         } label: {
-                            Label("下载", systemImage: "arrow.down.circle")
+                            Label {
+                                Text("下载")
+                            } icon: {
+                                HTZImage.download
+                            }
                         }
                     }
                     .id(item.id)
