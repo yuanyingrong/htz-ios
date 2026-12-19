@@ -129,6 +129,8 @@ private struct HTZOptionalPageChrome: ViewModifier {
 }
 
 public struct HTZWebView: UIViewRepresentable {
+    public static var onShanbenChanged: (@MainActor (String, [String]) -> Void)?
+    private static let shanbenMessage = "htzShanbenChanged"
     private let content: HTZWebContent
     private let localStorage: [String: String]
     private let resetsSiteData: Bool
@@ -159,6 +161,10 @@ public struct HTZWebView: UIViewRepresentable {
         let configuration = WKWebViewConfiguration()
         configuration.userContentController.add(context.coordinator, name: HTZWebMediaPicker.messageName)
         configuration.userContentController.addUserScript(HTZWebMediaPicker.bridgeScript)
+        if let token = localStorage["htz_token"], !token.isEmpty {
+            context.coordinator.shanbenToken = token
+            configuration.userContentController.add(context.coordinator, name: Self.shanbenMessage)
+        }
         context.coordinator.localStorage = localStorage
         if let script = Self.storageScript(localStorage) {
             configuration.userContentController.addUserScript(
@@ -214,6 +220,7 @@ public struct HTZWebView: UIViewRepresentable {
     public static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
         coordinator.excelExport?.uninstall()
         coordinator.excelExport = nil
+        uiView.configuration.userContentController.removeScriptMessageHandler(forName: Self.shanbenMessage)
         uiView.configuration.userContentController.removeScriptMessageHandler(forName: HTZWebMediaPicker.messageName)
         coordinator.backBridge?.webView = nil
         coordinator.webView = nil
@@ -245,6 +252,7 @@ public struct HTZWebView: UIViewRepresentable {
         var backBridge: HTZWebBackBridge?
         var observation: NSKeyValueObservation?
         var loaded: HTZWebContent?
+        var shanbenToken: String?
         var localStorage: [String: String] = [:]
         weak var webView: WKWebView?
         var mediaSession: HTZWebMediaPicker.Session?
@@ -285,6 +293,15 @@ public struct HTZWebView: UIViewRepresentable {
             _ userContentController: WKUserContentController,
             didReceive message: WKScriptMessage
         ) {
+            if message.name == HTZWebView.shanbenMessage {
+                guard message.frameInfo.isMainFrame, case let .url(entry)? = loaded,
+                      let source = message.frameInfo.request.url, source.host != nil,
+                      source.scheme == entry.scheme, source.host == entry.host, source.port == entry.port,
+                      let token = shanbenToken, let dates = message.body as? [String],
+                      (1...2).contains(dates.count) else { return }
+                HTZWebView.onShanbenChanged?(token, dates)
+                return
+            }
             guard message.name == HTZWebMediaPicker.messageName else { return }
             guard let webView = webView ?? (message.webView) else { return }
             let body = message.body as? [String: Any] ?? [:]

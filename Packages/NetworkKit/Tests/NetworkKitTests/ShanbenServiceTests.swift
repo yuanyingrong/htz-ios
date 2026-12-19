@@ -42,6 +42,23 @@ final class ShanbenServiceTests: XCTestCase {
         XCTAssertEqual(parameters["to"] as? String, "2026-12-02")
     }
 
+    func testDayCountsReadsAllPagesAndRejectsMalformedData() async throws {
+        let paged = ShanbenService { target in
+            guard case let .shanben(_, parameters) = target else { throw ShanbenError.malformed }
+            let page = parameters["page_index"] as? Int
+            let rows = (page == 0 ? 0..<100 : 100..<101).map { ["id": String($0)] }
+            return (200, try JSONSerialization.data(withJSONObject: ["code": 200, "data": rows]))
+        }
+        let counts = try await paged.dayCounts(on: "2026-12-02")
+        XCTAssertEqual(counts.total, 101)
+        for body in [#"{"code":200}"#, #"{"code":200,"data":{}}"#, #"{"code":200,"data":[{}]}"#] {
+            do {
+                _ = try await service(body: body).dayCounts(on: "2026-12-02")
+                XCTFail("数据格式错误时不能覆盖为零")
+            } catch ShanbenError.malformed {}
+        }
+    }
+
     func testDayCountsTreatsNullAsEmpty() async throws {
         let counts = try await service(body: #"{"code":200,"data":null}"#).dayCounts(on: "2026-12-02")
         XCTAssertEqual(counts, ShanbenDayCounts(total: 0))

@@ -3,12 +3,12 @@ import Foundation
 import NetworkKit
 import QuickNotesCore
 
-/// 把当日「养气功课」数据映射并提交到「十年持志」（8081 `/saveReportInfo`）。
+/// 把当日「养气功课」数据映射并提交到「十年持志」（8081 `/patchReportInfo`）。
 /// 映射和网络都在 `QuickNotesCore.CheckInSync`（小组件扩展也用它），这里只留页面和测试用的入口。
 public enum PracticeCheckInSync {
     public static var fallbackTitles: [String] { CheckInPayload.fallbackTitles }
 
-    /// 生成 `POST /saveReportInfo` 表单字段。保留 `context.existing` 里当天已在十年持志填好的内容。
+    /// 生成合并预览。保留 `context.existing` 里当天已在十年持志填好的内容。
     public static func buildPayload(
         userId: String,
         day: PracticeDay,
@@ -56,49 +56,13 @@ extension PracticeCheckInClient: DependencyKey {
         setAutoSyncEnabled: { enabled in
             CheckInSync.setEnabled(enabled, account: AuthManager.shared.unionid)
         },
-        sync: { day, waitCount, stage, now in
-            guard let userId = AuthManager.shared.unionid, !userId.isEmpty else {
-                throw CheckInSyncError.signedOut
-            }
-            // 页面内存态优先（刚点的早/午/晚）；磁盘仅在内存三餐都空时补洞。
-            @Dependency(\.practiceStore) var practiceStore
-            var fresh = day
-            if [day.breakfast, day.lunch, day.dinner].allSatisfy({ $0 == .unset }),
-               let stored = practiceStore.all().first(where: { $0.id == day.id }) {
-                fresh = stored
-            }
-            QuickNotesShared.setCheckInBaseURL(APIHost.checkIn)
-            let host = APIHost.checkIn
-            let remote = CheckInRemote(baseURL: host)
-            #if DEBUG
-            print("[PracticeCheckInSync] checkIn host = \(host.absoluteString) account=\(userId)")
-            #endif
-            let deeds = await DeedCountsSource.counts(on: fresh.dayStart, account: userId)
-            do {
-                try await CheckInSync.sync(
-                    day: fresh,
-                    waitCount: waitCount,
-                    stage: stage,
-                    deeds: deeds,
-                    share: WaitNotes.text(on: fresh.dayStart),
-                    now: now,
-                    account: userId,
-                    remote: remote
-                )
-            } catch {
-                #if DEBUG
-                let detail = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-                throw NSError(
-                    domain: "PracticeCheckInSync",
-                    code: (error as NSError).code,
-                    userInfo: [NSLocalizedDescriptionKey: "\(detail) · \(host.host ?? host.absoluteString)"]
-                )
-                #else
-                throw error
-                #endif
-            }
-            // 这一趟已经把今天发出去了，别让稍后的「记录有变化」再重复发一遍。
-            await CheckInSyncCenter.shared.settle(day: fresh.dayStart)
+        sync: { day, _, _, now in
+            guard let userId = AuthManager.shared.unionid, !userId.isEmpty,
+                  QuickNotesShared.account == userId else { throw CheckInSyncError.signedOut }
+            guard CheckInSync.isEnabled(account: userId) else { return }
+            CheckInSync.markDirty(day.dayStart, account: userId)
+            try await CheckInSync.flush(now: now, account: userId,
+                                        remote: CheckInRemote(baseURL: APIHost.checkIn), markToday: false)
         }
     )
 
@@ -135,21 +99,27 @@ public actor CheckInSyncCenter {
     public static let statusDidChange = Notification.Name("htz.checkInSync.status")
 
     private var pending: Task<Void, Never>?
-    private var running = false
+    private var worker: Task<Void, Never>?
     private var again = false
 
     private init() {
         // 系统设置里把开关打开：马上把今天发一次。
         NotificationCenter.default.addObserver(forName: CheckInSync.enabledDidChange, object: nil, queue: nil) { _ in
-            CheckInSyncCenter.shared.kick()
+            let center = CheckInSyncCenter.shared
+            if CheckInSync.isEnabled(account: AuthManager.shared.unionid) {
+                center.kick()
+            } else {
+                Task { await center.cancelIfDisabled() }
+            }
         }
     }
 
     /// 记录变了：记下来并稍后发。可以在任何线程调用，不等结果。
-    public nonisolated func kick() {
+    public nonisolated func kick(day: Date = Date(), fields: Set<CheckInField> = [.backfill, .growth, .deeds]) {
         guard let account = AuthManager.shared.unionid, !account.isEmpty,
               CheckInSync.isEnabled(account: account) else { return }
-        CheckInSync.markDirty(Date(), account: account)
+        guard !fields.isEmpty else { return }
+        CheckInSync.markDirty(day, account: account, fields: fields)
         Task { await self.schedule(after: 1.0) }
     }
 
@@ -160,13 +130,11 @@ public actor CheckInSyncCenter {
         Task { await self.schedule(after: 0) }
     }
 
-    /// 页面里已经直接发过今天了：撤掉排着的重复一趟和待发记号。
-    public func settle(day: Date) {
+    private func cancelIfDisabled() {
+        guard !CheckInSync.isEnabled(account: AuthManager.shared.unionid) else { return }
         pending?.cancel()
-        pending = nil
-        if let account = AuthManager.shared.unionid {
-            CheckInSync.markSettled(day, account: account)
-        }
+        worker?.cancel()
+        again = false
     }
 
     public nonisolated static func postStatus(_ status: CheckInSyncUIStatus) {
@@ -200,51 +168,51 @@ public actor CheckInSyncCenter {
         pending = Task { [weak self] in
             if delay > 0 { try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) }
             guard !Task.isCancelled else { return }
-            await self?.run()
+            await self?.start()
         }
     }
 
+    private func start() {
+        guard worker == nil else { again = true; return }
+        worker = Task { await self.run() }
+    }
+
     private func run() async {
-        if running {
-            again = true
-            return
-        }
-        running = true
-        defer { running = false }
-        Self.postStatus(.syncing)
-        repeat {
-            again = false
-            guard let account = AuthManager.shared.unionid, !account.isEmpty else {
-                Self.postStatus(.failed("请先登录"))
-                return
+        defer {
+            worker = nil
+            if again {
+                again = false
+                schedule(after: 0)
             }
-            QuickNotesShared.setAccount(account)
+        }
+        guard let account = AuthManager.shared.unionid, !account.isEmpty,
+              QuickNotesShared.account == account, CheckInSync.isEnabled(account: account),
+              !Task.isCancelled else { return }
+        Self.postStatus(.syncing)
+        do {
             QuickNotesShared.setCheckInBaseURL(APIHost.checkIn)
             refreshListening(account: account)
-            do {
-                try await CheckInSync.flush(
-                    account: account,
-                    remote: CheckInRemote(baseURL: APIHost.checkIn),
-                    markToday: false
-                )
-            } catch {
-                #if DEBUG
-                print("[CheckInSyncCenter] sync failed: \(error)")
-                #endif
-                let message = (error as? LocalizedError)?.errorDescription
-                    ?? error.localizedDescription
-                Self.postStatus(.failed(message.isEmpty ? "请稍后重试" : message))
-                return // 待发记号还在，下次回到前台再补。
-            }
-        } while again
-        Self.postStatus(.succeeded)
+            try await CheckInSync.flush(
+                account: account,
+                remote: CheckInRemote(baseURL: APIHost.checkIn),
+                markToday: false
+            )
+            guard !Task.isCancelled, AuthManager.shared.unionid == account,
+                  CheckInSync.isEnabled(account: account) else { return }
+            Self.postStatus(.succeeded)
+        } catch {
+            guard !Task.isCancelled, AuthManager.shared.unionid == account,
+                  CheckInSync.isEnabled(account: account) else { return }
+            let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            Self.postStatus(.failed(message.isEmpty ? "请稍后重试" : message))
+        }
     }
 
     /// 今天收听了多久、听了哪些专辑，在发之前补进今天的养气功课，让「经典学习」跟着走。
     private func refreshListening(account: String) {
         @Dependency(\.listenTime) var listenTime
         let now = Date()
-        let store = PracticeReader.sharedStore()
+        let store = RecordStore<PracticeDay>(name: "practice", account: { account })
         let key = NoteCalendar.dayKey(now)
         let existing = store.all().first { $0.id == key }
         var day = existing ?? PracticeDay(dayStart: now)
@@ -258,8 +226,9 @@ public actor CheckInSyncCenter {
             day.classicStudyAlbumNames = albums
             changed = true
         }
-        guard changed else { return }
+        guard changed, AuthManager.shared.unionid == account else { return }
         if existing != nil { store.replace(day) } else { store.add(day) }
+        CheckInSync.markDirty(now, account: account, fields: [.study, .growth])
         QuickNotesShared.reloadWidgets()
     }
 }

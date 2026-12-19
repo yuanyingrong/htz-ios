@@ -14,16 +14,17 @@ public struct PracticeStoreClient: Sendable {
     }
 
     /// `didChange` runs after every write; the live store uses it to refresh the 养气功课 widget and sync 十年持志.
-    static func make(_ store: RecordStore<PracticeDay>, didChange: @escaping @Sendable () -> Void = {}) -> PracticeStoreClient {
+    static func make(_ store: RecordStore<PracticeDay>, didChange: @escaping @Sendable (Date, Set<CheckInField>) -> Void = { _, _ in }) -> PracticeStoreClient {
         PracticeStoreClient(
             all: { store.all() },
             upsert: { day in
-                if store.all().contains(where: { $0.id == day.id }) {
+                let previous = store.all().first { $0.id == day.id }
+                if previous != nil {
                     store.replace(day)
                 } else {
                     store.add(day)
                 }
-                didChange()
+                didChange(day.dayStart, CheckInField.changes(from: previous, to: day))
             }
         )
     }
@@ -32,9 +33,9 @@ public struct PracticeStoreClient: Sendable {
 extension PracticeStoreClient: DependencyKey {
     public static let liveValue = make(
         RecordStore<PracticeDay>(name: "practice", account: { AuthManager.shared.unionid }),
-        didChange: {
+        didChange: { day, fields in
             QuickNotesShared.reloadWidgets()
-            CheckInSyncCenter.shared.kick()
+            CheckInSyncCenter.shared.kick(day: day, fields: fields)
         }
     )
 

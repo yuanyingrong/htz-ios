@@ -66,7 +66,7 @@ public struct ShanbenWebFeature {
 
             case .disappeared:
                 // 页面里可能记了、改了善本：回来之后让十年持志那边按服务端的条数补一次。
-                CheckInSyncCenter.shared.kick()
+                CheckInSyncCenter.shared.kick(fields: [.deeds])
                 return .none
 
             case .binding, .reminder:

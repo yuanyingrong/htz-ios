@@ -14,6 +14,77 @@ final class CheckInSyncTests: XCTestCase {
         MockCheckInServer.reset()
     }
 
+    func testCorruptHistoryIsNotOverwritten() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = RecordStore<WaitEntry>(name: "wait", directory: dir, account: { "sample" })
+        store.add(WaitEntry(id: UUID(), occurredAt: date(20), stage: .wide))
+        let file = dir.appendingPathComponent("sample/wait.json")
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        var rows = try XCTUnwrap(json["records"] as? [[String: Any]])
+        rows.append(["stage": "invalid"])
+        json["records"] = rows
+        let damaged = try JSONSerialization.data(withJSONObject: json)
+        try damaged.write(to: file)
+        store.add(WaitEntry(id: UUID(), occurredAt: date(21), stage: .wide))
+        XCTAssertEqual(try Data(contentsOf: file), damaged)
+    }
+
+    func testAccountSwitchDuringSyncNeverPosts() async throws {
+        let prior = QuickNotesShared.account
+        QuickNotesShared.setAccount("u")
+        defer {
+            QuickNotesShared.setAccount(prior)
+            DeedCountsSource.install { _, _ in nil }
+        }
+        MockCheckInServer.routes = [
+            "/getReportInfoByUserIdAndDate": #"{"templateId":"9","value1":"28"}"#,
+            "/getReportTemplateById": #"["宽两秒_次"]"#
+        ]
+        DeedCountsSource.install { _, _ in
+            QuickNotesShared.setAccount("other")
+            return nil
+        }
+        do {
+            _ = try await CheckInSync.sync(day: date(20), account: "u", remote: remote())
+            XCTFail("不应继续旧账号同步")
+        } catch CheckInSyncError.signedOut {}
+        XCTAssertTrue(MockCheckInServer.posted.isEmpty)
+    }
+
+    func testInvalidReportNeverPosts() async throws {
+        for body in ["<html>error</html>", #"{"error":"failed"}"#, "[]"] {
+            MockCheckInServer.routes = ["/getReportInfoByUserIdAndDate": body]
+            do {
+                _ = try await CheckInSync.sync(day: PracticeDay(dayStart: date(20)), waitCount: 20,
+                    stage: .wide, account: "u", remote: remote())
+                XCTFail("不能覆盖无法识别的打卡")
+            } catch CheckInSyncError.invalidReport {}
+        }
+        XCTAssertTrue(MockCheckInServer.posted.isEmpty)
+    }
+
+    func testUntouchedWaitPreservesWebWhileUndoClears() {
+        let context = CheckInContext(templateId: "9", titles: ["宽两秒"],
+            existing: ["value1":"28", "kuanLiangMiaoCount":"88", "kuanLiangMiao":"宽两秒"])
+        let day = PracticeDay(dayStart: date(20))
+        let before = CheckInPayload.build(userId: "u", day: day, waitCount: 0, stage: .chengRen,
+                                          context: context)
+        for (key, value) in context.existing { XCTAssertEqual(before[key], value) }
+        let after = CheckInPayload.build(userId: "u", day: day, waitCount: 0, stage: .wide,
+                                         clearWait: true, context: context)
+        XCTAssertEqual(after["value1"], "0")
+        XCTAssertEqual(after["kuanLiangMiaoCount"], "0")
+    }
+
+    func testHistoricalGoalControlsCarriedTotal() {
+        let context = CheckInContext(templateId: "9", titles: ["宽两秒"], existing: [:], previousKuanTotal: 60)
+        let fields = CheckInPayload.build(userId: "u", day: PracticeDay(dayStart: date(20)),
+            waitCount: 20, stage: .chengRen, waitGoal: 20, context: context)
+        XCTAssertEqual(fields["kuanLiangMiaoCount"], "80")
+        XCTAssertEqual(fields["kuanLiangMiao"], "宽两秒")
+    }
+
     // MARK: 映射
 
     func testDeedCountAndWaitTotalReachGoalAddsPreviousDay() {
@@ -244,11 +315,11 @@ final class CheckInSyncTests: XCTestCase {
         )
         XCTAssertTrue(sent)
         let body = try XCTUnwrap(MockCheckInServer.posted.first)
-        XCTAssertEqual(body["value1"], "30", "App 没记静坐：不能把 H5 的 30 盖成 0")
+        XCTAssertNil(body["value1"])
         XCTAssertEqual(body["value2"], "21")
         XCTAssertEqual(body["value3"], "2")
         XCTAssertEqual(body["kuanLiangMiaoCount"], "61")
-        XCTAssertEqual(body["share"], "早课", "H5 填的分享内容不能被盖掉")
+        XCTAssertNil(body["share"])
         XCTAssertEqual(body["userId"], "u")
         XCTAssertEqual(body["date"], "2026-11-20")
     }
@@ -275,7 +346,7 @@ final class CheckInSyncTests: XCTestCase {
         ]
         let sent = try await CheckInSync.sync(
             day: PracticeDay(dayStart: date(20)), waitCount: 0, stage: .wide, deeds: nil,
-            now: date(20, 10), account: "u", remote: remote()
+            now: date(20, 10), account: "u", remote: remote(), clearWait: true
         )
         XCTAssertTrue(sent)
         XCTAssertEqual(MockCheckInServer.posted.first?["value1"], "0")
@@ -353,7 +424,7 @@ final class CheckInSyncTests: XCTestCase {
         let body = try XCTUnwrap(MockCheckInServer.posted.first)
         XCTAssertEqual(body["templateId"], "9", "已有 value 的日子不能换模板，否则格子错位")
         XCTAssertEqual(body["value2"], "5")
-        XCTAssertEqual(body["share"], "早课", "H5 已填的分享内容不能被盖掉")
+        XCTAssertNil(body["share"])
     }
 
     func testTemplateCandidateOrderIgnoresUserProfile() {
@@ -449,6 +520,9 @@ final class CheckInSyncTests: XCTestCase {
     }
 
     func testStoredSyncAsksTheInstalledSourceForTheDayCounts() async throws {
+        let prior = QuickNotesShared.account
+        QuickNotesShared.setAccount("u")
+        defer { QuickNotesShared.setAccount(prior) }
         MockCheckInServer.routes = [
             "/getById": #"{"templateId":"9"}"#,
             "/getReportInfoByUserIdAndDate?date=2026-11-20&userId=u": #"{"templateId":"9","value1":"30"}"#,
@@ -469,16 +543,165 @@ final class CheckInSyncTests: XCTestCase {
     }
 
     func testWithoutAnInstalledSourceTheDeedSlotsAreLeftAlone() async throws {
+        let prior = QuickNotesShared.account
+        QuickNotesShared.setAccount("u")
+        defer { QuickNotesShared.setAccount(prior) }
         MockCheckInServer.routes = [
             "/getById": #"{"templateId":"9"}"#,
             "/getReportInfoByUserIdAndDate?date=2026-11-20&userId=u": #"{"templateId":"9","value3":"7"}"#,
             "/getReportTemplateById": #"["静坐_分钟","宽两秒_次","善本_条"]"#,
         ]
         DeedCountsSource.install { _, _ in nil }
-        // 小组件里没有装来源（或取不到）：善本那一项仍是十年持志里原来的 7
-        let sent = try await CheckInSync.sync(day: date(20), now: date(20, 10), account: "u", remote: remote())
-        XCTAssertTrue(sent)
-        XCTAssertEqual(MockCheckInServer.posted.first?["value3"], "7")
+        do {
+            try await CheckInSync.sync(day: date(20), now: date(20, 10), account: "u", remote: remote())
+            XCTFail("取不到条数时不能报告成功")
+        } catch CheckInSyncError.deedsUnavailable {}
+        XCTAssertTrue(MockCheckInServer.posted.isEmpty)
+    }
+
+    private func prepareQueue() -> String {
+        let owner = UUID().uuidString
+        let prior = QuickNotesShared.account
+        QuickNotesShared.setAccount(owner)
+        let key = "quicknotes.checkin.finalized.\(owner)"
+        QuickNotesShared.defaults.set("2026-11-19", forKey: key)
+        addTeardownBlock {
+            DeedCountsSource.install { _, _ in nil }
+            PendingCheckIn.store(owner).mutate { $0.removeAll() }
+            QuickNotesShared.defaults.removeObject(forKey: key)
+            QuickNotesShared.setAccount(prior)
+        }
+        MockCheckInServer.routes = [
+            "/getReportInfoByUserIdAndDate": #"{"templateId":"9","value1":"2","value2":"45","note":"web","share":"web"}"#,
+            "/getReportTemplateById": #"["善本_条","静坐_分钟","宽两秒_次"]"#
+        ]
+        return owner
+    }
+
+    func testHistoricalMoveRecountsBothDaysWithoutReplayingStalePractice() async throws {
+        let owner = prepareQueue()
+        var stale = PracticeDay(dayStart: date(10))
+        stale.zuoFirstMinutes = 30
+        stale.reflection = "local"
+        RecordStore<PracticeDay>(name: "practice", account: { owner }).add(stale)
+        for d in [10, 11] { CheckInSync.markDirty(date(d), fields: [.deeds]) }
+        DeedCountsSource.install { day, _ in
+            DeedDayCounts(total: NoteCalendar.dayKey(day) == "2026-11-10" ? 0 : 4)
+        }
+        try await CheckInSync.flush(now: date(20), remote: remote(), markToday: false)
+        XCTAssertEqual(MockCheckInServer.posted.compactMap { $0["date"] }, ["2026-11-10", "2026-11-11"])
+        XCTAssertEqual(MockCheckInServer.posted.compactMap { $0["value1"] }, ["0", "4"])
+        for form in MockCheckInServer.posted {
+            XCTAssertNil(form["value2"])
+            XCTAssertNil(form["share"])
+            XCTAssertNil(form["note"])
+            XCTAssertEqual(form["expectedTemplateId"], "9")
+        }
+        XCTAssertTrue(CheckInSync.dirtyDays().isEmpty)
+    }
+
+    func testOnlyExplicitClearsAndEditsAreSent() async throws {
+        MockCheckInServer.routes = [
+            "/getReportInfoByUserIdAndDate": #"{"templateId":"9","value1":"1","value2":"789","value3":"45","note":"web","zaoShuiTime":"21:29","zaoShuiTimeVisible":"1"}"#,
+            "/getReportTemplateById": #"["早睡_次","七分饱_分","静坐_分钟"]"#
+        ]
+        var prior = PracticeDay(dayStart: date(20))
+        prior.sleepAt = date(20, 21)
+        prior.breakfast = .seven
+        prior.zuoFirstMinutes = 30
+        prior.reflection = "local"
+        var edited = prior
+        edited.sleepAt = nil
+        edited.breakfast = .unset
+        let changes = CheckInField.changes(from: prior, to: edited)
+        XCTAssertEqual(changes, [.sleep, .diet, .growth])
+        try await CheckInSync.sync(day: edited, waitCount: 0, stage: .wide, now: date(20, 9),
+                                   account: "u", remote: remote(), changes: changes)
+        let body = try XCTUnwrap(MockCheckInServer.posted.first)
+        XCTAssertEqual(body["value1"], "0")
+        XCTAssertEqual(body["value2"], "0")
+        XCTAssertEqual(body["zaoShuiTime"], "")
+        XCTAssertEqual(body["zaoShuiTimeVisible"], "0")
+        XCTAssertNil(body["value3"])
+        XCTAssertNil(body["note"])
+    }
+
+    func testRejectedPatchStaysPendingAndNeverFallsBackToWholeReport() async throws {
+        _ = prepareQueue()
+        CheckInSync.markDirty(date(20), fields: [.deeds])
+        DeedCountsSource.install { _, _ in DeedDayCounts(total: 5) }
+        MockCheckInServer.routes["/patchReportInfo"] = "conflict"
+        do {
+            try await CheckInSync.flush(now: date(20), remote: remote(), markToday: false)
+            XCTFail("模板已变更，必须重试")
+        } catch CheckInSyncError.saveRejected {}
+        XCTAssertEqual(MockCheckInServer.posted.count, 1)
+        XCTAssertEqual(CheckInSync.dirtyDays(), ["2026-11-20"])
+    }
+
+    func testBadHistoryDoesNotBlockTodayAndOnlyFailedDayRetries() async throws {
+        let owner = prepareQueue()
+        for d in [19, 20] { CheckInSync.markDirty(date(d), fields: [.deeds]) }
+        DeedCountsSource.install { _, _ in DeedDayCounts(total: 3) }
+        let url = "/getReportInfoByUserIdAndDate?date=2026-11-19&userId=\(owner)"
+        MockCheckInServer.routes[url] = "broken"
+        do {
+            try await CheckInSync.flush(now: date(20), remote: remote(), markToday: false)
+            XCTFail("损坏的历史数据需重试")
+        } catch {}
+        XCTAssertEqual(MockCheckInServer.posted.compactMap { $0["date"] }, ["2026-11-20"])
+        XCTAssertEqual(CheckInSync.dirtyDays(), ["2026-11-19"])
+        MockCheckInServer.routes[url] = nil
+        try await CheckInSync.flush(now: date(20), remote: remote(), markToday: false)
+        XCTAssertEqual(MockCheckInServer.posted.count, 2)
+        XCTAssertTrue(CheckInSync.dirtyDays().isEmpty)
+    }
+
+    func testWidgetAndUnavailableSourceLeaveDeedsPending() async throws {
+        let owner = prepareQueue()
+        CheckInSync.markDirty(date(20), fields: [.deeds])
+        CheckInSync.markDirty(date(19), fields: [.deeds])
+        WaitCounter.increment(now: date(20))
+        try await CheckInSync.flush(now: date(20), remote: remote(), widget: true)
+        XCTAssertEqual(MockCheckInServer.posted.first?["value3"], "1")
+        XCTAssertNil(MockCheckInServer.posted.first?["value1"])
+        DeedCountsSource.install { _, _ in nil }
+        do {
+            try await CheckInSync.flush(now: date(20), remote: remote(), markToday: false)
+            XCTFail("善本缺失应保留重试")
+        } catch CheckInSyncError.deedsUnavailable {}
+        XCTAssertEqual(PendingCheckIn.store(owner).all().map(\.fields), [[.deeds], [.deeds]])
+        XCTAssertEqual(MockCheckInServer.posted.count, 1)
+    }
+
+    func testNewVersionSurvivesEarlierAcknowledgement() async throws {
+        _ = prepareQueue()
+        CheckInSync.markDirty(date(20), fields: [.deeds])
+        DeedCountsSource.install { day, account in
+            CheckInSync.markDirty(day, account: account, fields: [.deeds])
+            return DeedDayCounts(total: 3)
+        }
+        try await CheckInSync.flush(now: date(20), remote: remote(), markToday: false)
+        XCTAssertEqual(CheckInSync.dirtyDays(), ["2026-11-20"])
+        DeedCountsSource.install { _, _ in DeedDayCounts(total: 4) }
+        try await CheckInSync.flush(now: date(20), remote: remote(), markToday: false)
+        XCTAssertTrue(CheckInSync.dirtyDays().isEmpty)
+        XCTAssertEqual(MockCheckInServer.posted.compactMap { $0["value1"] }, ["3", "4"])
+    }
+
+    func testDisablingDuringFetchStopsCurrentAndRemainingPosts() async throws {
+        _ = prepareQueue()
+        for d in [19, 20] { CheckInSync.markDirty(date(d), fields: [.deeds]) }
+        DeedCountsSource.install { _, account in
+            CheckInSync.setEnabled(false, account: account)
+            return DeedDayCounts(total: 3)
+        }
+        do {
+            try await CheckInSync.flush(now: date(20), remote: remote(), markToday: false)
+            XCTFail("关闭后停止")
+        } catch is CancellationError {}
+        XCTAssertTrue(MockCheckInServer.posted.isEmpty)
+        XCTAssertEqual(CheckInSync.dirtyDays(), ["2026-11-19", "2026-11-20"])
     }
 
     func testDirtyDaysAreRememberedUntilSettled() {
@@ -532,7 +755,7 @@ final class MockCheckInServer: URLProtocol {
                 fields[String(parts[0]).removingPercentEncoding ?? ""] = String(parts[1]).removingPercentEncoding ?? ""
             }
             Self.posted.append(fields)
-            respond(url, body: "")
+            respond(url, body: url.path == "/patchReportInfo" ? (Self.routes[url.path] ?? "success") : "unexpected endpoint")
             return
         }
         let full = url.path + (url.query.map { "?" + $0 } ?? "")

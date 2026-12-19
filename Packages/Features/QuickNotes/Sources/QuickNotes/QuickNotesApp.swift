@@ -27,11 +27,13 @@ public enum QuickNotesApp {
     /// 善本在服务端：同步到十年持志时，App 里去服务端取那一天的条数（小组件里没有 token，不装）。
     /// 取不到（没登录、没网、服务端暂时不可用）返回 nil，「善本」这一项就不动。
     private static func installDeedCounts() {
-        DeedCountsSource.install { day, _ in
+        DeedCountsSource.install { day, account in
+            guard AuthManager.shared.unionid == account else { return nil }
             guard let token = AuthManager.shared.token, !token.isEmpty else { return nil }
             guard let counts = try? await ShanbenService().dayCounts(on: NoteCalendar.dayKey(day)) else {
                 return nil
             }
+            guard AuthManager.shared.unionid == account else { return nil }
             return DeedDayCounts(total: counts.total)
         }
     }

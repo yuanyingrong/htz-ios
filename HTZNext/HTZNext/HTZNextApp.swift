@@ -263,6 +263,19 @@ struct HTZApp: App {
     
     init() {
         HTZNavigationChrome.apply()
+        HTZWebView.onShanbenChanged = { token, dates in
+            guard token == AuthManager.shared.token else { return }
+            // 善本按东八区记日，传给日课时保留原来的年月日。
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.timeZone = TimeZone(secondsFromGMT: 8 * 3600)
+            formatter.dateFormat = "yyyy-MM-dd"
+            let today = formatter.string(from: Date())
+            for key in Set(dates) {
+                guard let day = CheckInSync.date(fromKey: key), key <= today else { continue }
+                CheckInSyncCenter.shared.kick(day: day, fields: [.deeds])
+            }
+        }
         #if targetEnvironment(simulator)
         if ProcessInfo.processInfo.arguments.contains("-HTZTestAccount") {
             AuthManager.shared.setupTestAccount()

@@ -1,6 +1,6 @@
 import Foundation
 
-// 把宽两秒、养气功课、善本同步到「十年持志」（8081 `saveReportInfo`）的全部逻辑。
+// 把宽两秒、养气功课、善本同步到「十年持志」（8081 `patchReportInfo`）的全部逻辑。
 //
 // 放在无依赖的 Core 里，是为了 App 和小组件扩展用同一份：桌面小组件 / 控制中心点一下宽两秒，
 // 扩展自己就能把当天的打卡补发出去，不必等 App 打开。这里只用 Foundation，不碰 Keychain、TCA 和 Moya
@@ -27,7 +27,7 @@ public struct CheckInContext: Equatable, Sendable {
     }
 }
 
-/// 把当天的记录映射成 `POST /saveReportInfo` 的表单。
+/// 构造合并视图。实际发送时只选取本次修改的字段。
 public enum CheckInPayload {
     /// 服务端没返回模板时的兜底顺序（与十年持志默认模板 / 养气功课 + 善本一致）。
     public static let fallbackTitles = [
@@ -46,17 +46,14 @@ public enum CheckInPayload {
         deeds: DeedDayCounts? = nil,
         share: String? = nil,
         waitGoal: Int? = nil,
+        clearWait: Bool = false,
         context: CheckInContext,
         now: Date = Date()
     ) -> [String: String] {
+        let writeWait = waitCount > 0 || clearWait
         let titles = context.titles.isEmpty ? fallbackTitles : context.titles
-        var fields: [String: String] = [:]
-
-        // 后端 `saveReportInfo` 是整条覆盖保存：没提交的字段会被清空。所以先把当天已有的全部字段原样带上，
-        // 再只覆盖养气功课对应的那几项（包括超出模板项数的 value21… 等）。
-        for (key, value) in context.existing {
-            fields[key] = value
-        }
+        // 兼容页面的合并预览，发送前按编辑项和实际差异筛选。
+        var fields = context.existing
         fields["userId"] = userId
         // 打卡圈用 templateId 取文案。context 已按「有值跟当天 / 无值跟最近用过」选好；
         // 这里只兜底：缺省时用当天已有 → 默认养气功课+善本模板。
@@ -69,16 +66,18 @@ public enum CheckInPayload {
             fields["templateId"] = defaultTemplateId
         }
         fields["date"] = day.id
-        fields["kuanLiangMiao"] = stage.title
         fields["createTime"] = timestampString(now)
 
         // 宽两秒「当日练习总数」：和 H5 一样，当天次数没到阶段目标就归零，到了就累加前一天的总数。
-        if waitCount < stage.dailyGoal {
-            fields["kuanLiangMiaoCount"] = "0"
-        } else if let previous = context.previousKuanTotal {
-            fields["kuanLiangMiaoCount"] = String(previous + waitCount)
-        } else if let old = context.existing["kuanLiangMiaoCount"] {
-            fields["kuanLiangMiaoCount"] = old
+        if writeWait {
+            let goal = waitGoal ?? stage.dailyGoal
+            let recordedStage = WaitStage.allCases.first { $0.dailyGoal == goal } ?? stage
+            fields["kuanLiangMiao"] = recordedStage.title
+            if waitCount < goal {
+                fields["kuanLiangMiaoCount"] = "0"
+            } else if let previous = context.previousKuanTotal {
+                fields["kuanLiangMiaoCount"] = String(previous + waitCount)
+            }
         }
 
         // 心得体会（宽两秒页）→ `share`；每日反省（养气功课页）→ `note`。
@@ -118,6 +117,7 @@ public enum CheckInPayload {
         for (index, rawTitle) in titles.enumerated() {
             let key = "value\(index + 1)"
             let title = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !writeWait && WaitStage.allCases.contains(where: { $0.title == title }) { continue }
             let mapped: String?
             if title == "七分饱" || title.hasPrefix("七分饱") {
                 mapped = dietDigits(day)
@@ -244,6 +244,8 @@ public enum CheckInPayload {
 public enum CheckInSyncError: Error, Equatable, LocalizedError, Sendable {
     case signedOut
     case http(Int)
+    case deedsUnavailable
+    case invalidReport
     case badTemplate
     case saveRejected(String)
 
@@ -251,6 +253,8 @@ public enum CheckInSyncError: Error, Equatable, LocalizedError, Sendable {
         switch self {
         case .signedOut: return "请先登录"
         case let .http(code): return "十年持志服务暂时不可用（\(code)）"
+        case .deedsUnavailable: return "善本条数暂时取不到，稍后补发"
+        case .invalidReport: return "打卡记录格式异常，已暂停保存"
         case .badTemplate: return "没取到你的打卡模板，稍后重试"
         case let .saveRejected(detail):
             let trimmed = detail.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -299,7 +303,7 @@ public struct CheckInRemote: Sendable {
     }
 
     public func save(fields: [String: String]) async throws {
-        var request = URLRequest(url: endpoint("saveReportInfo"))
+        var request = URLRequest(url: endpoint("patchReportInfo"))
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         request.setValue("HTZNext-CheckIn/1", forHTTPHeaderField: "User-Agent")
@@ -321,16 +325,14 @@ public struct CheckInRemote: Sendable {
         let text = String(data: data, encoding: .utf8)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
             ?? ""
-        // 线上成功体是纯文本 `success`；空体也常见。其它内容当失败，避免「看起来成功其实没写入」。
-        if !text.isEmpty, text.caseInsensitiveCompare("success") != .orderedSame,
-           !text.contains("success") {
+        guard text == "success" else {
             throw CheckInSyncError.saveRejected(String(text.prefix(80)))
         }
     }
 
     /// 读取这一天要用的模板、已有记录和前一天的累计。
     /// 模板只认打卡记录（当天 → 本月最近）和默认 `872`，不读用户档 `templateId`。
-    /// 取不到当天已有记录时直接抛错：整条覆盖保存，凭空猜会把别处填的内容写坏。
+    /// 取不到当天已有记录时直接抛错，避免按错误的模板写入。
     public func context(userId: String, day: Date) async throws -> CheckInContext {
         let date = NoteCalendar.dayKey(day)
         let previousDate = NoteCalendar.calendar.date(byAdding: .day, value: -1, to: day)
@@ -344,7 +346,7 @@ public struct CheckInRemote: Sendable {
         )
         async let previous = previousTotal(userId: userId, date: previousDate)
 
-        let existing = Self.stringFields(Self.object(from: try await reportData))
+        let existing = try Self.reportFields(try await reportData, date: date)
 
         let reportTemplateId = existing["templateId"] ?? ""
         let monthTemplateId = Self.latestTemplateId(fromMonthData: await monthData)
@@ -391,7 +393,7 @@ public struct CheckInRemote: Sendable {
         guard let data = try? await get("getReportInfoByUserIdAndDate", ["userId": userId, "date": date]) else {
             return nil
         }
-        let fields = Self.stringFields(Self.object(from: data))
+        guard let fields = try? Self.reportFields(data, date: date) else { return nil }
         guard let raw = fields["kuanLiangMiaoCount"], let value = Int(raw.trimmingCharacters(in: .whitespaces)), value >= 0 else {
             return 0
         }
@@ -463,6 +465,22 @@ public struct CheckInRemote: Sendable {
     // MARK: Parsing
 
     /// 后端有时直接给对象，有时包一层 `data`（对象或 JSON 字符串）；没有记录时是空串 / null。
+    // Java 未找到当天记录时返回空响应。对非空响应要求能识别为打卡，避免整条覆盖。
+    static func reportFields(_ data: Data, date: String) throws -> [String: String] {
+        if data.isEmpty { return [:] }
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              json["error"] == nil, json["success"] as? Bool != false,
+              json["code"] == nil || ["0", "200"].contains(text(json["code"]))
+        else { throw CheckInSyncError.invalidReport }
+        let fields = stringFields(unwrap(json))
+        guard fields["date"].map({ $0 == date }) ?? true,
+              fields["error"] == nil, fields["code"] == nil,
+              hasReportValues(fields) || ["date", "templateId", "kuanLiangMiaoCount", "note", "share"]
+                .contains(where: { fields[$0] != nil })
+        else { throw CheckInSyncError.invalidReport }
+        return fields
+    }
+
     static func object(from data: Data?) -> [String: Any] {
         guard let data, !data.isEmpty,
               let raw = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [:] }
@@ -562,27 +580,34 @@ public enum CheckInSync {
         NotificationCenter.default.post(name: enabledDidChange, object: nil)
     }
 
-    /// 还没发成功的日子（`yyyy-MM-dd`）。发不出去（没网、服务器忙）就留着，下次打开 App 再补。
+    private static func pending(_ account: String) -> [PendingCheckIn] {
+        // 旧版只有日期。迁移时只补缺项，避免把已在 H5 更新的内容回滚。
+        let defaults = QuickNotesShared.defaults
+        let key = dirtyKey(account)
+        let legacy = defaults.stringArray(forKey: key) ?? []
+        let store = PendingCheckIn.store(account)
+        if !legacy.isEmpty {
+            for day in legacy { PendingCheckIn.enqueue(day, [.backfill, .deeds, .growth], account: account) }
+            if Set(legacy).isSubset(of: Set(store.all().map(\.id))) { defaults.removeObject(forKey: key) }
+        }
+        return store.all().sorted { $0.id < $1.id }
+    }
+
     public static func dirtyDays(account: String? = QuickNotesShared.account) -> [String] {
         guard let account, !account.isEmpty else { return [] }
-        return (QuickNotesShared.defaults.stringArray(forKey: dirtyKey(account)) ?? []).sorted()
+        return pending(account).map(\.id)
     }
 
-    public static func markDirty(_ day: Date, account: String? = QuickNotesShared.account) {
+    public static func markDirty(_ day: Date, account: String? = QuickNotesShared.account,
+                                 fields: Set<CheckInField> = [.backfill, .deeds, .growth]) {
         guard let account, !account.isEmpty else { return }
-        var days = Set(dirtyDays(account: account))
-        days.insert(NoteCalendar.dayKey(day))
-        QuickNotesShared.defaults.set(Array(days), forKey: dirtyKey(account))
+        PendingCheckIn.enqueue(NoteCalendar.dayKey(day), fields, account: account)
     }
 
-    /// 这一天已经发出去了：去掉待发记号。
-    public static func markSettled(_ day: Date, account: String) {
-        clearDirty(NoteCalendar.dayKey(day), account: account)
-    }
-
-    static func clearDirty(_ dayKey: String, account: String) {
-        let days = dirtyDays(account: account).filter { $0 != dayKey }
-        QuickNotesShared.defaults.set(days, forKey: dirtyKey(account))
+    static func markSettled(_ day: Date, account: String) {
+        if let job = pending(account).first(where: { $0.id == NoteCalendar.dayKey(day) }) {
+            job.acknowledge(job.fields, account: account)
+        }
     }
 
     // MARK: 同步
@@ -618,32 +643,66 @@ public enum CheckInSync {
         return !dirtyDays(account: account).isEmpty || !daysToFinalize(now: now, account: account).isEmpty
     }
 
-    /// 记下「今天有变化」并把所有待补发的日子发出去，过去的日子顺手收尾。开关关着、没登录时什么都不做。
-    /// 小组件点一下宽两秒、App 里任何记录变化，最后都走这里。
+    /// 小组件没有善本凭证，只处理当日宽两秒，不确认 App 的其他待发项。
     @discardableResult
     public static func flush(
         now: Date = Date(),
         account: String? = QuickNotesShared.account,
         remote: CheckInRemote = CheckInRemote(),
-        markToday: Bool = true
+        markToday: Bool = true,
+        widget: Bool = false
     ) async throws -> Bool {
         guard let account, !account.isEmpty, isEnabled(account: account) else { return false }
-        if markToday { markDirty(now, account: account) }
-        let pastDays = daysToFinalize(now: now, account: account)
-        for day in pastDays { markDirty(day, account: account) }
-        var sentAny = false
-        for key in dirtyDays(account: account) {
-            guard let day = Self.date(fromKey: key) else {
-                clearDirty(key, account: account)
-                continue
-            }
-            if try await syncStored(day: day, now: now, account: account, remote: remote) { sentAny = true }
-            clearDirty(key, account: account)
-        }
-        if let newest = pastDays.map(NoteCalendar.dayKey).max() {
+        guard QuickNotesShared.account == account else { throw CheckInSyncError.signedOut }
+        if markToday { markDirty(now, account: account, fields: widget ? [.wait, .growth] : [.backfill, .deeds, .growth]) }
+        let past = widget ? [] : daysToFinalize(now: now, account: account)
+        for day in past { markDirty(day, account: account, fields: [.deeds, .growth]) }
+        let jobs = pending(account)
+        // 日期已进入持久队列，单日失败留在队列里，不再阻塞其他日期。
+        let keys = Set(jobs.map(\.id))
+        if let newest = past.map(NoteCalendar.dayKey).max(), past.allSatisfy({ keys.contains(NoteCalendar.dayKey($0)) }) {
             QuickNotesShared.defaults.set(newest, forKey: finalizedKey(account))
         }
+        var failure: Error?
+        var sentAny = false
+        for job in jobs {
+            try checkSession(account)
+            if widget && job.id != NoteCalendar.dayKey(now) { continue }
+            guard let day = date(fromKey: job.id) else { continue }
+            var fields = widget ? job.fields.intersection([.wait, .growth]) : job.fields
+            let deeds = fields.contains(.deeds) ? await DeedCountsSource.counts(on: day, account: account) : nil
+            try checkSession(account)
+            if fields.contains(.deeds), deeds == nil {
+                fields.remove(.deeds)
+                failure = CheckInSyncError.deedsUnavailable
+            }
+            guard !fields.isEmpty else { continue }
+            do {
+                let sent = try await syncStored(day: day, now: now, account: account, remote: remote,
+                                                fields: fields, deeds: deeds)
+                sentAny = sentAny || sent
+                job.acknowledge(fields, account: account)
+            } catch is CancellationError { throw CancellationError() }
+            catch CheckInSyncError.signedOut { throw CheckInSyncError.signedOut }
+            catch { failure = error }
+        }
+        if let failure { throw failure }
         return sentAny
+    }
+
+    private static func checkSession(_ account: String) throws {
+        try Task.checkCancellation()
+        guard QuickNotesShared.account == account else { throw CheckInSyncError.signedOut }
+        guard isEnabled(account: account) else { throw CancellationError() }
+    }
+
+    // 只有明确撤销过的日期才允许用本地零次覆盖远端。成功保存后清除标记。
+    public static func markWaitUndo(day: Date, account: String) {
+        QuickNotesShared.defaults.set(true, forKey: undoKey(day, account))
+    }
+
+    private static func undoKey(_ day: Date, _ account: String) -> String {
+        "quicknotes.wait.undo.\(account).\(NoteCalendar.dayKey(day))"
     }
 
     /// 同步某一天，数据取自共享的记录文件（和页面、小组件看到的是同一份）。
@@ -656,26 +715,34 @@ public enum CheckInSync {
         remote: CheckInRemote = CheckInRemote()
     ) async throws -> Bool {
         guard let account, !account.isEmpty else { throw CheckInSyncError.signedOut }
-        return try await syncStored(day: day, now: now, account: account, remote: remote)
+        try checkSession(account)
+        let result = await DeedCountsSource.counts(on: day, account: account)
+        try checkSession(account)
+        guard let deeds = result else { throw CheckInSyncError.deedsUnavailable }
+        return try await syncStored(day: day, now: now, account: account, remote: remote,
+                                    fields: [.backfill, .deeds, .growth], deeds: deeds)
     }
 
-    private static func syncStored(day: Date, now: Date, account: String, remote: CheckInRemote) async throws -> Bool {
-        let stage = QuickNotesShared.stage(for: account) ?? .wide
-        let practice = PracticeReader.sharedStore().all().first { $0.id == NoteCalendar.dayKey(day) }
-            ?? PracticeDay(dayStart: day)
-        let wait = PracticeLogic.wait(
-            for: day,
-            entries: WaitCounter.sharedStore().all(),
-            currentStage: stage,
-            now: now
+    private static func syncStored(day: Date, now: Date, account: String, remote: CheckInRemote,
+                                   fields: Set<CheckInField>, deeds: DeedDayCounts?) async throws -> Bool {
+        guard QuickNotesShared.account == account else { throw CheckInSyncError.signedOut }
+        let practice = RecordStore<PracticeDay>(name: "practice", account: { account }).all()
+            .first { $0.id == NoteCalendar.dayKey(day) } ?? PracticeDay(dayStart: day)
+        let entries = RecordStore<WaitEntry>(name: "wait", account: { account }).all()
+            .filter { NoteCalendar.isSameDay($0.occurredAt, day) }
+        let current = QuickNotesShared.stage(for: account) ?? .wide
+        let stage = NoteCalendar.isSameDay(day, now) ? current
+            : (entries.max(by: { $0.occurredAt < $1.occurredAt })?.stage ?? current)
+        let notes = RecordStore<WaitNote>(name: WaitNotes.storeName, account: { account })
+        let undo = undoKey(day, account)
+        let clear = entries.isEmpty && QuickNotesShared.defaults.bool(forKey: undo)
+        let sent = try await sync(
+            day: practice, waitCount: entries.count, stage: stage, deeds: deeds,
+            share: WaitNotes.text(on: day, in: notes), now: now, account: account,
+            remote: remote, clearWait: clear, requireCurrentAccount: true, changes: fields
         )
-        let deeds = await DeedCountsSource.counts(on: day, account: account)
-        return try await sync(
-            day: practice, waitCount: wait.count, stage: stage,
-            deeds: deeds,
-            share: WaitNotes.text(on: day), waitGoal: wait.goal,
-            now: now, account: account, remote: remote
-        )
+        if clear && fields.contains(.wait) { QuickNotesShared.defaults.removeObject(forKey: undo) }
+        return sent
     }
 
     /// 用调用方给的数据同步（页面里刚改的内容优先）。
@@ -689,24 +756,76 @@ public enum CheckInSync {
         waitGoal: Int? = nil,
         now: Date = Date(),
         account: String,
-        remote: CheckInRemote = CheckInRemote()
+        remote: CheckInRemote = CheckInRemote(),
+        clearWait: Bool = false,
+        requireCurrentAccount: Bool = false,
+        changes: Set<CheckInField>? = nil
     ) async throws -> Bool {
-        let context = try await remote.context(userId: account, day: day.dayStart)
-        let fields = CheckInPayload.build(
-            userId: account, day: day, waitCount: waitCount, stage: stage,
-            deeds: deeds, share: share, waitGoal: waitGoal, context: context, now: now
-        )
-        let titleCount = context.titles.isEmpty ? CheckInPayload.fallbackTitles.count : context.titles.count
-        if context.existing.isEmpty, !CheckInPayload.hasContent(fields, titleCount: titleCount) {
-            return false
+        func checkBeforeSending() throws {
+            if requireCurrentAccount { try checkSession(account) }
+            else { try Task.checkCancellation() }
         }
-        try await remote.save(fields: fields)
+        try checkBeforeSending()
+        let context = try await remote.context(userId: account, day: day.dayStart)
+        var fields = CheckInPayload.build(
+            userId: account, day: day, waitCount: waitCount, stage: stage,
+            deeds: deeds, share: share, waitGoal: waitGoal, clearWait: clearWait, context: context, now: now
+        )
+        try checkBeforeSending()
+        var touched = changes ?? CheckInField.changes(from: nil, to: day)
+        if changes == nil {
+            if waitCount > 0 || clearWait { touched.insert(.wait) }
+            if share != nil { touched.insert(.share) }
+            if deeds != nil { touched.insert(.deeds) }
+        }
+        let titles = context.titles.isEmpty ? CheckInPayload.fallbackTitles : context.titles
+        // 只有显式编辑后清空，才清掉旧值。补发和首次启用时保留网页填写的内容。
+        var cleared = Set<CheckInField>()
+        if touched.contains(.sleep), day.sleepAt == nil {
+            fields["zaoShuiTime"] = ""
+            fields["zaoShuiTimeVisible"] = "0"
+            cleared.insert(.sleep)
+        }
+        if touched.contains(.wake), day.wakeAt == nil {
+            fields["zaoQiTime"] = ""
+            fields["zaoQiTimeVisible"] = "0"
+            cleared.insert(.wake)
+        }
+        if touched.contains(.diet), CheckInPayload.dietDigits(day) == nil { cleared.insert(.diet) }
+        var patch: [String: String] = [:]
+        func include(_ key: String, group: CheckInField) {
+            guard let value = fields[key], value != context.existing[key] else { return }
+            let fill = touched.contains(.backfill) && context.existing[key] == nil
+                && !value.isEmpty && value != "0" && group != .deeds && group != .growth
+            if touched.contains(group) || fill { patch[key] = value }
+        }
+        for field in CheckInField.allCases {
+            for key in field.columns { include(key, group: field) }
+        }
+        for (i, title) in titles.prefix(20).enumerated() {
+            guard let group = CheckInField.slot(title) else { continue }
+            if group == .deeds && deeds == nil { continue }
+            let key = "value\(i + 1)"
+            if cleared.contains(group) { fields[key] = "0" }
+            include(key, group: group)
+        }
+        guard !patch.isEmpty else { return false }
+        if context.existing.isEmpty && !CheckInPayload.hasContent(patch, titleCount: titles.count) { return false }
+        patch["userId"] = account
+        patch["date"] = day.id
+        patch["templateId"] = fields["templateId"]
+        patch["expectedTemplateId"] = context.existing["templateId"] ?? ""
+        patch["createTime"] = fields["createTime"]
+        try checkBeforeSending()
+        try await remote.save(fields: patch)
         return true
     }
 
-    private static func date(fromKey key: String) -> Date? {
+    public static func date(fromKey key: String) -> Date? {
+        guard key.utf8.count == 10 else { return nil }
         let parts = key.split(separator: "-").compactMap { Int($0) }
         guard parts.count == 3 else { return nil }
-        return NoteCalendar.date(year: parts[0], month: parts[1], day: parts[2])
+        let result = NoteCalendar.date(year: parts[0], month: parts[1], day: parts[2])
+        return NoteCalendar.dayKey(result) == key ? result : nil
     }
 }

@@ -74,12 +74,12 @@ public final class RecordStore<Record: Codable & Identifiable & Sendable>: @unch
         var result: [Record] = []
         var coordinationError: NSError?
         NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinationError) { readURL in
-            result = Self.decode(at: readURL)
+            result = Self.decode(at: readURL) ?? []
         }
         return result
     }
 
-    private func mutate(_ change: (inout [Record]) -> Void) {
+    func mutate(_ change: (inout [Record]) -> Void) {
         lock.lock()
         defer { lock.unlock() }
         let key = accountKey
@@ -92,7 +92,8 @@ public final class RecordStore<Record: Codable & Identifiable & Sendable>: @unch
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         var coordinationError: NSError?
         NSFileCoordinator().coordinate(writingItemAt: url, options: [], error: &coordinationError) { writeURL in
-            var records = Self.decode(at: writeURL)
+            // 仅新文件可以从空数组开始，读取失败时保留原件。
+            guard var records = Self.decode(at: writeURL) else { return }
             change(&records)
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .iso8601
@@ -103,10 +104,15 @@ public final class RecordStore<Record: Codable & Identifiable & Sendable>: @unch
         }
     }
 
-    private static func decode(at url: URL) -> [Record] {
-        guard let data = try? Data(contentsOf: url) else { return [] }
+    private static func decode(at url: URL) -> [Record]? {
+        let data: Data
+        do { data = try Data(contentsOf: url) }
+        catch CocoaError.fileReadNoSuchFile { return [] }
+        catch { return nil }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        return (try? decoder.decode(Envelope.self, from: data))?.records ?? []
+        guard let envelope = try? decoder.decode(Envelope.self, from: data),
+              envelope.version <= schemaVersion else { return nil }
+        return envelope.records
     }
 }

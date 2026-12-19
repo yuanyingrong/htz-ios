@@ -97,26 +97,33 @@ extension WaitStoreClient: DependencyKey {
             add: {
                 store.add($0)
                 QuickNotesShared.reloadWidgets()
-                CheckInSyncCenter.shared.kick()
+                CheckInSyncCenter.shared.kick(day: $0.occurredAt, fields: [.wait, .growth])
                 refreshReminders()
             },
-            remove: {
-                store.remove(id: $0)
+            remove: { id in
+                guard let account = AuthManager.shared.unionid else { return }
+                let owned = RecordStore<WaitEntry>(name: "wait", account: { account })
+                guard let entry = owned.all().first(where: { $0.id == id }) else { return }
+                owned.remove(id: id)
+                if !owned.all().contains(where: { NoteCalendar.isSameDay($0.occurredAt, entry.occurredAt) }) {
+                    CheckInSync.markWaitUndo(day: entry.occurredAt, account: account)
+                }
+                guard AuthManager.shared.unionid == account else { return }
                 QuickNotesShared.reloadWidgets()
-                CheckInSyncCenter.shared.kick()
+                CheckInSyncCenter.shared.kick(day: entry.occurredAt, fields: [.wait, .growth])
                 refreshReminders()
             },
             stage: { QuickNotesShared.stage(for: AuthManager.shared.unionid) },
             saveStage: {
                 QuickNotesShared.setStage($0, for: AuthManager.shared.unionid)
-                CheckInSyncCenter.shared.kick()
+                CheckInSyncCenter.shared.kick(fields: [.wait, .growth])
                 // 目标随阶段变，提醒要跟着重算。
                 refreshReminders()
             },
             note: { WaitNotes.text(on: $0, in: noteStore) ?? "" },
             saveNote: { text, day in
                 WaitNotes.save(text, on: day, in: noteStore)
-                CheckInSyncCenter.shared.kick()
+                CheckInSyncCenter.shared.kick(day: day, fields: [.share])
             }
         )
     }()

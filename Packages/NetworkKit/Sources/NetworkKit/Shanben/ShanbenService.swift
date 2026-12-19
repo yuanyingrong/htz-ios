@@ -39,13 +39,25 @@ public struct ShanbenService: Sendable {
         return ShanbenStats(today: (object["today"] as? Int) ?? 0, total: (object["total"] as? Int) ?? 0)
     }
 
-    /// 某一天（yyyy-MM-dd，东八区）记了几条。一天最多取 100 条；超过的部分不算（正常的一天远不到）。
+    /// 只取当天的总数。分页重复或数据缺失时保留待发记录，避免把不完整的结果写成零。
     public func dayCounts(on day: String) async throws -> ShanbenDayCounts {
-        let body: [String: Any] = ["from": day, "to": day, "page_index": 0, "page_size": 100]
-        let value = try await call("get/shanben/deeds", body)
-        // 没有记录时服务端可能给 null：当成空
-        let rows = (value as? [[String: Any]]) ?? []
-        return ShanbenDayCounts(total: rows.count)
+        var ids = Set<String>()
+        var page = 0
+        while true {
+            try _Concurrency.Task.checkCancellation()
+            let body: [String: Any] = ["from": day, "to": day, "page_index": page, "page_size": 100]
+            let value = try await call("get/shanben/deeds", body)
+            if value is NSNull { break }
+            guard let rows = value as? [[String: Any]], rows.count <= 100 else { throw ShanbenError.malformed }
+            for row in rows {
+                guard let id = row["id"] as? String, !id.isEmpty, ids.insert(id).inserted else {
+                    throw ShanbenError.malformed
+                }
+            }
+            if rows.count < 100 { break }
+            page += 1
+        }
+        return ShanbenDayCounts(total: ids.count)
     }
 
     // MARK: Plumbing
