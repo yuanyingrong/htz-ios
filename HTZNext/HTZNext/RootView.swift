@@ -190,6 +190,7 @@ struct RootView: View {
                 if loggedIn {
                     consumePendingInteraction()
                 } else {
+                    playerStore.send(.sessionEnded)
                     InteractionAlerts.shared.reset()
                     profileStore.send(.noticeSessionEnded)
                 }

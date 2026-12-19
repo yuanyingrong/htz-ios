@@ -138,13 +138,12 @@ public final class AlarmRinger: ObservableObject {
         }
     }
 
-    /// Rings must be heard even with the silent switch on. If an album is playing its session is already
-    /// `.playback`, so leave it alone; otherwise borrow one and give it back afterwards.
+    /// 遵循系统静音开关（与后台本地通知一致）：正在播专辑时不改会话；否则用 `.ambient` 混音播放。
     private func prepareSession() {
         let session = AVAudioSession.sharedInstance()
         guard session.category != .playback else { return }
         let previous = (session.category, session.mode, session.categoryOptions)
-        try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+        try? session.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
         try? session.setActive(true)
         restoreSession = {
             try? session.setActive(false, options: .notifyOthersOnDeactivation)

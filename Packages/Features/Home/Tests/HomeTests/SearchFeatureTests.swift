@@ -623,6 +623,8 @@ final class SearchFeatureTests: XCTestCase {
         XCTAssertEqual(result.tracks.map(\.id), ["i1", "i2", "i3"], "播放列表应是整张专辑")
         XCTAssertEqual(result.index, 0)
         XCTAssertEqual(result.position, 120)
+        XCTAssertEqual(result.tracks[0].cueSeconds, 120)
+        XCTAssertNil(result.tracks[1].cueSeconds)
     }
 
     func testHitTappedResolvesAlbumWithBookTitleMarks() async {
@@ -666,5 +668,24 @@ final class SearchFeatureTests: XCTestCase {
         XCTAssertEqual(result.tracks.map(\.id), ["ep"])
         XCTAssertEqual(result.index, 0)
         XCTAssertEqual(result.position, 180)
+    }
+
+    func testPrioritizeExactMatchesPlacesExactAndFullMatchesFirst() {
+        let partial = SearchHit(id: "1", itemId: "e1", sutraTitle: "专辑", title: "谈心性", time: "00:10", content: "谈心与性", lrcType: "explanation")
+        let contentExact = SearchHit(id: "2", itemId: "e2", sutraTitle: "专辑", title: "第一讲", time: "00:20", content: "这里讲<em>黄庭</em>的用法", lrcType: "explanation")
+        let titleContains = SearchHit(id: "3", itemId: "e3", sutraTitle: "专辑", title: "黄庭入门", time: "00:30", content: "其他内容", lrcType: "explanation")
+        let titleExact = SearchHit(id: "4", itemId: "e4", sutraTitle: "专辑", title: "黄庭", time: "00:40", content: "其他内容", lrcType: "explanation")
+
+        let sorted = SearchFeature.prioritizeExactMatches([partial, contentExact, titleContains, titleExact], keyword: "黄庭")
+        XCTAssertEqual(sorted.map(\.id), ["4", "3", "2", "1"])
+    }
+
+    func testDedupeHitsRemovesDuplicateRowsAcrossPagesButKeepsDistinctTimes() {
+        let first = SearchHit(id: "p1-0", itemId: "ep1", sutraTitle: "道德经", title: "第1集", time: "01:00", content: "道可道", lrcType: "explanation")
+        let dup = SearchHit(id: "p2-0", itemId: "ep1", sutraTitle: "道德经", title: "第1集", time: "01:00", content: "<em>道可道</em>", lrcType: "explanation")
+        let otherTime = SearchHit(id: "p2-1", itemId: "ep1", sutraTitle: "道德经", title: "第1集", time: "05:00", content: "道可道", lrcType: "explanation")
+
+        let deduped = SearchFeature.dedupeHits([first, dup, otherTime])
+        XCTAssertEqual(deduped.map(\.id), ["p1-0", "p2-1"])
     }
 }

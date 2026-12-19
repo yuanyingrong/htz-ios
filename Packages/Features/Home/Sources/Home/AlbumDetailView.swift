@@ -162,22 +162,38 @@ public struct AlbumDetailView: View {
     }
 
     private func resumeBar(_ resume: ListenHistoryItem) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: "play.circle")
+        let playingTitle: String? = {
+            guard playerStore.isPlaying, let current = playerStore.currentItem else { return nil }
+            let isThisAlbum = current.sutraId == store.album.id || current.id == resume.itemId
+            return isThisAlbum ? current.title : nil
+        }()
+        return HStack(spacing: 8) {
+            Image(systemName: playingTitle != nil ? "pause.circle" : "play.circle")
                 .foregroundColor(HTZColor.title)
-            Text(resumeText(resume))
+            Text(playingTitle.map { "正在播放 \($0)" } ?? resumeText(resume))
                 .htzFont(15)
                 .foregroundColor(HTZColor.title)
                 .lineLimit(1)
             Spacer()
-            Button("续播") { store.send(.resumeTapped) }
-                .buttonStyle(HTZPillButtonStyle())
+            if playingTitle != nil {
+                Button("暂停") { playerStore.send(.pauseButtonTapped) }
+                    .buttonStyle(HTZPillButtonStyle())
+            } else {
+                Button("续播") { store.send(.resumeTapped) }
+                    .buttonStyle(HTZPillButtonStyle())
+            }
         }
         .padding(.horizontal, 16)
         .frame(height: 48)
         .background(HTZColor.card)
         .contentShape(Rectangle())
-        .onTapGesture { store.send(.resumeTapped) }
+        .onTapGesture {
+            if playingTitle != nil {
+                playerStore.send(.openFullPlayer)
+            } else {
+                store.send(.resumeTapped)
+            }
+        }
     }
 
     private func resumeText(_ resume: ListenHistoryItem) -> String {

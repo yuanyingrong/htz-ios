@@ -131,21 +131,31 @@ public struct UserInfoFeature {
 
 struct UserInfoView: View {
     @Perception.Bindable var store: StoreOf<UserInfoFeature>
+    @State private var showAvatarPreview = false
 
     var body: some View {
         WithPerceptionTracking {
             ScrollView {
                 VStack(spacing: 0) {
-                    HStack {
-                        Text("头像")
-                            .htzFont(15)
-                            .foregroundColor(HTZColor.title)
-                        Spacer()
-                        Avatar(url: store.profile.avatar, size: 56)
+                    Button {
+                        showAvatarPreview = true
+                    } label: {
+                        HStack(spacing: 8) {
+                            Text("头像")
+                                .htzFont(15)
+                                .foregroundColor(HTZColor.title)
+                            Spacer()
+                            Avatar(url: store.profile.avatar, size: 56)
+                            Image(systemName: "chevron.right")
+                                .htzFont(12)
+                                .foregroundColor(HTZColor.hint)
+                        }
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 76)
+                        .background(HTZColor.card)
+                        .contentShape(Rectangle())
                     }
-                    .padding(.horizontal, 16)
-                    .frame(minHeight: 76)
-                    .background(HTZColor.card)
+                    .buttonStyle(.plain)
                     HTZDivider()
                     row("昵称", store.profile.nickname) { store.send(.edit(.nickname)) }
                     HTZDivider()
@@ -190,6 +200,9 @@ struct UserInfoView: View {
                 }
                 .presentationDetents([.height(320)])
             }
+            .fullScreenCover(isPresented: $showAvatarPreview) {
+                AvatarPreviewView(url: store.profile.avatar)
+            }
         }
     }
 
@@ -217,6 +230,48 @@ struct Avatar: View {
         }
         .frame(width: size, height: size)
         .clipShape(Circle())
+    }
+}
+
+private struct AvatarPreviewView: View {
+    let url: String
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            Color.black.ignoresSafeArea()
+            VStack {
+                Spacer()
+                if let imageURL = URL(string: url), !url.isEmpty {
+                    HTZRemoteImage(imageURL, radius: 0)
+                        .scaledToFit()
+                        .frame(maxWidth: .infinity, maxHeight: 420)
+                } else {
+                    Image(systemName: "person.crop.circle.fill")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 180, height: 180)
+                        .foregroundColor(.white.opacity(0.6))
+                }
+                Spacer()
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { dismiss() }
+
+            Button {
+                dismiss()
+            } label: {
+                Image(systemName: "xmark")
+                    .htzFont(18, weight: .semibold)
+                    .foregroundColor(.white)
+                    .frame(width: 44, height: 44)
+                    .background(Color.white.opacity(0.16), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 16)
+            .padding(.trailing, 16)
+            .accessibilityLabel("关闭")
+        }
     }
 }
 

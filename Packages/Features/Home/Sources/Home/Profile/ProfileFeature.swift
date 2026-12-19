@@ -307,7 +307,7 @@ public struct ProfileView: View {
             Text("黄庭书院")
                 .htzFont(14, weight: .medium)
                 .foregroundColor(HTZColor.secondary)
-            Text("回归内心 · 版本 \(AppInfo.version)")
+            Text("直指人心 清净本性")
                 .htzFont(12)
                 .foregroundColor(HTZColor.hint)
         }

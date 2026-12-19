@@ -296,8 +296,9 @@ final class WaitTests: XCTestCase {
         XCTAssertEqual(WaitContent.goalText(.chengRen), "每天练习 30 次")
         XCTAssertEqual(WaitContent.goalShort(.daXiao), "每天 40 次")
         // No counting down and no "still missing": the checked-wording test covers goalDone and goalLabel too.
-        for text in [WaitContent.goalDone, WaitContent.goalLabel] {
+        for text in [WaitContent.goalDone, WaitContent.goalLabel, WaitContent.carryHint] {
             XCTAssertFalse(text.contains("还差"))
+            XCTAssertFalse(text.contains("倒数"))
             XCTAssertFalse(text.contains("未完成"))
         }
     }

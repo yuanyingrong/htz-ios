@@ -100,7 +100,10 @@ final class DeletionPendingTests: XCTestCase {
                 allowSkip: false
             )
         }
-        XCTAssertEqual(AuthManager.shared.unionid, "apple:pending")
+        XCTAssertEqual(store.state.bindMobile?.loginModel.unionId, "apple:pending")
+        XCTAssertNil(AuthManager.shared.unionid)
+        XCTAssertNil(AuthManager.shared.token)
+        XCTAssertFalse(AuthFeature.State().isLoggedIn)
         XCTAssertFalse(store.state.isLoggedIn)
     }
 

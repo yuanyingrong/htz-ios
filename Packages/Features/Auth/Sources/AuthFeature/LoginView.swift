@@ -55,7 +55,7 @@ public struct LoginView: View {
                             .tracking(2)
                             .foregroundStyle(Color.htzLabel)
                         
-                        Text("回归内心")
+                        Text("直指人心 清净本性")
                             .font(.htzSubheadline)
                             .tracking(1)
                             .foregroundStyle(Color.secondary)

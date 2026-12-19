@@ -111,10 +111,11 @@ public struct BindMobileAfterLoginFeature {
                 state.isSubmitting = true
                 state.message = nil
                 let phone = state.phone
+                let token = state.loginModel.token
                 let code = state.code.trimmingCharacters(in: .whitespaces)
                 return .run { send in
                     do {
-                        let unified = try await LibraryAPI.bindMobileUnified(telephone: phone, code: code)
+                        let unified = try await LibraryAPI.bindMobileUnified(telephone: phone, code: code, token: token)
                         AuthManager.shared.notifyLibraryShouldRefresh()
                         await send(.bound(unified))
                     } catch let NetworkError.apiError(message) {

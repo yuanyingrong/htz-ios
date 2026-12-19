@@ -19,6 +19,7 @@ public struct DownloadsFeature {
         public var tab: Tab = .finished
         public var records: [DownloadRecord] = []
         /// Album ids the signed-in account may see (free + purchased + teasers). `nil` = not loaded yet.
+        var owner: NoticeAccount?
         public var visibleAlbumIDs: Set<String>?
         /// Unpaid paid albums that only expose trial downloads.
         public var teaserAlbumIDs: Set<String> = []
@@ -54,7 +55,7 @@ public struct DownloadsFeature {
         }
 
         func allowsDownload(_ record: DownloadRecord) -> Bool {
-            guard let allowed = visibleAlbumIDs else { return true }
+            guard let allowed = visibleAlbumIDs else { return false }
             guard allowed.contains(record.sutraId) else { return false }
             if teaserAlbumIDs.contains(record.sutraId) {
                 return teaserItemIDs.contains(record.id)
@@ -89,7 +90,7 @@ public struct DownloadsFeature {
         case onAppear
         case onDisappear
         case recordsUpdated([DownloadRecord])
-        case visibilityLoaded(LibraryEpisodeGate)
+        case visibilityLoaded(NoticeAccount, LibraryEpisodeGate)
         case play(DownloadRecord)
         case playAll
         case toggleEditing
@@ -131,16 +132,27 @@ public struct DownloadsFeature {
                 return .none
 
             case .onAppear:
+                let owner = NoticeAccount.current
+                if state.owner != owner {
+                    state.owner = owner
+                    state.visibleAlbumIDs = nil
+                    state.teaserAlbumIDs = []
+                    state.teaserItemIDs = []
+                }
                 return .merge(
-                    .run { send in
-                        // nil = albums unavailable → show all until we know; empty = none visible.
-                        if let albums = try? await library.albums() {
-                            let gate = await LibraryVisibility.gate(albums: albums) { id in
-                                (try? await library.items(id)) ?? library.cachedItems(id) ?? []
-                            }
-                            await send(.visibilityLoaded(gate))
+                    .run { [library] send in
+                        guard let owner else { return }
+                        if let cached = library.cachedAlbums() ?? LibraryAPI.offlineAlbums(for: owner) {
+                            let gate = await LibraryVisibility.gate(albums: cached) { library.cachedItems($0) ?? [] }
+                            await send(.visibilityLoaded(owner, gate))
                         }
-                    },
+                        guard owner == NoticeAccount.current, let albums = try? await library.albums() else { return }
+                        let gate = await LibraryVisibility.gate(albums: albums) { id in
+                            (try? await library.items(id)) ?? library.cachedItems(id) ?? []
+                        }
+                        await send(.visibilityLoaded(owner, gate))
+                    }
+                    .cancellable(id: ObservationID.visibility, cancelInFlight: true),
                     .run { send in
                         for await records in downloads.updates() {
                             await send(.recordsUpdated(records))
@@ -160,31 +172,35 @@ public struct DownloadsFeature {
                 HTZImageCache.prefetch(records.compactMap { $0.imageURL.flatMap(URL.init(string:)) })
                 return .none
 
-            case let .visibilityLoaded(gate):
+            case let .visibilityLoaded(owner, gate):
+                guard state.owner == owner, NoticeAccount.current == owner else { return .none }
                 state.visibleAlbumIDs = gate.visibleAlbumIDs
                 state.teaserAlbumIDs = gate.teaserAlbumIDs
                 state.teaserItemIDs = gate.trialItemIDs
                 return .none
 
             case let .play(record):
-                guard record.isFinished else { return .none }
+                guard state.owner == NoticeAccount.current, record.isFinished, state.allowsDownload(record) else { return .none }
                 // 与安卓一致：队列是点击的那首所在专辑里已下载的全部音频。
                 let group = state.albums.first { $0.items.contains(record) }
-                let items = group?.items ?? [record]
+                guard let items = group?.items else { return .none }
                 let index = items.firstIndex(of: record) ?? 0
-                return .run { [library] _ in
+                return .run { [library, owner = state.owner] _ in
                     let position = await ResumePosition.seconds(for: record.itemId, library: library)
+                    guard owner == NoticeAccount.current else { return }
                     await playback.play(items.map(QueueTrack.init(download:)), index, true, position)
                 }
 
             case .playAll:
+                guard state.owner == NoticeAccount.current else { return .none }
                 let items = state.albums.flatMap(\.items)
                 guard !items.isEmpty else {
                     state.toast = "未选中任何条目"
                     return .none
                 }
-                return .run { [library] _ in
+                return .run { [library, owner = state.owner] _ in
                     let position = await ResumePosition.seconds(for: items[0].itemId, library: library)
+                    guard owner == NoticeAccount.current else { return }
                     await playback.play(items.map(QueueTrack.init(download:)), 0, true, position)
                 }
 
@@ -331,7 +347,7 @@ public struct DownloadsFeature {
     }
 }
 
-private enum ObservationID: Hashable { case records, undoTimer }
+private enum ObservationID: Hashable { case records, visibility, undoTimer }
 
 private extension String {
     var nilIfEmpty: String? { isEmpty ? nil : self }

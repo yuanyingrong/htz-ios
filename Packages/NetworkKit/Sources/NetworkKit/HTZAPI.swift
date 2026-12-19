@@ -62,7 +62,7 @@ public enum HTZAPI {
     case secureKey(appName: String)
     case bindTelephone(telephone: String, code: String, unionid: String)
     case putUserMobile(mobile: String)
-    case bindMobileUnified(mobile: String, existingUnionID: String?)
+    case bindMobileUnified(mobile: String, existingUnionID: String?, token: String?)
     case feedbackAdd(parameters: [String: Any])
     case feedbackUpload(attachment: FeedbackAttachment, filename: String)
     case studyDuration(userId: String)
@@ -381,7 +381,7 @@ extension HTZAPI: TargetType {
             return query(["telephone": telephone, "code": code, "unionid": unionid])
         case let .putUserMobile(mobile):
             return json(["mobile": mobile])
-        case let .bindMobileUnified(mobile, existingUnionID):
+        case let .bindMobileUnified(mobile, existingUnionID, _):
             var params: [String: Any] = ["mobile": mobile]
             if let existingUnionID, !existingUnionID.isEmpty {
                 params["existing_union_id"] = existingUnionID
@@ -442,7 +442,7 @@ extension HTZAPI: TargetType {
         switch self {
         case .checkInNotifications, .readCheckInNotifications:
             break // 十年持志按 unionid 查询，不向 8081 发送主服务 token。
-        case let .notifications(_, _, token), let .markNotificationsRead(_, token):
+        case let .notifications(_, _, token), let .markNotificationsRead(_, token), let .bindMobileUnified(_, _, token):
             headers["token"] = token ?? AuthManager.shared.token
         case let .shanbenNotice(_, _, token), let .deviceSessions(token), let .deleteDeviceSession(_, token),
              let .deleteOtherDeviceSessions(token), let .logoutCurrentDevice(token):

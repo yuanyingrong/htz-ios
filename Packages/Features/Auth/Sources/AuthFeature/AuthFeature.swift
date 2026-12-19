@@ -154,7 +154,7 @@ public struct AuthFeature {
                 return beginSession(state: &state, loginModel: unifiedModel)
 
             case let .bindMobile(.presented(.delegate(.skipped(loginModel)))):
-                // 仅 Apple 允许跳过；微信 allowSkip=false，理论上走不到这里。
+                guard state.bindMobile?.allowSkip == true else { return .none }
                 state.bindMobile = nil
                 return beginSession(state: &state, loginModel: loginModel)
 
@@ -410,8 +410,11 @@ public struct AuthFeature {
                 AuthManager.shared.logout()
                 return .none
             }
-            AuthManager.shared.token = loginModel.token
-            AuthManager.shared.unionid = unionid
+            // 微信尚未完成强制绑定。仅绑定页持有临时凭证，重启不能恢复为正式会话。
+            if state.loginOrigin == .apple {
+                AuthManager.shared.token = loginModel.token
+                AuthManager.shared.unionid = unionid
+            }
             state.isLoading = false
             // Apple 授权窗刚关时立刻再 sheet，系统常会吞掉；延后一拍再弹。
             if state.loginOrigin == .apple {

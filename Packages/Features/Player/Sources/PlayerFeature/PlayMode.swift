@@ -24,6 +24,15 @@ public enum PlayMode: Int, Equatable, CaseIterable, Sendable {
         }
     }
 
+    public var shortTitle: String {
+        switch self {
+        case .sequential: return "顺序"
+        case .shuffle: return "随机"
+        case .loop: return "列表循环"
+        case .single: return "单曲循环"
+        }
+    }
+
     public func cycled() -> PlayMode {
         PlayMode(rawValue: (rawValue + 1) % PlayMode.allCases.count) ?? .sequential
     }

@@ -570,13 +570,13 @@ private struct CheckInCard: View {
                 }
             }
 
-            HStack {
+            HStack(alignment: .bottom, spacing: 0) {
                 number(summary.continuousDays, "连续打卡", highlight: true)
                 number(summary.monthDays, "本月打卡")
                 number(summary.totalDays, "累计打卡")
             }
 
-            HStack {
+            HStack(spacing: 0) {
                 ForEach(summary.recent) { day in
                     VStack(spacing: 6) {
                         Circle()
@@ -598,20 +598,24 @@ private struct CheckInCard: View {
     }
 
     private func number(_ value: Int, _ caption: String, highlight: Bool = false) -> some View {
-        VStack(spacing: 4) {
+        VStack(alignment: .center, spacing: 4) {
             HStack(alignment: .firstTextBaseline, spacing: 2) {
                 Text("\(value)")
                     .htzFont(26, weight: .light)
                     .foregroundColor(highlight ? HTZColor.statsAccent : HTZColor.navTitle)
                     .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
                 Text("天")
                     .htzFont(11)
                     .foregroundColor(HTZColor.hint)
             }
+            .frame(maxWidth: .infinity, alignment: .center)
             Text(caption)
                 .htzFont(12)
                 .foregroundColor(HTZColor.hint)
+                .lineLimit(1)
         }
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, alignment: .center)
     }
 }

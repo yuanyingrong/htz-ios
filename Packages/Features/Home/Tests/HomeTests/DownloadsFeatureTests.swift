@@ -11,9 +11,20 @@ final class DownloadsFeatureTests: XCTestCase {
 
     private func makeState() -> DownloadsFeature.State {
         var state = DownloadsFeature.State()
+        state.visibleAlbumIDs = ["A", "B"]
         // Deliberately out of order: groups must come back sorted by lesson.
         state.records = [record("a3", lesson: 3), record("a1", lesson: 1), record("b1", album: "B", lesson: 1)]
         return state
+    }
+
+    func testUnknownAccessDoesNotExposeDownloads() {
+        var state = makeState()
+        state.visibleAlbumIDs = nil
+        XCTAssertTrue(state.finished.isEmpty)
+        state.visibleAlbumIDs = ["A"]
+        state.teaserAlbumIDs = ["A"]
+        state.teaserItemIDs = ["a3"]
+        XCTAssertEqual(state.finished.map(\.id), ["a3"])
     }
 
     func testAlbumsAreSortedByLessonAndCollapsedByDefault() {

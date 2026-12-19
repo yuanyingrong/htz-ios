@@ -10,6 +10,7 @@ public struct TrackResolver: Sendable {
     public var rememberTrack: @Sendable (_ track: QueueTrack) -> Void
     public var localLyric: @Sendable (_ itemId: String, _ kind: LyricKind) -> URL?
     public var saveLyric: @Sendable (_ itemId: String, _ kind: LyricKind, _ data: Data) -> Void
+    public var removeCorruptedLocalFile: @Sendable (_ itemId: String) -> Void
 
     public init(
         resolve: @escaping @Sendable (String, String) async throws -> ResolvedAudio,
@@ -18,11 +19,13 @@ public struct TrackResolver: Sendable {
         markPlayed: @escaping @Sendable (String) async -> Void = { _ in },
         rememberTrack: @escaping @Sendable (QueueTrack) -> Void = { _ in },
         localLyric: @escaping @Sendable (String, LyricKind) -> URL? = { _, _ in nil },
-        saveLyric: @escaping @Sendable (String, LyricKind, Data) -> Void = { _, _, _ in }
+        saveLyric: @escaping @Sendable (String, LyricKind, Data) -> Void = { _, _, _ in },
+        removeCorruptedLocalFile: @escaping @Sendable (String) -> Void = { _ in }
     ) {
         self.rememberTrack = rememberTrack
         self.localLyric = localLyric
         self.saveLyric = saveLyric
+        self.removeCorruptedLocalFile = removeCorruptedLocalFile
         self.resolve = resolve
         self.localFile = localFile
         self.reportHistory = reportHistory
@@ -59,7 +62,8 @@ extension TrackResolver: DependencyKey {
             )
         },
         localLyric: { DownloadCenter.shared.localLyric(for: $0, kind: $1) },
-        saveLyric: { DownloadCenter.shared.saveLyric($2, for: $0, kind: $1) }
+        saveLyric: { DownloadCenter.shared.saveLyric($2, for: $0, kind: $1) },
+        removeCorruptedLocalFile: { DownloadCenter.shared.removeCorruptedAudio(for: $0) }
     )
 
     public static let testValue = TrackResolver(

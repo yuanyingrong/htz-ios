@@ -211,7 +211,7 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
         completionHandler: @escaping () -> Void
     ) {
         if identifier == "cn.org.htz.next.downloads" {
-            DownloadCenter.shared.backgroundCompletion = completionHandler
+            DownloadCenter.shared.reconnect(completion: completionHandler)
         }
     }
     

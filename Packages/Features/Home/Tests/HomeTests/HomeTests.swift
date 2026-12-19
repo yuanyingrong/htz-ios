@@ -248,6 +248,7 @@ final class HomeTests: XCTestCase {
         var downloads = DownloadsFeature.State()
         let record = DownloadRecord(id: "a", title: "甲", sutraId: "s", albumName: "专辑", state: .finished)
         downloads.records = [record]
+        downloads.visibleAlbumIDs = ["s"]
         let downloadsStore = TestStore(initialState: downloads) {
             DownloadsFeature()
         } withDependencies: {

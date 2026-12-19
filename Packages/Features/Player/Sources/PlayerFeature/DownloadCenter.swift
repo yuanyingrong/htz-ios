@@ -83,7 +83,10 @@ public struct DownloadRequest: Equatable, Sendable {
 public final class DownloadCenter: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
     public static let shared = DownloadCenter()
 
-    public var backgroundCompletion: (() -> Void)?
+    private var backgroundCompletion: (() -> Void)?
+    // 操作与系统回调串行提交，异步刷新地址不持锁。
+    private let operations = NSLock()
+    private var refreshing: [String: UUID] = [:]
     /// Signed audio URLs expire, so restarting a task asks for a fresh one first.
     public var urlRefresher: (@Sendable (DownloadRecord) async -> URL?)?
     private let lock = NSLock()
@@ -112,9 +115,30 @@ public final class DownloadCenter: NSObject, URLSessionDownloadDelegate, @unchec
     private override init() {
         super.init()
         loadPersisted()
+        session.getAllTasks { [weak self] pending in
+            self?.restore(pending)
+        }
         urlRefresher = { record in
             guard !record.sutraId.isEmpty else { return nil }
             return try? await LibraryAPI.fileURL(sutraId: record.sutraId, itemId: record.id).audioURL
+        }
+    }
+
+    public func reconnect(completion: @escaping () -> Void) {
+        lock.lock()
+        backgroundCompletion = completion
+        lock.unlock()
+        _ = session
+    }
+
+    private func restore(_ pending: [URLSessionTask]) {
+        operations.lock()
+        defer { operations.unlock() }
+        for case let task as URLSessionDownloadTask in pending {
+            guard let id = itemId(for: task), tasks[id] == nil,
+                  task.state == .running || task.state == .suspended else { continue }
+            tasks[id] = task
+            if task.state == .running { transition(id, to: .downloading(0)) }
         }
     }
 
@@ -140,9 +164,30 @@ public final class DownloadCenter: NSObject, URLSessionDownloadDelegate, @unchec
         }
     }
 
+    private static let audioExtensions = ["mp3", "m4a", "aac", "mp4", "wav", "flac"]
+    private static let minimumValidAudioBytes: Int64 = 1024
+
     public func localFile(for itemId: String) -> URL? {
-        let url = fileURL(itemId)
-        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+        for ext in Self.audioExtensions {
+            let url = fileURL(itemId, ext: ext)
+            if Self.isValidAudioFile(at: url) {
+                return url
+            }
+        }
+        return nil
+    }
+
+    public func removeCorruptedAudio(for itemId: String) {
+        for ext in Self.audioExtensions {
+            try? FileManager.default.removeItem(at: fileURL(itemId, ext: ext))
+        }
+        lock.lock()
+        let exists = records[itemId] != nil
+        lock.unlock()
+        if exists {
+            transition(itemId, to: .failed("本地音频已损坏，请重新下载"))
+            persist()
+        }
     }
 
     /// Lyrics saved next to the audio so a downloaded episode still has subtitles offline.
@@ -175,6 +220,9 @@ public final class DownloadCenter: NSObject, URLSessionDownloadDelegate, @unchec
     }
 
     public func download(_ request: DownloadRequest) {
+        operations.lock()
+        defer { operations.unlock() }
+        refreshing[request.itemId] = nil
         fetchLyrics(for: request)
         let record = DownloadRecord(
             id: request.itemId,
@@ -201,10 +249,12 @@ public final class DownloadCenter: NSObject, URLSessionDownloadDelegate, @unchec
         }
         set(record, state: .queued)
         start(itemId: request.itemId, url: request.remoteURL)
-        persist()
     }
 
     public func pause(itemId: String) {
+        operations.lock()
+        defer { operations.unlock() }
+        refreshing[itemId] = nil
         lock.lock()
         let task = tasks[itemId]
         lock.unlock()
@@ -214,6 +264,9 @@ public final class DownloadCenter: NSObject, URLSessionDownloadDelegate, @unchec
     }
 
     public func resume(itemId: String) {
+        operations.lock()
+        defer { operations.unlock() }
+        guard refreshing[itemId] == nil else { return }
         lock.lock()
         let task = tasks[itemId]
         let record = records[itemId]
@@ -225,27 +278,37 @@ public final class DownloadCenter: NSObject, URLSessionDownloadDelegate, @unchec
         }
         guard let record else { return }
         transition(itemId, to: .queued)
+        let requestID = UUID()
+        refreshing[itemId] = requestID
         let refresh = urlRefresher
         Task {
             let fresh = await refresh?(record)
-            guard let url = fresh ?? record.remoteURL else {
-                self.transition(itemId, to: .failed("获取下载地址失败"))
-                return
-            }
-            if fresh != nil {
-                self.mutate(itemId) { existing in
-                    var updated = existing ?? record
-                    updated.remoteURL = url
-                    return updated
-                }
-            }
-            self.start(itemId: itemId, url: url)
-            self.persist()
+            self.finishRefresh(itemId, requestID: requestID, url: fresh ?? record.remoteURL)
         }
     }
 
-    public func cancel(itemId: String) {
+    private func finishRefresh(_ id: String, requestID: UUID, url: URL?) {
+        operations.lock()
+        defer { operations.unlock() }
+        guard refreshing[id] == requestID else { return }
+        refreshing[id] = nil
+        guard let url else {
+            transition(id, to: .failed("获取下载地址失败"))
+            return
+        }
         lock.lock()
+        guard records[id]?.state == .queued, tasks[id] == nil else { lock.unlock(); return }
+        records[id]?.remoteURL = url
+        lock.unlock()
+        start(itemId: id, url: url)
+    }
+
+    public func cancel(itemId: String) {
+        operations.lock()
+        defer { operations.unlock() }
+        refreshing[itemId] = nil
+        lock.lock()
+        taskIDs = taskIDs.filter { $0.value != itemId }
         let task = tasks[itemId]
         tasks[itemId] = nil
         lock.unlock()
@@ -259,72 +322,134 @@ public final class DownloadCenter: NSObject, URLSessionDownloadDelegate, @unchec
     }
 
     public func delete(itemIds: [String]) {
+        operations.lock()
+        defer { operations.unlock() }
+        let ids = Set(itemIds)
+        refreshing = refreshing.filter { !ids.contains($0.key) }
         lock.lock()
+        taskIDs = taskIDs.filter { !ids.contains($0.value) }
         let removed = itemIds.compactMap { tasks.removeValue(forKey: $0) }
         itemIds.forEach { records[$0] = nil }
         let snapshot = sortedRecords()
         let continuations = continuations.values
         lock.unlock()
         removed.forEach { $0.cancel() }
-        itemIds.forEach {
-            try? FileManager.default.removeItem(at: fileURL($0))
-            try? FileManager.default.removeItem(at: lyricFileURL($0, .original))
-            try? FileManager.default.removeItem(at: lyricFileURL($0, .explanation))
+        itemIds.forEach { id in
+            for ext in Self.audioExtensions {
+                try? FileManager.default.removeItem(at: fileURL(id, ext: ext))
+            }
+            try? FileManager.default.removeItem(at: lyricFileURL(id, .original))
+            try? FileManager.default.removeItem(at: lyricFileURL(id, .explanation))
         }
         continuations.forEach { $0.yield(snapshot) }
         persist()
     }
 
     public func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
-        guard let itemId = itemId(for: downloadTask) else { return }
+        operations.lock()
+        defer { operations.unlock() }
+        guard let itemId = itemId(for: downloadTask), downloadTask.state != .suspended else { return }
         let fraction = totalBytesExpectedToWrite > 0 ? Double(totalBytesWritten) / Double(totalBytesExpectedToWrite) : 0
         transition(itemId, to: .downloading(fraction))
     }
 
     public func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+        operations.lock()
+        defer { operations.unlock() }
         guard let itemId = itemId(for: downloadTask) else { return }
-        let destination = fileURL(itemId)
-        try? FileManager.default.removeItem(at: destination)
+        if let http = downloadTask.response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            try? FileManager.default.removeItem(at: location)
+            transition(itemId, to: .failed("下载失败（HTTP \(http.statusCode)）"))
+            cleanupFinishedTask(itemId)
+            return
+        }
+        if let mime = downloadTask.response?.mimeType?.lowercased(),
+           mime.hasPrefix("text/") || mime.contains("json") || mime.contains("xml") || mime.contains("html") {
+            try? FileManager.default.removeItem(at: location)
+            transition(itemId, to: .failed("下载失败，返回内容不是音频"))
+            cleanupFinishedTask(itemId)
+            return
+        }
+        guard Self.isValidAudioFile(at: location) else {
+            try? FileManager.default.removeItem(at: location)
+            transition(itemId, to: .failed("下载文件无效，请重试"))
+            cleanupFinishedTask(itemId)
+            return
+        }
+        let ext = Self.resolvedExtension(for: downloadTask)
+        let destination = fileURL(itemId, ext: ext)
+        for oldExt in Self.audioExtensions {
+            try? FileManager.default.removeItem(at: fileURL(itemId, ext: oldExt))
+        }
         do {
             try FileManager.default.moveItem(at: location, to: destination)
             transition(itemId, to: .finished)
         } catch {
             transition(itemId, to: .failed(error.localizedDescription))
         }
-        persist()
+        cleanupFinishedTask(itemId)
+    }
+
+    private func cleanupFinishedTask(_ itemId: String) {
         lock.lock()
         tasks[itemId] = nil
+        taskIDs = taskIDs.filter { $0.value != itemId }
         lock.unlock()
+        persist()
     }
 
     public func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        operations.lock()
+        defer { operations.unlock() }
+        // 用户主动删除/取消的任务已解除映射。系统取消也要清掉映射，允许再次重试。
         guard let error, let itemId = itemId(for: task) else { return }
-        let ns = error as NSError
-        if ns.domain == NSURLErrorDomain, ns.code == NSURLErrorCancelled { return }
         transition(itemId, to: .failed(error.localizedDescription))
-        lock.lock()
-        tasks[itemId] = nil
-        lock.unlock()
-        persist()
+        cleanupFinishedTask(itemId)
     }
 
     public func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
-        let completion = backgroundCompletion
-        backgroundCompletion = nil
-        DispatchQueue.main.async { completion?() }
+        DispatchQueue.main.async {
+            self.lock.lock()
+            let completion = self.backgroundCompletion
+            self.backgroundCompletion = nil
+            self.lock.unlock()
+            completion?()
+        }
     }
 
     private func start(itemId: String, url: URL) {
         let task = session.downloadTask(with: url)
         lock.lock()
+        taskIDs = taskIDs.filter { $0.value != itemId }
         taskIDs[task.taskIdentifier] = itemId
         tasks[itemId] = task
         lock.unlock()
+        // 先保存系统任务编号，再放行下载，供进程被回收后重新关联。
+        persist()
         task.resume()
     }
 
-    private func fileURL(_ itemId: String) -> URL {
-        folder.appendingPathComponent("\(itemId).mp3")
+    private func fileURL(_ itemId: String, ext: String = "mp3") -> URL {
+        folder.appendingPathComponent("\(itemId).\(ext)")
+    }
+
+    private static func resolvedExtension(for task: URLSessionDownloadTask) -> String {
+        let candidates = [
+            task.response?.suggestedFilename.map { ($0 as NSString).pathExtension },
+            task.originalRequest?.url?.pathExtension
+        ]
+        for candidate in candidates {
+            if let ext = candidate?.lowercased(), audioExtensions.contains(ext) {
+                return ext
+            }
+        }
+        return "mp3"
+    }
+
+    private static func isValidAudioFile(at url: URL) -> Bool {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let size = attrs[.size] as? Int64 else { return false }
+        return size >= minimumValidAudioBytes
     }
 
     private func itemId(for task: URLSessionTask) -> String? {
@@ -350,15 +475,15 @@ public final class DownloadCenter: NSObject, URLSessionDownloadDelegate, @unchec
 
     private func transition(_ itemId: String, to state: DownloadRecord.State) {
         mutate(itemId) { existing in
-            var record = existing ?? DownloadRecord(id: itemId, title: itemId, state: state)
+            guard var record = existing else { return nil }
             record.state = state
             return record
         }
     }
 
-    private func mutate(_ itemId: String, _ change: (DownloadRecord?) -> DownloadRecord) {
+    private func mutate(_ itemId: String, _ change: (DownloadRecord?) -> DownloadRecord?) {
         lock.lock()
-        var updated = change(records[itemId])
+        guard var updated = change(records[itemId]) else { lock.unlock(); return }
         switch updated.state {
         case let .downloading(fraction) where fraction > 0: updated.progress = fraction
         case .finished: updated.progress = 1
@@ -376,8 +501,9 @@ public final class DownloadCenter: NSObject, URLSessionDownloadDelegate, @unchec
            let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
             for row in rows {
                 guard let id = row["id"] as? String else { continue }
+                if let taskID = row["taskID"] as? Int { taskIDs[taskID] = id }
                 let remote = (row["remoteURL"] as? String).flatMap(URL.init)
-                let finished = FileManager.default.fileExists(atPath: fileURL(id).path)
+                let finished = localFile(for: id) != nil
                 guard finished || remote != nil else { continue }
                 records[id] = DownloadRecord(
                     id: id,
@@ -392,7 +518,7 @@ public final class DownloadCenter: NSObject, URLSessionDownloadDelegate, @unchec
             }
         }
         if let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) {
-            for file in files where file.pathExtension == "mp3" {
+            for file in files where Self.audioExtensions.contains(file.pathExtension.lowercased()) && Self.isValidAudioFile(at: file) {
                 let id = file.deletingPathExtension().lastPathComponent
                 if records[id] == nil {
                     records[id] = DownloadRecord(id: id, title: id, state: .finished)
@@ -403,6 +529,7 @@ public final class DownloadCenter: NSObject, URLSessionDownloadDelegate, @unchec
 
     private func persist() {
         lock.lock()
+        let identifiers = Dictionary(taskIDs.map { ($0.value, $0.key) }, uniquingKeysWith: max)
         let rows: [[String: Any]] = records.values.map { record in
             var row: [String: Any] = [
                 "id": record.id,
@@ -411,6 +538,7 @@ public final class DownloadCenter: NSObject, URLSessionDownloadDelegate, @unchec
                 "albumName": record.albumName,
                 "lesson": record.lesson
             ]
+            if let taskID = identifiers[record.id] { row["taskID"] = taskID }
             if let image = record.imageURL { row["imageURL"] = image }
             if let remote = record.remoteURL?.absoluteString { row["remoteURL"] = remote }
             return row

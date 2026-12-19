@@ -228,7 +228,7 @@ public struct WaitView: View {
                     .foregroundColor(HTZColor.hint)
                 // 总数未达标时仍显示到昨天；这里只说规则，不催、不倒数。
                 if !progress.isDone, store.carried > 0 {
-                    Text("今天达标，总数会累计；不达标，总数会归零")
+                    Text(WaitContent.carryHint)
                         .htzFont(13)
                         .foregroundColor(HTZColor.secondary)
                 }

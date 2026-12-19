@@ -221,6 +221,13 @@ public struct PracticeFeature {
 
     /// 改完立刻存盘；十年持志由 `PracticeStoreClient.didChange` → `CheckInSyncCenter.kick` 排队发。
     private func change(_ state: inout State, _ edit: (inout PracticeDay) -> Void) -> Effect<Action> {
+        if !NoteCalendar.isSameDay(state.day.dayStart, now) {
+            let today = NoteCalendar.dayKey(now)
+            state.day = store.all().first { $0.id == today } ?? PracticeDay(dayStart: now)
+            edit(&state.day)
+            store.upsert(state.day)
+            return .send(.onAppear)
+        }
         edit(&state.day)
         store.upsert(state.day)
         return .none
@@ -261,6 +268,12 @@ public struct PracticeView: View {
                 }
             }
             .onAppear { store.send(.onAppear) }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+                if !NoteCalendar.isSameDay(store.day.dayStart, Date()) { store.send(.onAppear) }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
+                store.send(.onAppear)
+            }
         }
     }
 

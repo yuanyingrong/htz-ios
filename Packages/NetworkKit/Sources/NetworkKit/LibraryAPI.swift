@@ -5,11 +5,26 @@ import UIKit
 public enum LibraryAPI {
     // MARK: Library
 
+    /// 只缓存离线下载权限，不保存签名链接。账号使用 NoticeAccount 同一份不可逆标识。
+    public static func offlineAlbums(for account: NoticeAccount) -> [Album]? {
+        guard let data = UserDefaults.standard.data(forKey: "htz.offlineAlbums." + account.key) else { return nil }
+        return try? JSONDecoder().decode([Album].self, from: data)
+    }
+
     public static func loadAlbums() async throws -> [Album] {
+        let owner = NoticeAccount.current
         let response: APIResponse<[Album]> = try await NetworkManager<HTZAPI>()
             .request(.albums)
             .eraseToAnyPublisher()
             .async()
+        if let owner, owner == NoticeAccount.current, let albums = response.data {
+            let permissions = albums.libraryVisible.map {
+                Album(id: $0.id, name: "", imageUrl: nil, isPaid: $0.isPaid, isPurchased: $0.isPurchased, hasTrial: $0.hasTrial)
+            }
+            if let data = try? JSONEncoder().encode(permissions) {
+                UserDefaults.standard.set(data, forKey: "htz.offlineAlbums." + owner.key)
+            }
+        }
         return response.data ?? []
     }
 
@@ -573,11 +588,11 @@ public enum LibraryAPI {
     }
 
     /// 登录后绑定手机号并统一账号：若该手机号已属于老账号，服务端会把当前登录身份挂到老账号并返回老账号信息。
-    public static func bindMobileUnified(telephone: String, code: String) async throws -> LoginModel {
+    public static func bindMobileUnified(telephone: String, code: String, token: String? = nil) async throws -> LoginModel {
         try await AliyunSms.check(phone: telephone, code: code, fetchKeys: fetchAliyunKeys)
         let existingUnionID = try? await unionid(forTelephone: telephone)
         let response: APIResponse<LoginModel> = try await NetworkManager<HTZAPI>()
-            .request(.bindMobileUnified(mobile: telephone, existingUnionID: existingUnionID))
+            .request(.bindMobileUnified(mobile: telephone, existingUnionID: existingUnionID, token: token))
             .eraseToAnyPublisher()
             .async()
         guard response.code == 200, let model = response.data else {

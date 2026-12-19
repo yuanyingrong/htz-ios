@@ -73,7 +73,17 @@ public struct NotificationsFeature {
                                 await send(.open(item))
                             }
                         )
-                    } else if batch.failed.isEmpty {
+                    } else if let source = NoticeSource.allCases.first(where: { key.hasPrefix($0.rawValue + ":") }),
+                              batch.pages[source] != nil {
+                        // 只翻目标来源，加载失败时保留 pendingKey 供点击重试。
+                        if let next = state.inbox.next[source] {
+                            state.isLoading = true
+                            return .merge(.send(update), .run { send in
+                                let request = [source: next]
+                                let page = await NoticeBatch.load(request, account: owner, client: client)
+                                await send(.loaded(owner, request, page))
+                            })
+                        }
                         state.pendingKey = nil
                         state.toast = "未找到这条互动，可能已撤回"
                     }

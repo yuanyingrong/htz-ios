@@ -450,8 +450,15 @@ public struct SearchFeature {
                         return
                     }
                     let cover = Self.coverURL(forAlbumNamed: hit.sutraTitle, covers: covers) ?? album.imageUrl
-                    let tracks = items.map {
-                        QueueTrack(item: $0, sutraId: album.id, albumName: album.name, cover: cover)
+                    let tracks = items.enumerated().map { index, item in
+                        QueueTrack(
+                            item: item,
+                            sutraId: album.id,
+                            albumName: album.name,
+                            cover: cover,
+                            // 同一集已在播时，播放器只认 cueSeconds 才跳到歌词命中点。
+                            cueSeconds: index == startIndex && hit.startSeconds > 1 ? hit.startSeconds : nil
+                        )
                     }
                     await playback.play(tracks, startIndex, true, hit.startSeconds)
                 }
@@ -535,7 +542,10 @@ public struct SearchFeature {
         let index = Self.nameIndex(state.allAlbums)
         let kept = scoped.filter { Self.allowsHit($0, index: index, trialItemIDs: state.teaserItemIDs) }
         let merged = reset ? kept : state.hits + kept
-        state.hits = titleOnly ? Self.dedupeByAlbumAndTitle(merged) : merged
+        let deduped = titleOnly ? Self.dedupeByAlbumAndTitle(merged) : Self.dedupeHits(merged)
+        state.hits = state.filterAlbum.isEmpty
+            ? Self.prioritizeExactMatches(deduped, keyword: keyword)
+            : deduped
 
         // Filtering may leave less than a screenful; keep paging (bounded) like Android.
         let visibleCount = state.visibleHits.count
@@ -694,7 +704,51 @@ public struct SearchFeature {
     }
 
     static func match(_ albums: [Album], keyword: String) -> [Album] {
-        albums.filter { $0.name.localizedCaseInsensitiveContains(keyword) }
+        let needle = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty else { return [] }
+        return albums
+            .filter { $0.name.localizedCaseInsensitiveContains(needle) }
+            .enumerated()
+            .sorted { lhs, rhs in
+                let lRank = albumMatchRank(lhs.element.name, keyword: needle)
+                let rRank = albumMatchRank(rhs.element.name, keyword: needle)
+                return lRank != rRank ? lRank < rRank : lhs.offset < rhs.offset
+            }
+            .map(\.element)
+    }
+
+    private static func albumMatchRank(_ name: String, keyword: String) -> Int {
+        let norm = normalizedAlbumName(name)
+        if name.caseInsensitiveCompare(keyword) == .orderedSame
+            || norm.caseInsensitiveCompare(keyword) == .orderedSame {
+            return 0
+        }
+        if name.lowercased().hasPrefix(keyword.lowercased())
+            || norm.lowercased().hasPrefix(keyword.lowercased()) {
+            return 1
+        }
+        return 2
+    }
+
+    /// 精确匹配排前面（稳定排序）：纯标题精确匹配 > 标题含完整词 > 摘要含完整词 > 其余分词命中。
+    static func prioritizeExactMatches(_ hits: [SearchHit], keyword: String) -> [SearchHit] {
+        let needle = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard hits.count > 1, !needle.isEmpty else { return hits }
+        return hits.enumerated()
+            .sorted { lhs, rhs in
+                let lRank = hitMatchRank(lhs.element, keyword: needle)
+                let rRank = hitMatchRank(rhs.element, keyword: needle)
+                return lRank != rRank ? lRank < rRank : lhs.offset < rhs.offset
+            }
+            .map(\.element)
+    }
+
+    private static func hitMatchRank(_ hit: SearchHit, keyword: String) -> Int {
+        let title = plainTitle(hit.title)
+        if title.caseInsensitiveCompare(keyword) == .orderedSame { return 0 }
+        if title.localizedCaseInsensitiveContains(keyword) { return 1 }
+        if stripTags(hit.content).localizedCaseInsensitiveContains(keyword) { return 2 }
+        return 3
     }
 
     /// 搜索列表可见性：对齐安卓（结果页不过本地书架门禁，点播时再拦）。
@@ -828,6 +882,24 @@ public struct SearchFeature {
         unique.reserveCapacity(hits.count)
         for hit in hits {
             let key = hit.sutraTitle + "\u{0}" + plainTitle(hit.title)
+            if seen.insert(key).inserted { unique.append(hit) }
+        }
+        return unique
+    }
+
+    /// 全部搜索翻页（尤其按专辑筛选自动翻页）时，服务端可能返回完全相同的命中行；按专辑+条目/标题+时间+正文去重。
+    static func dedupeHits(_ hits: [SearchHit]) -> [SearchHit] {
+        var seen = Set<String>()
+        var unique: [SearchHit] = []
+        unique.reserveCapacity(hits.count)
+        for hit in hits {
+            let identity = hit.itemId.isEmpty ? plainTitle(hit.title) : hit.itemId
+            let key = [
+                hit.sutraTitle,
+                identity,
+                hit.displayTime,
+                stripTags(hit.content).trimmingCharacters(in: .whitespacesAndNewlines)
+            ].joined(separator: "\u{0}")
             if seen.insert(key).inserted { unique.append(hit) }
         }
         return unique
@@ -1098,7 +1170,7 @@ public struct SearchView: View {
                     }
                 }
                 .listStyle(.plain)
-                .scrollDismissesKeyboard(.interactively)
+                .scrollDismissesKeyboard(.immediately)
                 .overlay {
                     if store.isLoading && store.visibleHits.isEmpty && store.visibleAlbums.isEmpty {
                         ProgressView()
@@ -1138,6 +1210,7 @@ public struct SearchView: View {
             ForEach(SearchScope.allCases, id: \.self) { scope in
                 let selected = store.searchScope == scope
                 Button {
+                    fieldFocused = false
                     store.send(.selectScope(scope))
                 } label: {
                     Text(scope.label)
@@ -1160,6 +1233,7 @@ public struct SearchView: View {
 
     private var filterBar: some View {
         Button {
+            fieldFocused = false
             // 打开弹窗时才开始统计命中专辑。
             store.send(.filterOpened)
             showFilter = true
@@ -1209,7 +1283,10 @@ public struct SearchView: View {
             }
             .padding(.vertical, 4)
             .contentShape(Rectangle())
-            .onTapGesture { store.send(.useRecent(item)) }
+            .onTapGesture {
+                fieldFocused = false
+                store.send(.useRecent(item))
+            }
         }
     }
 
@@ -1279,6 +1356,7 @@ public struct SearchView: View {
     private func hitRow(_ hit: SearchHit, keyword: String, cover: String?) -> some View {
         HStack(alignment: .center, spacing: 8) {
             Button {
+                fieldFocused = false
                 store.send(.hitTapped(hit))
             } label: {
                 HStack(alignment: .top, spacing: 12) {
@@ -1366,7 +1444,10 @@ private struct SearchField: View {
                     .foregroundColor(HTZColor.navTitle)
                     .focused(focused)
                     .submitLabel(.search)
-                    .onSubmit { store.send(.submit) }
+                    .onSubmit {
+                        focused.wrappedValue = false
+                        store.send(.submit)
+                    }
                 if !store.query.isEmpty {
                     Button {
                         store.query = ""

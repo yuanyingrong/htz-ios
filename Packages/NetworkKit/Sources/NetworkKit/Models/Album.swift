@@ -137,7 +137,7 @@ public struct LibraryEpisodeGate: Equatable, Sendable {
     public let trialItemIDs: Set<String>
 
     public init(albums: [Album], trialItemIDs: Set<String> = []) {
-        self.albumsByID = Dictionary(uniqueKeysWithValues: albums.map { ($0.id, $0) })
+        self.albumsByID = Dictionary(albums.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         self.trialItemIDs = trialItemIDs
     }
 

@@ -33,6 +33,20 @@ final class PracticeFeatureTests: XCTestCase {
         return store
     }
 
+    func testFirstEditAfterMidnightUsesNewDay() async {
+        let practice = PracticeStoreClient.testValue
+        let store = store(practice: practice, now: date(11))
+        await store.send(.onAppear)
+        await store.receive(\.loaded)
+        await store.send(.minutesChanged(.move, 18))
+        store.dependencies.date.now = date(12)
+        await store.send(.minutesChanged(.move, 25))
+        await store.receive(\.onAppear)
+        await store.receive(\.loaded)
+        XCTAssertEqual(practice.all().first { $0.id == "2026-11-11" }?.moveMinutes, 18)
+        XCTAssertEqual(practice.all().first { $0.id == "2026-11-12" }?.moveMinutes, 25)
+    }
+
     func testTodayStartsEmpty() async {
         let store = store()
         await store.send(.onAppear)

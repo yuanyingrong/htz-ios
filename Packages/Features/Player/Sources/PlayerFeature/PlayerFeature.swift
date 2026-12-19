@@ -28,10 +28,14 @@ public struct PlayerFeature {
         public var lyricWindow: LyricPlaybackWindow = .none
         public var manualPositionOverride: Bool = false
         public var outroTriggeredForItemId: String?
+        public var retriedItemIds: Set<String> = []
         public var playMode: PlayMode = PlayModeStore.current
         public var isFavorite: Bool = false
         public var favoriteServerId: String?
         public var resumeSeek: Double?
+        var pendingStartID: String?
+        var fallbackID: String?
+        var fallbackTime: Double = 0
         public var sleepTimer: SleepTimer?
         public var sleepSecondsLeft: Int?
         /// Playlist sheet: favorite server ids / downloaded episodes of the queue, and the list order.
@@ -67,6 +71,7 @@ public struct PlayerFeature {
         case playButtonTapped
         case pauseButtonTapped
         case closeBarTapped
+        case sessionEnded
         case nextTrack
         case previousTrack
         case trackDidFinish
@@ -127,6 +132,8 @@ public struct PlayerFeature {
         Reduce { state, action in
             switch action {
             case let .playQueue(tracks, startIndex, startPosition):
+                state.pendingStartID = nil
+                state.fallbackID = nil
                 state.queue = tracks
                 HTZImageCache.prefetch(tracks.compactMap(\.imageUrl))
                 state.isQueueDescending = false
@@ -135,6 +142,7 @@ public struct PlayerFeature {
                 state.lyricLines = []
                 state.lyricWindow = .none
                 state.outroTriggeredForItemId = nil
+                state.retriedItemIds = []
                 // 清掉上一集的进度，避免换歌瞬间进度条还停在旧位置（甚至假终点）。
                 state.currentTime = 0
                 state.duration = 0
@@ -152,27 +160,17 @@ public struct PlayerFeature {
                 state.isFavorite = false
                 state.favoriteServerId = nil
                 guard state.queue.indices.contains(state.index) else { return .none }
-                let startTrack = state.queue[state.index]
-                let itemId = startTrack.id
+                state.pendingStartID = state.queue[state.index].id
                 return .merge(
                     playCurrent(state: &state, revertTo: nil),
-                    .run { _ in await trackResolver.markPlayed(itemId) },
-                    // Record the lesson in the listen history as soon as it starts (like Android), not only on pause.
-                    .run { _ in
-                        trackResolver.rememberTrack(startTrack)
-                        await trackResolver.reportHistory(itemId, max(0, Int(cue)))
-                    },
                     .send(.refreshFavoriteStatus)
                 )
 
             case let .playRequested(tracks, startIndex, present, startPosition):
-                // 搜索歌词命中会带 startPosition：必须换队列并 seek，不能走「同集续播」短路。
-                let cue: Double = {
-                    if startPosition > 1 { return startPosition }
-                    guard tracks.indices.contains(startIndex) else { return 0 }
-                    return tracks[startIndex].cueSeconds ?? 0
-                }()
-                let wantsCue = cue > 1
+                // 专辑/收藏/历史会把上次进度放进 startPosition，用来从暂停点起播另一集。
+                // 同一集已经装进播放器时，这个进度是旧暂停点，不能再 seek 回去。
+                // 只有搜索歌词命中写在 cueSeconds 上的定位，才在同一集上原地跳转。
+                let lyricCue = tracks.indices.contains(startIndex) ? (tracks[startIndex].cueSeconds ?? 0) : 0
                 let sameItem = tracks.indices.contains(startIndex)
                     && state.currentItem?.id == tracks[startIndex].id
                     && state.queue[safe: state.index]?.audioURL != nil
@@ -180,7 +178,8 @@ public struct PlayerFeature {
                     && !state.didFinish
                 // 同一集已在播（或暂停）：只跳到新命中点，不要 replaceCurrentItem。
                 // 否则会先从头起播；同 URL 换条目时定位还可能丢，表现为「又从开头播」。
-                if sameItem, wantsCue {
+                if sameItem, lyricCue > 1 {
+                    let cue = lyricCue
                     state.queue = tracks
                     // 搜索给的新队列通常不带签名地址，保留引擎当前条目，暂停后仍能原地续播。
                     state.queue[startIndex].audioURL = state.currentItem?.url
@@ -202,8 +201,8 @@ public struct PlayerFeature {
                 }
                 // Picking the episode that is already loaded anywhere in the app opens the player and,
                 // if it was paused, continues it from where it stopped. It never restarts, re-seeks
-                // or replaces the queue, and a playing episode is left untouched.
-                if sameItem, !wantsCue {
+                // to a saved history position, or replaces the queue, and a playing episode is left untouched.
+                if sameItem {
                     return .merge(
                         state.isPlaying ? .none : .send(.playButtonTapped),
                         present ? .send(.openFullPlayer) : .none
@@ -234,6 +233,7 @@ public struct PlayerFeature {
                         .run { _ in await playerClient.pause() }
                     )
                 }
+                guard state.pendingStartID == nil else { return .run { _ in await playerClient.pause() } }
                 let itemId = state.currentItem?.id ?? ""
                 let position = Int(state.currentTime)
                 return .merge(
@@ -241,10 +241,29 @@ public struct PlayerFeature {
                     .run { _ in await trackResolver.reportHistory(itemId, position) }
                 )
 
+            case .sessionEnded:
+                state = State()
+                PlayerRelay.shared.unregister()
+                _ = studyTracker.tick(isPlaying: false)
+                return .merge(
+                    .cancel(id: TrackResolveCancellable()),
+                    .cancel(id: SleepTimerCancellable()),
+                    .cancel(id: PlayerClientCancellable()),
+                    .cancel(id: RemoteCancellable()),
+                    .cancel(id: FullPlayerDownloadsCancellable()),
+                    .cancel(id: PlaylistDownloadsCancellable()),
+                    .run { _ in
+                        await playerClient.stop()
+                        await nowPlayingClient.update(nil, 0, 0, 1, false)
+                    }
+                )
+
             case .closeBarTapped:
                 let itemId = state.currentItem?.id ?? ""
                 let position = Int(state.currentTime)
-                let hadItem = state.currentItem != nil
+                let hadItem = state.currentItem != nil && state.pendingStartID == nil
+                state.pendingStartID = nil
+                state.fallbackID = nil
                 state.queue = []
                 state.index = 0
                 state.currentItem = nil
@@ -325,8 +344,7 @@ public struct PlayerFeature {
                 let previousItemId = state.currentItem?.id
                 let previousDuration = state.duration
                 let sameItem = newState.currentItem?.id == state.currentItem?.id
-                let reachedEnd = newState.duration > 1 && newState.currentTime >= newState.duration - 1.5
-                let shouldAdvance = newState.didFinish && !state.didFinish && !state.isResolving && sameItem && reachedEnd
+                let shouldAdvance = newState.didFinish && !state.didFinish && !state.isResolving && sameItem && newState.error == nil
                 if let item = newState.currentItem {
                     state.currentItem = item
                 }
@@ -338,11 +356,38 @@ public struct PlayerFeature {
                 if newState.rate > 0 { state.rate = newState.rate }
                 state.didFinish = newState.didFinish
                 if newState.error != nil, state.error == nil {
+                    // 本地下载文件损坏导致 AVPlayer 失败时，自动清掉坏文件并回退到远端重新拉取签名播放一次。
+                    if let failedId = state.currentItem?.id,
+                       state.currentItem?.url.isFileURL == true,
+                       state.queue.indices.contains(state.index),
+                       state.queue[state.index].id == failedId,
+                       !state.retriedItemIds.contains(failedId) {
+                        state.retriedItemIds.insert(failedId)
+                        state.queue[state.index].audioURL = nil
+                        state.error = nil
+                        trackResolver.removeCorruptedLocalFile(failedId)
+                        return playCurrent(state: &state, revertTo: nil)
+                    }
+                    if state.pendingStartID != nil, state.fallbackID != nil {
+                        return restoreAfterFailedAdvance(state: &state, message: "播放失败，请重试")
+                    }
                     state.showToast("播放失败，请重试")
                 }
                 state.error = newState.error
 
                 var effects: [Effect<Action>] = []
+                if let id = state.pendingStartID, newState.currentItem?.id == id,
+                   newState.isPlaying, !newState.isBuffering, newState.error == nil,
+                   !newState.didFinish, let track = state.queue[safe: state.index] {
+                    state.pendingStartID = nil
+                    state.fallbackID = nil
+                    let position = max(0, Int(newState.currentTime))
+                    effects.append(.run { _ in
+                        trackResolver.rememberTrack(track)
+                        await trackResolver.reportHistory(id, position)
+                    })
+                    effects.append(.run { _ in await trackResolver.markPlayed(id) })
+                }
                 let albumName = newState.currentItem?.artist ?? state.currentItem?.artist
                 if studyTracker.tick(isPlaying: newState.isPlaying, albumName: albumName) == .due {
                     effects.append(reportStudyDuration())
@@ -406,6 +451,7 @@ public struct PlayerFeature {
                 switch command {
                 case .play: return .send(.playButtonTapped)
                 case .pause: return .send(.pauseButtonTapped)
+                case .togglePlayPause: return .send(state.isPlaying ? .pauseButtonTapped : .playButtonTapped)
                 case .next: return .send(.nextTrack)
                 case .previous: return .send(.previousTrack)
                 case let .seek(seconds): return .send(.seek(seconds))
@@ -432,19 +478,17 @@ public struct PlayerFeature {
                     .send(.refreshFavoriteStatus)
                 )
 
-            case let .playbackDenied(revertTo):
+            case .playbackDenied:
                 guard state.isResolving else { return .none }
                 return restoreAfterFailedAdvance(
                     state: &state,
-                    revertTo: revertTo,
                     message: "暂无收听权限"
                 )
 
-            case let .playbackFailed(message, revertTo):
+            case let .playbackFailed(message, _):
                 guard state.isResolving else { return .none }
                 return restoreAfterFailedAdvance(
                     state: &state,
-                    revertTo: revertTo,
                     message: message
                 )
 
@@ -787,29 +831,37 @@ public struct PlayerFeature {
 
     private func restoreAfterFailedAdvance(
         state: inout State,
-        revertTo: Int?,
         message: String
     ) -> Effect<Action> {
         state.isResolving = false
         state.isBuffering = false
         state.isPlaying = false
         state.showToast(message)
-        guard let revertTo, state.queue.indices.contains(revertTo) else { return .none }
-        state.index = revertTo
-        state.currentTime = 0
+        guard let previous = state.fallbackID,
+              let index = state.queue.firstIndex(where: { $0.id == previous }) else { return .none }
+        state.index = index
+        state.pendingStartID = nil
+        state.fallbackID = nil
+        state.currentTime = state.fallbackTime
         state.duration = 0
         state.didFinish = false
         state.lyricLines = []
-        state.resumeSeek = nil
-        state.currentItem = playerItem(state.queue[revertTo])
-        // Resume the previous track; it usually still has a usable URL cached.
-        return playCurrent(state: &state, revertTo: nil)
+        state.resumeSeek = state.fallbackTime > 1 ? state.fallbackTime : nil
+        state.manualPositionOverride = state.resumeSeek != nil
+        state.lyricWindow = .none
+        state.currentItem = playerItem(state.queue[index])
+        return .merge(playCurrent(state: &state, revertTo: nil), .send(.refreshFavoriteStatus))
     }
 
     private func advance(state: inout State, to index: Int) -> Effect<Action> {
         let previousId = state.queue[state.index].id
         let position = Int(state.currentTime)
         let revertTo = state.index
+        let shouldReport = state.pendingStartID == nil
+        if shouldReport || state.fallbackID == nil {
+            state.fallbackID = previousId
+            state.fallbackTime = state.didFinish ? 0 : state.currentTime
+        }
         state.index = index
         // Keep a cached signed URL when we already have one; clearing forced a
         // re-resolve on every skip and made next/prev feel dead while waiting.
@@ -827,14 +879,11 @@ public struct PlayerFeature {
         state.isFavorite = false
         state.favoriteServerId = nil
         state.currentItem = playerItem(nextTrack)
-        let nextId = nextTrack.id
+        state.pendingStartID = nextTrack.id
         return .merge(
             .run { _ in
-                trackResolver.rememberTrack(nextTrack)
-                await trackResolver.reportHistory(previousId, position)
-                await trackResolver.reportHistory(nextId, max(0, Int(cue)))
+                if shouldReport { await trackResolver.reportHistory(previousId, position) }
             },
-            .run { _ in await trackResolver.markPlayed(nextId) },
             playCurrent(state: &state, revertTo: revertTo),
             .send(.refreshFavoriteStatus)
         )
@@ -1037,6 +1086,12 @@ public final class PlayerRelay: @unchecked Sendable {
     public static let shared = PlayerRelay()
     private let lock = NSLock()
     private var handler: (@Sendable ([QueueTrack], Int, Bool, Double) async -> Void)?
+
+    func unregister() {
+        lock.lock()
+        handler = nil
+        lock.unlock()
+    }
 
     public func register(_ handler: @escaping @Sendable ([QueueTrack], Int, Bool, Double) async -> Void) {
         lock.lock()

@@ -154,15 +154,6 @@ struct SettingsView: View {
                         fontScaleRow
                         HTZDivider()
                         HTZSwitchRow(
-                            "跳过片头片尾",
-                            subtitle: "有讲解字幕时自动跳过片头，末句结束后跳下一集",
-                            isOn: Binding(
-                                get: { skipLyricEdge },
-                                set: { value in $skipLyricEdge.withLock { $0 = value } }
-                            )
-                        )
-                        HTZDivider()
-                        HTZSwitchRow(
                             "日课",
                             subtitle: "打开后，底栏会出现日课",
                             isOn: Binding(
@@ -177,6 +168,15 @@ struct SettingsView: View {
                             isOn: Binding(
                                 get: { store.isCheckInSyncEnabled },
                                 set: { store.send(.checkInSyncToggled($0)) }
+                            )
+                        )
+                        HTZDivider()
+                        HTZSwitchRow(
+                            "跳过片头片尾",
+                            subtitle: "有讲解字幕时自动跳过片头，末句结束后跳下一集",
+                            isOn: Binding(
+                                get: { skipLyricEdge },
+                                set: { value in $skipLyricEdge.withLock { $0 = value } }
                             )
                         )
                     }

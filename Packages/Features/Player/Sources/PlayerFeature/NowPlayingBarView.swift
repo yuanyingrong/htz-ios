@@ -271,9 +271,20 @@ public struct FullPlayerView: View {
                     store.send(.toggleFavorite)
                 }
                 Spacer()
-                panelButton(store.playMode.systemImage) {
+                Button {
                     store.send(.cyclePlayMode)
+                } label: {
+                    VStack(spacing: 2) {
+                        Image(systemName: store.playMode.systemImage)
+                        Text(store.playMode.shortTitle)
+                            .htzFont(10)
+                            .lineLimit(1)
+                    }
+                    .frame(minWidth: 44, minHeight: 40)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel(store.playMode.title)
                 Spacer()
                 panelButton("square.and.arrow.up") { showShare = true }
             }
@@ -404,8 +415,11 @@ private struct PlayerProgressRow: View {
                 Button {
                     store.send(.seek(max(0, store.currentTime - 15)))
                 } label: {
-                    Image(systemName: "gobackward.15").htzFont(22)
+                    Image(systemName: "gobackward.15")
+                        .htzFont(22)
+                        .foregroundColor(PlayerPalette.title)
                 }
+                .buttonStyle(.plain)
                 Text(FullPlayerView.clock(previewTime ?? store.currentTime))
                     .htzFont(12)
                     .frame(width: 44)
@@ -421,8 +435,11 @@ private struct PlayerProgressRow: View {
                 Button {
                     store.send(.seek(min(store.duration, store.currentTime + 15)))
                 } label: {
-                    Image(systemName: "goforward.15").htzFont(22)
+                    Image(systemName: "goforward.15")
+                        .htzFont(22)
+                        .foregroundColor(PlayerPalette.title)
                 }
+                .buttonStyle(.plain)
             }
             .foregroundColor(PlayerPalette.label)
             .padding(.horizontal, 8)
@@ -654,10 +671,14 @@ private struct PlaylistSheet: View {
             .buttonStyle(.plain)
             .padding(.trailing, 8)
             Button { store.send(.cyclePlayMode) } label: {
-                Image(systemName: store.playMode.systemImage)
-                    .htzFont(18)
-                    .frame(width: 32, height: 32)
-                    .contentShape(Rectangle())
+                HStack(spacing: 4) {
+                    Image(systemName: store.playMode.systemImage)
+                        .htzFont(16)
+                    Text(store.playMode.shortTitle)
+                        .htzFont(13)
+                }
+                .frame(height: 32)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
         }

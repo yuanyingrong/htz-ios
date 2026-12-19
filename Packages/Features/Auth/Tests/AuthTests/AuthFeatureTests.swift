@@ -93,8 +93,9 @@ final class AuthFeatureTests: XCTestCase {
             )
         }
         
-        XCTAssertEqual(AuthManager.shared.unionid, "union_555")
-        // token 在 Keychain；测试宿主经常读不到，不强制断言。
+        XCTAssertNil(AuthManager.shared.unionid)
+        XCTAssertNil(AuthManager.shared.token)
+        XCTAssertFalse(AuthFeature.State().isLoggedIn)
         // wechatLoginTapped 还在等通知；测试是直接 send receiveAuthCode，跳过未完成的监听。
         await store.skipInFlightEffects()
     }

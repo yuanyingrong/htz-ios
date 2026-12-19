@@ -47,10 +47,12 @@ public enum WaitContent {
     /// Said once the day's goal is reached. Calm: no counting down, no "still missing".
     public static let goalDone = "今日目标已完成"
     public static let goalLabel = "今日目标"
+    /// Shown under the running total while today is still short of the goal and yesterday's count remains.
+    public static let carryHint = "今天达标才累计，否则归零"
 
     /// Everything the student can read on these pages, for the wording check in tests.
     static var allText: [String] {
-        var text = [plusTitle, goalDone, goalLabel] + WaitReminderCopy.allText
+        var text = [plusTitle, goalDone, goalLabel, carryHint] + WaitReminderCopy.allText
         text += WaitStage.allCases.flatMap { stage in
             steps(for: stage).flatMap { [$0.title, $0.note ?? ""] } + [stage.title, tagline(stage), goalText(stage), goalShort(stage)]
         }

@@ -22,8 +22,8 @@ public final class AudioEngine {
     private func publishState() {
         var snapshot = currentPlayerState
         snapshot.isBuffering = snapshot.isPlaying && !snapshot.didFinish && snapshot.error == nil
-            && (pendingStart != nil || playerItem?.status == .unknown
-                || player.timeControlStatus == .waitingToPlayAtSpecifiedRate)
+            && (pendingStart != nil || playerItem?.status != .readyToPlay
+                || player.timeControlStatus != .playing)
         PlaybackBroadcaster.shared.yield(snapshot)
     }
 
@@ -141,20 +141,22 @@ public final class AudioEngine {
     }
 
     private func configureAudioSessionIfNeeded() {
-        guard !isSessionConfigured else { return }
         do {
             let audioSession = AVAudioSession.sharedInstance()
-            try audioSession.setCategory(.playback, mode: .default)
+            if audioSession.category != .playback || !isSessionConfigured {
+                try audioSession.setCategory(.playback, mode: .default)
+            }
             try audioSession.setActive(true)
-            isSessionConfigured = true
-
-            interruptionObserver = NotificationCenter.default
-                .publisher(for: AVAudioSession.interruptionNotification)
-                .sink { notification in
-                    Task { @MainActor in
-                        await AudioEngine.shared.handleAudioSessionInterruption(notification: notification)
+            if !isSessionConfigured {
+                isSessionConfigured = true
+                interruptionObserver = NotificationCenter.default
+                    .publisher(for: AVAudioSession.interruptionNotification)
+                    .sink { notification in
+                        Task { @MainActor in
+                            await AudioEngine.shared.handleAudioSessionInterruption(notification: notification)
+                        }
                     }
-                }
+            }
         } catch {
             #if DEBUG
             print("[HTZDebug] AudioSession configuration failed: \(error)")
@@ -264,6 +266,9 @@ public final class AudioEngine {
     }
 
     private func handleDidPlayToEndTime() {
+        if currentPlayerState.duration > 0 {
+            currentPlayerState.currentTime = max(currentPlayerState.currentTime, currentPlayerState.duration)
+        }
         currentPlayerState.isPlaying = false
         currentPlayerState.didFinish = true
     }
@@ -289,7 +294,11 @@ public final class AudioEngine {
 
     private func reactivateAudioSession() {
         do {
-            try AVAudioSession.sharedInstance().setActive(true)
+            let session = AVAudioSession.sharedInstance()
+            if session.category != .playback {
+                try session.setCategory(.playback, mode: .default)
+            }
+            try session.setActive(true)
         } catch {
             #if DEBUG
             print("[HTZDebug] AudioSession reactivate failed: \(error)")
