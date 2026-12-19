@@ -213,7 +213,7 @@ struct FeedbackView: View {
                         sectionTitle("您的意见").padding(.top, 20)
                         contentEditor.padding(.top, 10)
                         Text(verbatim: "\(store.content.count)/\(FeedbackFeature.maxContentLength)")
-                            .font(.system(size: 12))
+                            .htzFont(12)
                             .foregroundColor(HTZColor.hint)
                             .frame(maxWidth: .infinity, alignment: .trailing)
                             .padding(.top, 6)
@@ -222,7 +222,7 @@ struct FeedbackView: View {
                             sectionTitle("附件")
                             Spacer()
                             Text("最多 \(FeedbackFeature.maxImageCount) 张图片 + \(FeedbackFeature.maxVideoCount) 段视频")
-                                .font(.system(size: 12))
+                                .htzFont(12)
                                 .foregroundColor(HTZColor.hint)
                         }
                         .padding(.top, 20)
@@ -230,14 +230,14 @@ struct FeedbackView: View {
 
                         sectionTitle("联系方式（选填）").padding(.top, 14)
                         TextField("手机号 / 微信号 / 邮箱，方便我们与您联系", text: $store.contact)
-                            .font(.system(size: 14))
+                            .htzFont(14)
                             .foregroundColor(HTZColor.title)
                             .padding(12)
                             .background(Color.white)
                             .padding(.top, 10)
 
                         Text("您的每一条反馈我们都会认真对待")
-                            .font(.system(size: 12))
+                            .htzFont(12)
                             .foregroundColor(HTZColor.hint)
                             .frame(maxWidth: .infinity)
                             .padding(.top, 20)
@@ -251,7 +251,7 @@ struct FeedbackView: View {
                     store.send(.submitTapped)
                 } label: {
                     Text(submitTitle)
-                        .font(.system(size: 16))
+                        .htzFont(16)
                         .foregroundColor(.white)
                         .frame(maxWidth: .infinity)
                         .frame(height: 50)
@@ -303,7 +303,7 @@ struct FeedbackView: View {
 
     private func sectionTitle(_ title: String) -> some View {
         Text(title)
-            .font(.system(size: 16, weight: .bold))
+            .htzFont(16, weight: .bold)
             .foregroundColor(HTZColor.title)
     }
 
@@ -315,7 +315,7 @@ struct FeedbackView: View {
                     store.send(.categoryTapped(category))
                 } label: {
                     Text(category.rawValue)
-                        .font(.system(size: 13))
+                        .htzFont(13)
                         .lineLimit(1)
                         .minimumScaleFactor(0.77)
                         .foregroundColor(selected ? accent : HTZColor.title)
@@ -332,7 +332,7 @@ struct FeedbackView: View {
 
     private var contentEditor: some View {
         TextEditor(text: $store.content)
-            .font(.system(size: 14))
+            .htzFont(14)
             .foregroundColor(HTZColor.title)
             .scrollContentBackground(.hidden)
             .frame(height: 180)
@@ -342,7 +342,7 @@ struct FeedbackView: View {
             .overlay(alignment: .topLeading) {
                 if store.content.isEmpty {
                     Text("请详细描述您遇到的问题或建议（必填）")
-                        .font(.system(size: 14))
+                        .htzFont(14)
                         .foregroundColor(HTZColor.hint)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 12)
@@ -364,7 +364,7 @@ struct FeedbackView: View {
                         .aspectRatio(1, contentMode: .fit)
                         .overlay {
                             Image(systemName: "plus.circle")
-                                .font(.system(size: 30, weight: .light))
+                                .htzFont(30, weight: .light)
                                 .foregroundColor(HTZColor.secondary.opacity(0.6))
                         }
                         .clipShape(RoundedRectangle(cornerRadius: 6))
@@ -396,7 +396,7 @@ struct FeedbackView: View {
             .overlay {
                 if item.isVideo {
                     Image(systemName: "play.circle.fill")
-                        .font(.system(size: 30))
+                        .htzFont(30)
                         .foregroundStyle(.white, .black.opacity(0.45))
                 }
             }
@@ -405,7 +405,7 @@ struct FeedbackView: View {
                     store.send(.removeMedia(index))
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 20))
+                        .htzFont(20)
                         .foregroundStyle(.white, .black.opacity(0.55))
                         .padding(2)
                         .contentShape(Rectangle())

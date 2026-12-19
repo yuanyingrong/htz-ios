@@ -279,7 +279,7 @@ public struct ReminderSettingsView: View {
                     HTZDivider()
                     HStack {
                         Text("提醒时间")
-                            .font(.system(size: 15))
+                            .htzFont(15)
                             .foregroundColor(HTZColor.title)
                         Spacer()
                         DatePicker(

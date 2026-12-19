@@ -164,20 +164,20 @@ public struct AlarmRingingOverlay: View {
             if let ringing = ringer.ringing {
                 HStack(spacing: 12) {
                     Image(systemName: "bell.fill")
-                        .font(.system(size: 18))
+                        .htzFont(18)
                         .foregroundColor(HTZColor.statsAccent)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(ringing.name)
-                            .font(.system(size: 16, weight: .semibold))
+                            .htzFont(16, weight: .semibold)
                             .foregroundColor(HTZColor.navTitle)
                         Text(ringing.audioTitle.map { "正在播放：\($0)" } ?? "到点了")
-                            .font(.system(size: 12))
+                            .htzFont(12)
                             .foregroundColor(HTZColor.hint)
                             .lineLimit(1)
                     }
                     Spacer()
                     Button("关闭") { ringer.stop() }
-                        .font(.system(size: 15, weight: .medium))
+                        .htzFont(15, weight: .medium)
                         .foregroundColor(.white)
                         .padding(.horizontal, 18)
                         .frame(height: 34)

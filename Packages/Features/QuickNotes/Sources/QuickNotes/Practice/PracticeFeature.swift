@@ -271,24 +271,24 @@ public struct PracticeView: View {
         let total = breakdown.displayTotal
         return VStack(spacing: 10) {
             Text(Self.dayLabel(store.day.dayStart))
-                .font(.system(size: 13))
+                .htzFont(13)
                 .foregroundColor(HTZColor.hint)
             ZStack {
                 GoalRing(fraction: min(Double(total) / 100, 1), isDone: total >= 100)
                 VStack(spacing: 0) {
                     Text("\(total)")
-                        .font(.system(size: 54, weight: .light))
+                        .htzFont(54, weight: .light)
                         .foregroundColor(HTZColor.navTitle)
                         .monospacedDigit()
                         .contentTransition(.numericText())
                     Text("/ 100")
-                        .font(.system(size: 13))
+                        .htzFont(13)
                         .foregroundColor(HTZColor.hint)
                 }
             }
             .frame(width: 150, height: 150)
             Text(ScoreCopy.phrase(for: total))
-                .font(.system(size: 15, weight: .medium))
+                .htzFont(15, weight: .medium)
                 .foregroundColor(total >= 90 ? HTZColor.statsAccent : HTZColor.title)
             syncLine
         }
@@ -306,7 +306,7 @@ public struct PracticeView: View {
             Text(on
                 ? (store.syncStatusText ?? "自动同步到每日打卡")
                 : "未同步到每日打卡，可在「系统设置」打开")
-                .font(.system(size: 12))
+                .htzFont(12)
                 .foregroundColor(HTZColor.hint)
                 .lineLimit(1)
         }
@@ -325,20 +325,20 @@ public struct PracticeView: View {
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 Text(kind.sealCharacter)
-                    .font(.system(size: 16, weight: .semibold))
+                    .htzFont(16, weight: .semibold)
                     .foregroundColor(HTZColor.statsAccent)
                     .frame(width: 32, height: 32)
                     .background(HTZColor.statsAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: HTZRadius.sm, style: .continuous))
                 Text(kind.title)
-                    .font(.system(size: 16, weight: .medium))
+                    .htzFont(16, weight: .medium)
                     .foregroundColor(HTZColor.title)
                 Spacer()
                 Text(Self.formatScore(points))
-                    .font(.system(size: 17, weight: .semibold))
+                    .htzFont(17, weight: .semibold)
                     .foregroundColor(HTZColor.statsAccent)
                     .monospacedDigit()
                 Text("/ \(Self.formatScore(kind.maxScore))")
-                    .font(.system(size: 12))
+                    .htzFont(12)
                     .foregroundColor(HTZColor.hint)
             }
             content(kind)
@@ -369,7 +369,7 @@ public struct PracticeView: View {
             VStack(alignment: .leading, spacing: 6) {
                 caption("次数来自「宽两秒」，做到今日目标得满分")
                 Text("今日 \(store.waitCount) 次 · 目标 \(store.waitGoal) 次")
-                    .font(.system(size: 14))
+                    .htzFont(14)
                     .foregroundColor(HTZColor.secondary)
                     .monospacedDigit()
             }
@@ -380,7 +380,7 @@ public struct PracticeView: View {
                 // 和上面分钟输入框同宽：左边标签位、右边「分钟」占位对齐。
                 HStack(spacing: 8) {
                     Text("经典")
-                        .font(.system(size: 15))
+                        .htzFont(15)
                         .foregroundColor(HTZColor.title)
                         .frame(width: 52, alignment: .leading)
                     TextField("诵读的经典", text: Binding(
@@ -388,13 +388,13 @@ public struct PracticeView: View {
                         set: { store.send(.classicReadTitleChanged($0)) }
                     ))
                     .multilineTextAlignment(.center)
-                    .font(.system(size: 16))
+                    .htzFont(16)
                     .padding(.horizontal, 10)
                     .frame(maxWidth: .infinity)
                     .frame(height: 40)
                     .background(HTZColor.page, in: RoundedRectangle(cornerRadius: HTZRadius.sm, style: .continuous))
                     Text("分钟")
-                        .font(.system(size: 13))
+                        .htzFont(13)
                         .foregroundColor(.clear)
                         .accessibilityHidden(true)
                 }
@@ -402,12 +402,12 @@ public struct PracticeView: View {
                 Text(studyMinutes > 0
                      ? "学习 \(studyMinutes) 分钟 · 自动取自今日收听"
                      : "学习时长自动取自今日收听")
-                    .font(.system(size: 14))
+                    .htzFont(14)
                     .foregroundColor(HTZColor.secondary)
                     .monospacedDigit()
                 if !store.day.classicStudyAlbumNames.isEmpty {
                     Text(store.day.classicStudyAlbumNames.joined(separator: "、"))
-                        .font(.system(size: 13))
+                        .htzFont(13)
                         .foregroundColor(HTZColor.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -428,16 +428,16 @@ public struct PracticeView: View {
         let reached = total >= CheckInPayload.growthScore
         return VStack(alignment: .leading, spacing: 10) {
             Text("每日反省")
-                .font(.system(size: 16, weight: .medium))
+                .htzFont(16, weight: .medium)
                 .foregroundColor(HTZColor.title)
             HStack(spacing: 8) {
                 TextField("今天的反省", text: Binding(
                     get: { store.day.reflection ?? "" },
                     set: { store.send(.reflectionChanged($0)) }
                 ))
-                .font(.system(size: 15))
+                .htzFont(15)
                 Text("\((store.day.reflection ?? "").count)/\(PracticeDay.reflectionLimit)")
-                    .font(.system(size: 12))
+                    .htzFont(12)
                     .foregroundColor(HTZColor.hint)
                     .monospacedDigit()
             }
@@ -456,7 +456,7 @@ public struct PracticeView: View {
 
     private func caption(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 12))
+            .htzFont(12)
             .foregroundColor(HTZColor.hint)
     }
 
@@ -497,14 +497,14 @@ public struct PracticeView: View {
     ) -> some View {
         HStack(spacing: 10) {
             Text(title)
-                .font(.system(size: 15))
+                .htzFont(15)
                 .foregroundColor(HTZColor.title)
                 .frame(width: 40, alignment: .leading)
             Spacer(minLength: 0)
             if let stored {
                 if let doneLabel {
                     Text(doneLabel)
-                        .font(.system(size: 12))
+                        .htzFont(12)
                         .foregroundColor(doneLabel == "做到" ? HTZColor.secondary : HTZColor.hint)
                 }
                 DatePicker(
@@ -514,7 +514,7 @@ public struct PracticeView: View {
                 )
                 .labelsHidden()
                 Button("清除", action: clear)
-                    .font(.system(size: 13))
+                    .htzFont(13)
                     .foregroundColor(HTZColor.hint)
                     .buttonStyle(.plain)
             } else {
@@ -523,7 +523,7 @@ public struct PracticeView: View {
                         Text("未记")
                         Text(NoteCalendar.timeText(placeholder)).foregroundColor(HTZColor.hint)
                     }
-                    .font(.system(size: 13))
+                    .htzFont(13)
                     .foregroundColor(HTZColor.secondary)
                     .padding(.horizontal, 14)
                     .frame(height: 34)
@@ -539,7 +539,7 @@ public struct PracticeView: View {
     private func minutesRow(_ title: String, _ field: PracticeFeature.MinutesField, _ value: Double) -> some View {
         HStack(spacing: 8) {
             Text(title)
-                .font(.system(size: 15))
+                .htzFont(15)
                 .foregroundColor(HTZColor.title)
                 .frame(width: 52, alignment: .leading)
             TextField("0", text: Binding(
@@ -556,12 +556,12 @@ public struct PracticeView: View {
             .keyboardType(.numberPad)
             .multilineTextAlignment(.center)
             .monospacedDigit()
-            .font(.system(size: 16))
+            .htzFont(16)
             .frame(maxWidth: .infinity)
             .frame(height: 40)
             .background(HTZColor.page, in: RoundedRectangle(cornerRadius: HTZRadius.sm, style: .continuous))
             Text("分钟")
-                .font(.system(size: 13))
+                .htzFont(13)
                 .foregroundColor(HTZColor.hint)
         }
     }
@@ -583,7 +583,7 @@ public struct PracticeView: View {
     private func mealRow(_ title: String, _ meal: PracticeFeature.Meal, _ current: MealFullness) -> some View {
         HStack(spacing: 8) {
             Text(title)
-                .font(.system(size: 15))
+                .htzFont(15)
                 .foregroundColor(HTZColor.title)
                 .frame(width: 22, alignment: .leading)
             ForEach(MealFullness.allCases.filter { $0 != .unset }) { fullness in
@@ -598,7 +598,7 @@ public struct PracticeView: View {
     private func chip(_ title: String, isOn: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 13, weight: .medium))
+                .htzFont(13, weight: .medium)
                 .foregroundColor(isOn ? .white : HTZColor.title)
                 .padding(.horizontal, 12)
                 .frame(height: 32)

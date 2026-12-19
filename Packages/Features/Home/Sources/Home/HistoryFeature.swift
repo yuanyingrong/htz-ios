@@ -330,21 +330,21 @@ struct LibraryTrackRow: View {
                 .frame(width: 45, height: 45)
             VStack(alignment: .leading, spacing: 5) {
                 Text(title)
-                    .font(.system(size: 14))
+                    .htzFont(14)
                     .foregroundColor(HTZColor.title)
                     .lineLimit(1)
                 Text(subtitle)
-                    .font(.system(size: 11))
+                    .htzFont(11)
                     .foregroundColor(HTZColor.hint)
                     .lineLimit(1)
             }
             Spacer(minLength: 8)
             Image(systemName: trailingIcon)
-                .font(.system(size: 20))
+                .htzFont(20)
                 .foregroundColor(HTZColor.hint)
         }
         .padding(.horizontal, 16)
-        .frame(height: 64)
+        .frame(minHeight: 64)
         .background(HTZColor.card)
         .contentShape(Rectangle())
     }

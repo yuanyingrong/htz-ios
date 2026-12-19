@@ -161,7 +161,7 @@ public struct ObservationView: View {
             VStack(alignment: .leading, spacing: 10) {
                 FieldTitle("确认心情名称")
                 TextField("此刻是什么心情", text: $store.moodName)
-                    .font(.system(size: 16))
+                    .htzFont(16)
                     .padding(.horizontal, 12)
                     .frame(height: 44)
                     .background(HTZColor.page, in: RoundedRectangle(cornerRadius: HTZRadius.sm))
@@ -170,7 +170,7 @@ public struct ObservationView: View {
                         HStack(spacing: 8) {
                             ForEach(store.recentNames, id: \.self) { name in
                                 Button(name) { store.send(.recentNameTapped(name)) }
-                                    .font(.system(size: 13))
+                                    .htzFont(13)
                                     .foregroundColor(HTZColor.secondary)
                                     .padding(.horizontal, 12)
                                     .frame(height: 28)
@@ -213,7 +213,7 @@ public struct ObservationView: View {
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(ObservationSchema.notes, id: \.self) { note in
                     Text("※ \(note)")
-                        .font(.system(size: 13))
+                        .htzFont(13)
                         .foregroundColor(HTZColor.hint)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -240,8 +240,8 @@ public struct ObservationView: View {
         VStack(alignment: .leading, spacing: 8) {
             if nested {
                 HStack(spacing: 6) {
-                    Text(title).font(.system(size: 14)).foregroundColor(HTZColor.secondary)
-                    Text(range).font(.system(size: 12)).foregroundColor(HTZColor.hint)
+                    Text(title).htzFont(14).foregroundColor(HTZColor.secondary)
+                    Text(range).htzFont(12).foregroundColor(HTZColor.hint)
                 }
             } else {
                 FieldTitle(title, range: range)
@@ -257,7 +257,7 @@ public struct ObservationView: View {
     private var backfillRow: some View {
         HStack {
             Text("时间")
-                .font(.system(size: 15, weight: .medium))
+                .htzFont(15, weight: .medium)
                 .foregroundColor(HTZColor.title)
             Spacer()
             if store.customDate != nil {
@@ -275,7 +275,7 @@ public struct ObservationView: View {
             Button(store.customDate == nil ? "补填其他时间" : "改回现在") {
                 store.send(.backfillTapped)
             }
-            .font(.system(size: 13))
+            .htzFont(13)
             .foregroundColor(HTZColor.statsAccent)
             .buttonStyle(.plain)
         }
@@ -356,7 +356,7 @@ public struct ObservationHistoryView: View {
                 }
                 if store.entries.isEmpty {
                     Text("还没有记录")
-                        .font(.system(size: 14))
+                        .htzFont(14)
                         .foregroundColor(HTZColor.hint)
                         .frame(maxWidth: .infinity)
                         .padding(.top, 40)
@@ -373,7 +373,7 @@ public struct ObservationHistoryView: View {
                         }
                     } header: {
                         Text(NoteCalendar.dayTitle(day.date))
-                            .font(.system(size: 13))
+                            .htzFont(13)
                             .foregroundColor(HTZColor.hint)
                     }
                 }
@@ -401,19 +401,19 @@ public struct ObservationHistoryView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text(entry.moodName)
-                    .font(.system(size: 16, weight: .medium))
+                    .htzFont(16, weight: .medium)
                     .foregroundColor(HTZColor.navTitle)
                 Spacer()
                 Text(NoteCalendar.timeText(entry.occurredAt))
-                    .font(.system(size: 12))
+                    .htzFont(12)
                     .foregroundColor(HTZColor.hint)
                     .monospacedDigit()
             }
             Text("心情 \(entry.moodRange) · 紧度 \(entry.tightness) · 温度 \(entry.temperature)")
-                .font(.system(size: 13))
+                .htzFont(13)
                 .foregroundColor(HTZColor.secondary)
             Text("专注在内 \(entry.focusPercent)% · 观自在 \(entry.guanZiZai) \(ObservationSchema.guanZiZaiName(entry.guanZiZai))")
-                .font(.system(size: 13))
+                .htzFont(13)
                 .foregroundColor(HTZColor.secondary)
         }
         .padding(.vertical, 4)

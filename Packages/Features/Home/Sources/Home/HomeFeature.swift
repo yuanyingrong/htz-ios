@@ -23,11 +23,20 @@ public struct HomeFeature {
         public var libraryReady = false
         public var recentHistories: [ListenHistoryItem] = []
         public var historyCovers: [String: String] = [:]
+        public var historyDurations: [String: Int] = [:]
         public var study = HomeStats.study(durations: [:], completed: 0)
         /// 我的团队当日概况；失败时保留上次，未拉过则为空。
         public var groups: [GroupDailyStatus] = []
         /// 至少成功拉过一次（含空列表）后才显示空态文案。
         public var groupsReady = false
+        /// 首页「最新善本圈」预览（最多 3 条）。
+        public var shanbenCircle: [CirclePreview] = []
+        public var shanbenCircleReady = false
+        public var shanbenCircleFailed = false
+        /// 首页「最新打卡圈」预览（最多 3 条）。
+        public var checkInCircle: [CirclePreview] = []
+        public var checkInCircleReady = false
+        public var checkInCircleFailed = false
         public var isLoading = false
         public var errorMessage: String?
         /// One silent retry after cold-start / post-login network blips.
@@ -45,12 +54,14 @@ public struct HomeFeature {
         case recommendationsLoaded([Recommendation])
         case albumsLoaded([Album])
         case albumsFailed
-        case historiesLoaded([ListenHistoryItem], covers: [String: String])
+        case historiesLoaded([ListenHistoryItem], covers: [String: String], durations: [String: Int])
         case historyChanged
         case refreshStudy
         case refreshStudyLocal
         case studyLoaded(HomeStats.Study)
         case groupsLoaded([GroupDailyStatus]?)
+        case shanbenCircleLoaded([CirclePreview]?)
+        case checkInCircleLoaded([CirclePreview]?)
         case albumTapped(Album)
         case recommendationTapped(Recommendation)
         case playHistory(ListenHistoryItem)
@@ -85,7 +96,7 @@ public struct HomeFeature {
                 return loadRecentHistories()
 
             case .refresh:
-                return .merge(loadLibrary(state: &state), loadDashboard())
+                return .merge(loadLibrary(state: &state), loadDashboard(force: true))
 
             case let .recommendationsLoaded(items):
                 state.pendingRecommendations = items
@@ -124,8 +135,9 @@ public struct HomeFeature {
                 state.errorMessage = "暂时无法加载专辑，请检查网络后重试"
                 return .none
 
-            case let .historiesLoaded(items, covers):
+            case let .historiesLoaded(items, covers, durations):
                 state.recentHistories = items
+                state.historyDurations = durations
                 state.historyCovers.merge(covers) { _, new in new }
                 CoverLookup.prefetch(signed: covers, fallbacks: items.map(\.cover))
                 return .none
@@ -152,6 +164,26 @@ public struct HomeFeature {
                 state.groupsReady = true
                 return .none
 
+            case let .shanbenCircleLoaded(posts):
+                if let posts {
+                    state.shanbenCircle = posts
+                    state.shanbenCircleReady = true
+                    state.shanbenCircleFailed = false
+                } else if !state.shanbenCircleReady {
+                    state.shanbenCircleFailed = true
+                }
+                return .none
+
+            case let .checkInCircleLoaded(posts):
+                if let posts {
+                    state.checkInCircle = posts
+                    state.checkInCircleReady = true
+                    state.checkInCircleFailed = false
+                } else if !state.checkInCircleReady {
+                    state.checkInCircleFailed = true
+                }
+                return .none
+
             case let .albumTapped(album):
                 state.path.append(.albumDetail(AlbumDetailFeature.State(album: album)))
                 return .none
@@ -168,7 +200,7 @@ public struct HomeFeature {
                 let cover = state.historyCovers[item.sutraId]
                 return .run { [library] _ in
                     let queue = await HistoryPlayback.queue(for: item, cover: cover, library: library)
-                    await playback.play(queue.tracks, queue.index, true, Double(item.lastPositionSeconds))
+                    await playback.play(queue.tracks, queue.index, true, Double(max(0, item.lastPositionSeconds)))
                 }
 
             case .historyMoreTapped:
@@ -228,26 +260,49 @@ public struct HomeFeature {
         )
     }
 
+    /// 历史接口已经把本地待同步记录和服务端记录按最近收听顺序合并。
+    /// 先过滤不可听的集，再按专辑取第一条。同名但不同 ID 的专辑不能合并。
+    static func recentAlbums(_ histories: [ListenHistoryItem], gate: LibraryEpisodeGate?) -> [ListenHistoryItem] {
+        var recent: [ListenHistoryItem] = []
+        for item in histories {
+            if let gate, !gate.allowsEpisode(sutraId: item.sutraId, itemId: item.itemId) { continue }
+            let duplicate = recent.contains { other in
+                if !item.sutraId.isEmpty, !other.sutraId.isEmpty { return item.sutraId == other.sutraId }
+                return !item.sutraName.isEmpty && item.sutraName == other.sutraName
+            }
+            if duplicate { continue }
+            recent.append(item)
+            if recent.count == 3 { break }
+        }
+        return recent
+    }
+
     private func loadRecentHistories() -> Effect<Action> {
-        .run { send in
-            let albums = try? await library.albums()
-            let histories = (try? await library.histories()) ?? []
-            let recent: [ListenHistoryItem]
+        .run { [library] send in
+            let albums = (try? await library.albums()) ?? library.cachedAlbums()
+            // 请求失败时保留现有卡片，成功返回空列表才清空。
+            guard let histories = try? await library.histories() else { return }
+            let gate: LibraryEpisodeGate?
             if let albums {
-                let gate = await LibraryVisibility.gate(albums: albums) { id in
+                gate = await LibraryVisibility.gate(albums: albums) { id in
                     (try? await library.items(id)) ?? library.cachedItems(id) ?? []
                 }
-                recent = Array(
-                    histories.aggregatedByLesson
-                        .filter { gate.allowsEpisode(sutraId: $0.sutraId, itemId: $0.itemId) }
-                        .prefix(3)
-                )
             } else {
-                recent = Array(histories.aggregatedByLesson.prefix(3))
+                gate = nil
             }
+            let recent = Self.recentAlbums(histories, gate: gate)
             let covers = await CoverLookup.signed(for: Set(recent.map(\.sutraId)), library: library)
-            await send(.historiesLoaded(recent, covers: covers))
+            // 不为百分比单独请求整张专辑。缓存尚未就绪时显示已听时间。
+            var durations: [String: Int] = [:]
+            for item in recent where !item.sutraId.isEmpty {
+                if let episode = library.cachedItems(item.sutraId)?.first(where: { $0.id == item.itemId }) {
+                    durations[item.itemId] = episode.durationSeconds
+                }
+            }
+            try Task.checkCancellation()
+            await send(.historiesLoaded(recent, covers: covers, durations: durations))
         }
+        .cancellable(id: HomeHistoryWatchID.load, cancelInFlight: true)
     }
 
     /// Refresh the history card whenever a listen-history entry is written (playback started/paused/switched).
@@ -269,7 +324,7 @@ public struct HomeFeature {
         .cancellable(id: HomeLibraryWatchID.id, cancelInFlight: true)
     }
 
-    private func loadDashboard() -> Effect<Action> {
+    private func loadDashboard(force: Bool = false) -> Effect<Action> {
         .merge(
             loadRecentHistories(),
             .run { send in
@@ -278,12 +333,18 @@ public struct HomeFeature {
             .run { send in
                 let unionid = AuthManager.shared.unionid ?? ""
                 await send(.groupsLoaded(await library.groupsDailyStatus(unionid)))
+            },
+            .run { send in
+                await send(.shanbenCircleLoaded(await library.shanbenCirclePreviews(force)))
+            },
+            .run { send in
+                await send(.checkInCircleLoaded(await library.checkInCirclePreviews(force)))
             }
         )
     }
 }
 
-enum HomeHistoryWatchID: Hashable { case id }
+enum HomeHistoryWatchID: Hashable { case id, load }
 enum HomeLibraryWatchID: Hashable { case id }
 enum AlbumsHistoryWatchID: Hashable { case id }
 enum AlbumsLibraryWatchID: Hashable { case id }

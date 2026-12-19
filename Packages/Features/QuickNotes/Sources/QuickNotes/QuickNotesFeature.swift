@@ -248,8 +248,13 @@ public struct QuickNotesFeature {
 public struct QuickNotesView: View {
     @Perception.Bindable var store: StoreOf<QuickNotesFeature>
 
-    public init(store: StoreOf<QuickNotesFeature>) {
+    private let interactionCount: Int
+    private let openInteractions: () -> Void
+
+    public init(store: StoreOf<QuickNotesFeature>, interactionCount: Int = 0, openInteractions: @escaping () -> Void = {}) {
         self.store = store
+        self.interactionCount = interactionCount
+        self.openInteractions = openInteractions
     }
 
     public var body: some View {
@@ -258,6 +263,21 @@ public struct QuickNotesView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 10) {
                         header
+                        if interactionCount > 0 {
+                            Button(action: openInteractions) {
+                                HStack(spacing: 8) {
+                                    Circle().fill(HTZColor.danger).frame(width: 8, height: 8)
+                                    Text("打卡圈和善本圈有 \(interactionCount) 条未读互动").htzFont(14)
+                                    Spacer()
+                                    Image(systemName: "chevron.right").htzFont(12)
+                                }
+                                .foregroundColor(HTZColor.title)
+                                .padding(14)
+                                .background(HTZColor.card)
+                                .clipShape(RoundedRectangle(cornerRadius: HTZRadius.lg))
+                            }
+                            .buttonStyle(.plain)
+                        }
                         cards
                     }
                     .padding(.horizontal, 16)
@@ -292,9 +312,6 @@ public struct QuickNotesView: View {
                 Text("每天的小功课，想起来就做一点。")
                     .htzFont(13)
                     .foregroundColor(HTZColor.hint)
-                Text(privacyNote)
-                    .htzFont(12)
-                    .foregroundColor(HTZColor.hint)
             }
             Spacer()
             Button { store.send(.customizeTapped) } label: {
@@ -312,11 +329,6 @@ public struct QuickNotesView: View {
         .padding(.horizontal, 4)
         .padding(.top, 20)
         .padding(.bottom, 4)
-    }
-
-    private var privacyNote: String {
-        if store.showsCheckIn && store.showsNotes { return "记录只有你自己看得到，打卡圈的内容是公开的。" }
-        return store.showsCheckIn ? "打卡圈的内容是公开的。" : "记录只有你自己看得到。"
     }
 
     // MARK: cards

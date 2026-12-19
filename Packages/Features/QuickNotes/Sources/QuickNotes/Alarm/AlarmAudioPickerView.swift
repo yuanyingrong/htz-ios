@@ -29,16 +29,16 @@ struct AlarmAudioPickerView: View {
                 } else if let errorMessage {
                     VStack(spacing: 12) {
                         Text(errorMessage)
-                            .font(.system(size: 14))
+                            .htzFont(14)
                             .foregroundColor(HTZColor.secondary)
                         Button("重试") { Task { await loadAlbums() } }
-                            .font(.system(size: 15, weight: .medium))
+                            .htzFont(15, weight: .medium)
                             .foregroundColor(HTZColor.statsAccent)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if filteredAlbums.isEmpty {
                     Text("没有找到专辑")
-                        .font(.system(size: 14))
+                        .htzFont(14)
                         .foregroundColor(HTZColor.hint)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
@@ -72,7 +72,7 @@ struct AlarmAudioPickerView: View {
                                 } label: {
                                     HStack {
                                         Text(album.name)
-                                            .font(.system(size: 15))
+                                            .htzFont(15)
                                             .foregroundColor(HTZColor.title)
                                         Spacer()
                                         if selected?.albumId == album.id {
@@ -128,16 +128,16 @@ private struct AlarmEpisodePickerView: View {
             } else if let errorMessage {
                 VStack(spacing: 12) {
                     Text(errorMessage)
-                        .font(.system(size: 14))
+                        .htzFont(14)
                         .foregroundColor(HTZColor.secondary)
                     Button("重试") { Task { await loadItems() } }
-                        .font(.system(size: 15, weight: .medium))
+                        .htzFont(15, weight: .medium)
                         .foregroundColor(HTZColor.statsAccent)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if items.isEmpty {
                 Text("这个专辑暂时没有曲目")
-                    .font(.system(size: 14))
+                    .htzFont(14)
                     .foregroundColor(HTZColor.hint)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -147,7 +147,7 @@ private struct AlarmEpisodePickerView: View {
                     } label: {
                         HStack {
                             Text(item.title ?? "未命名曲目")
-                                .font(.system(size: 15))
+                                .htzFont(15)
                                 .foregroundColor(HTZColor.title)
                                 .lineLimit(2)
                             Spacer()

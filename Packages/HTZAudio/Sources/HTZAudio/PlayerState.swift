@@ -34,6 +34,8 @@ public struct PlayerItem: Codable, Equatable, Sendable {
 public struct PlayerState: Codable, Equatable, Sendable {
     public var currentItem: PlayerItem?
     public var isPlaying: Bool
+    /// 已请求播放，正在等待音频就绪、起播定位或重新缓冲。
+    public var isBuffering: Bool
     public var currentTime: Double // In seconds
     public var duration: Double   // In seconds
     public var rate: Double
@@ -43,6 +45,7 @@ public struct PlayerState: Codable, Equatable, Sendable {
     public init(
         currentItem: PlayerItem? = nil,
         isPlaying: Bool = false,
+        isBuffering: Bool = false,
         currentTime: Double = 0,
         duration: Double = 0,
         rate: Double = 1,
@@ -51,6 +54,7 @@ public struct PlayerState: Codable, Equatable, Sendable {
     ) {
         self.currentItem = currentItem
         self.isPlaying = isPlaying
+        self.isBuffering = isBuffering
         self.currentTime = currentTime
         self.duration = duration
         self.rate = rate

@@ -21,7 +21,11 @@ public struct ProfileFeature {
     @ObservableState
     public struct State: Equatable {
         public var profile = UserProfile()
-        public var unreadNotices = 0
+        public var noticeCounts: [NoticeSource: Int] = [:]
+        public var unreadNotices: Int { noticeCounts.values.reduce(0, +) }
+        public var interactionCount: Int { (noticeCounts[.checkIn] ?? 0) + (noticeCounts[.shanben] ?? 0) }
+        var noticeOwner: NoticeAccount?
+        var lastCheck: Date?
         public var study = HomeStats.study(durations: [:], completed: 0)
         public var path = StackState<Path.State>()
         public var didLogout = false
@@ -32,7 +36,10 @@ public struct ProfileFeature {
     public enum Action: Equatable {
         case onAppear
         case profileLoaded(UserProfile)
-        case unreadLoaded(Int)
+        case refreshNotices
+        case noticeSessionEnded
+        case unreadLoaded(NoticeAccount, NoticeBatch)
+        case interactionTapped(String?)
         case studyLoaded(HomeStats.Study)
         case headerTapped
         case favoritesTapped
@@ -51,6 +58,8 @@ public struct ProfileFeature {
     }
 
     @Dependency(\.library) var library
+    @Dependency(\.noticeClient) var notices
+    private enum CancelID { case unread }
 
     public init() {}
 
@@ -64,10 +73,7 @@ public struct ProfileFeature {
                             await send(.profileLoaded(profile))
                         }
                     },
-                    .run { send in
-                        let notices = (try? await library.notifications()) ?? []
-                        await send(.unreadLoaded(notices.filter { !$0.isRead }.count))
-                    },
+                    .send(.refreshNotices),
                     .run { send in
                         await send(.studyLoaded(await HomeStats.loadStudy(unionid: AuthManager.shared.unionid ?? "", library: library)))
                     }
@@ -76,8 +82,14 @@ public struct ProfileFeature {
             case .logoutHandled:
                 state.didLogout = false
                 state.profile = UserProfile()
-                state.unreadNotices = 0
-                return .none
+                return .send(.noticeSessionEnded)
+
+            case .noticeSessionEnded:
+                state.noticeCounts = [:]
+                state.lastCheck = nil
+                state.noticeOwner = nil
+                state.path.removeAll()
+                return .cancel(id: CancelID.unread)
 
             case let .profileLoaded(profile):
                 state.profile = profile
@@ -91,9 +103,30 @@ public struct ProfileFeature {
                 state.path.append(.feedback(FeedbackFeature.State()))
                 return .none
 
-            case let .unreadLoaded(count):
-                state.unreadNotices = count
-                return .none
+            case .refreshNotices:
+                guard let owner = NoticeAccount.current else { return .none }
+                if state.noticeOwner != owner {
+                    state.noticeOwner = owner
+                    state.noticeCounts = [:]
+                    state.lastCheck = nil
+                }
+                if let id = state.path.ids.last, case let .notifications(inbox) = state.path[id: id] {
+                    guard inbox.selected == nil else { return .none }
+                    return .send(.path(.element(id: id, action: .notifications(.onAppear))))
+                }
+                if let last = state.lastCheck, (0..<300).contains(Date().timeIntervalSince(last)) { return .none }
+                state.lastCheck = Date()
+                return .run { send in
+                    let batch = await NoticeBatch.load(NoticeInbox.first, account: owner, client: notices)
+                    await send(.unreadLoaded(owner, batch))
+                }
+                .cancellable(id: CancelID.unread, cancelInFlight: true)
+
+            case let .unreadLoaded(owner, batch):
+                guard state.noticeOwner == owner, owner == NoticeAccount.current else { return .none }
+                if !batch.failed.isEmpty { state.lastCheck = nil }
+                for (source, page) in batch.pages { state.noticeCounts[source] = page.unread }
+                return .run { _ in await InteractionAlerts.shared.notify(batch, account: owner) }
 
             case .headerTapped:
                 state.path.append(.userInfo(UserInfoFeature.State(profile: state.profile)))
@@ -112,8 +145,16 @@ public struct ProfileFeature {
                 return .none
 
             case .notificationsTapped:
-                state.path.append(.notifications(NotificationsFeature.State()))
-                return .none
+                return .send(.interactionTapped(nil))
+
+            case let .interactionTapped(key):
+                var inbox = NotificationsFeature.State()
+                inbox.owner = NoticeAccount.current
+                inbox.pendingKey = key
+                state.lastCheck = nil
+                state.path.removeAll()
+                state.path.append(.notifications(inbox))
+                return .cancel(id: CancelID.unread)
 
             case .settingsTapped:
                 state.path.append(.settings(SettingsFeature.State()))
@@ -138,8 +179,14 @@ public struct ProfileFeature {
                 return .none
 
             case let .path(.element(_, .notifications(.delegate(.unreadChanged(count))))):
-                state.unreadNotices = count
-                return .none
+                state.noticeCounts.merge(count) { _, new in new }
+                let owner = state.noticeOwner
+                return .run { @MainActor _ in
+                    guard owner == NoticeAccount.current else { return }
+                    for source in [NoticeSource.checkIn, .shanben] where count[source] == 0 {
+                        InteractionAlerts.shared.clear(source)
+                    }
+                }
 
             case .path(.element(_, .settings(.delegate(.logout)))):
                 state.path.removeAll()

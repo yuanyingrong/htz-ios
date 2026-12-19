@@ -29,6 +29,13 @@ public extension SharedKey where Self == AppStorageKey<String>.Default {
     }
 }
 
+public extension SharedKey where Self == AppStorageKey<Bool>.Default {
+    /// 有讲解字幕时跳过片头，并在末句有可靠结束时间时跳过片尾（默认关闭，对齐 Android）。
+    static var skipLyricEdge: Self {
+        Self[.appStorage("skip_lyric_edge"), default: false]
+    }
+}
+
 public extension SharedKey where Self == InMemoryKey<Bool>.Default {
     /// A pushed page that owns the bottom edge (e.g. a batch-edit bar) sets this so the app shell
     /// hides the tab bar and the mini player instead of covering that page's controls.
@@ -46,10 +53,12 @@ public enum AppSettings {
         @Shared(.quickNotesEnabled) var quickNotes
         @Shared(.lyricFontSize) var fontSize
         @Shared(.htzFontScale) var textScale
+        @Shared(.skipLyricEdge) var skipEdge
         $checkIn.withLock { $0 = true }
         $quickNotes.withLock { $0 = true }
         $fontSize.withLock { $0 = 17 }
         $textScale.withLock { $0 = HTZFontScale.standard.rawValue }
+        $skipEdge.withLock { $0 = false }
         PlayModeStore.current = .sequential
     }
 

@@ -114,7 +114,10 @@ struct RootView: View {
                             case 1:
                                 AlbumTabView(store: albumStore)
                             case Self.quickNotesTab:
-                                QuickNotesView(store: quickNotesStore)
+                                QuickNotesView(store: quickNotesStore, interactionCount: profileStore.interactionCount) {
+                                    selectedTab = 2
+                                    profileStore.send(.interactionTapped(nil))
+                                }
                             case 2:
                                 ProfileView(store: profileStore) {
                                     authStore.send(.logout)
@@ -132,7 +135,14 @@ struct RootView: View {
                             selectedTab: selectedTab
                         )
                     }
-                    .onAppear { syncQuickNotesFlags() }
+                    .onAppear {
+                        syncQuickNotesFlags()
+                        profileStore.send(.refreshNotices)
+                        consumePendingInteraction()
+                    }
+                    .onReceive(InteractionAlerts.shared.$pending.compactMap { $0 }.receive(on: RunLoop.main)) { _ in
+                        consumePendingInteraction()
+                    }
                     .onChange(of: quickNotesEnabled) { _ in syncQuickNotesFlags() }
                     .onChange(of: checkInEnabled) { _ in syncQuickNotesFlags() }
                     .modifier(StudyStatsRefresh(selectedTab: selectedTab, isPlaying: playerStore.isPlaying, homeStore: homeStore))
@@ -176,18 +186,36 @@ struct RootView: View {
                 QuickNotesApp.syncAccount()
                 Task { await QuickNotesApp.rescheduleAlarms() }
             }
-            .onChange(of: authStore.isLoggedIn) { _ in
+            .onChange(of: authStore.isLoggedIn) { loggedIn in
+                if loggedIn {
+                    consumePendingInteraction()
+                } else {
+                    InteractionAlerts.shared.reset()
+                    profileStore.send(.noticeSessionEnded)
+                }
                 QuickNotesApp.syncAccount()
                 // Alarms belong to the account: load the new account's, drop the old one's.
                 Task { await QuickNotesApp.rescheduleAlarms() }
             }
             .onChange(of: scenePhase) { phase in
                 guard phase == .active else { return }
+                if authStore.isLoggedIn { profileStore.send(.refreshNotices) }
                 QuickNotesApp.syncAccount()
                 Task { await QuickNotesApp.rescheduleAlarms() }
             }
             // 闹钟响的时候，顶部出现「关闭」。
             .overlay(alignment: .top) { AlarmRingingOverlay() }
+        }
+    }
+
+    private func consumePendingInteraction() {
+        guard authStore.isLoggedIn, let key = InteractionAlerts.shared.consume() else { return }
+        selectedTab = 2
+        Task { @MainActor in
+            // 等首帧 NavigationStack 挂载和 Tab 切换落稳再推页，避免冷启动时卡死导航栈。
+            try? await Task.sleep(for: .milliseconds(250))
+            guard authStore.isLoggedIn else { return }
+            profileStore.send(.interactionTapped(key))
         }
     }
 }

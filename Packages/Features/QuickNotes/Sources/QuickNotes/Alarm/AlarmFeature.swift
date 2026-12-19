@@ -23,14 +23,15 @@ public struct AlarmEditFeature {
         }
 
         /// A fresh alarm named 「闹铃 N」 with a name nobody else has.
-        /// 默认是最常用的：每天一个时刻、响一次。
+        /// 默认循环模式：09:00–18:00，每 60 分钟。
         public static func new(existing: [Alarm]) -> State {
             var number = existing.count + 1
             while existing.contains(where: { $0.trimmedName == "闹铃 \(number)" }) { number += 1 }
             let alarm = Alarm(
                 name: "闹铃 \(number)",
-                mode: .once,
-                windows: [AlarmWindow(startMinutes: 9 * 60, endMinutes: 9 * 60)]
+                mode: .interval,
+                intervalMinutes: 60,
+                windows: [AlarmWindow(startMinutes: 9 * 60, endMinutes: 18 * 60)]
             )
             return State(alarm: alarm, isNew: true)
         }
@@ -222,7 +223,7 @@ public struct AlarmEditView: View {
                         summary
                         if !store.isNew {
                             Button("删除这个闹铃") { store.send(.deleteTapped) }
-                                .font(.system(size: 15))
+                                .htzFont(15)
                                 .foregroundColor(HTZColor.danger)
                                 .frame(maxWidth: .infinity, minHeight: 48)
                                 .background(HTZColor.card)
@@ -267,7 +268,7 @@ public struct AlarmEditView: View {
                 let selected = store.alarm.mode == mode
                 Button { store.send(.modeSelected(mode)) } label: {
                     Text(mode.pickerTitle)
-                        .font(.system(size: 15, weight: selected ? .semibold : .regular))
+                        .htzFont(15, weight: selected ? .semibold : .regular)
                         .foregroundColor(selected ? .white : HTZColor.title)
                         .frame(maxWidth: .infinity, minHeight: 38)
                         .background(
@@ -317,7 +318,7 @@ public struct AlarmEditView: View {
                 ForEach(store.alarm.windows) { window in
                     HStack(spacing: 8) {
                         timePicker(window.startMinutes) { store.send(.windowStartChanged(window.id, $0)) }
-                        Text("到").font(.system(size: 14)).foregroundColor(HTZColor.hint)
+                        Text("到").htzFont(14).foregroundColor(HTZColor.hint)
                         timePicker(window.endMinutes) { store.send(.windowEndChanged(window.id, $0)) }
                         Spacer()
                         removeButton(window.id)
@@ -346,14 +347,14 @@ public struct AlarmEditView: View {
         } label: {
             HStack {
                 Text("间隔")
-                    .font(.system(size: 15, weight: .medium))
+                    .htzFont(15, weight: .medium)
                     .foregroundColor(HTZColor.title)
                 Spacer()
                 Text(store.alarm.intervalText)
-                    .font(.system(size: 15))
+                    .htzFont(15)
                     .foregroundColor(HTZColor.secondary)
                 Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 12, weight: .semibold))
+                    .htzFont(12, weight: .semibold)
                     .foregroundColor(HTZColor.hint)
             }
             .frame(minHeight: 36)
@@ -368,7 +369,7 @@ public struct AlarmEditView: View {
                 store.send(.removeWindow(id))
             } label: {
                 Image(systemName: "minus.circle.fill")
-                    .font(.system(size: 20))
+                    .htzFont(20)
                     .foregroundColor(HTZColor.stroke)
             }
             .buttonStyle(.plain)
@@ -382,7 +383,7 @@ public struct AlarmEditView: View {
                 store.send(.addWindowTapped)
             } label: {
                 Label(title, systemImage: "plus.circle")
-                    .font(.system(size: 14))
+                    .htzFont(14)
                     .foregroundColor(HTZColor.statsAccent)
             }
             .buttonStyle(.plain)
@@ -414,7 +415,7 @@ public struct AlarmEditView: View {
                         store.send(.weekdayToggled(day))
                     } label: {
                         Text(name)
-                            .font(.system(size: 14, weight: selected ? .semibold : .regular))
+                            .htzFont(14, weight: selected ? .semibold : .regular)
                             .foregroundColor(selected ? .white : HTZColor.title)
                             .frame(maxWidth: .infinity, minHeight: 38)
                             .background(Circle().fill(selected ? HTZColor.statsAccent : HTZColor.page))
@@ -431,10 +432,10 @@ public struct AlarmEditView: View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 Text("名称")
-                    .font(.system(size: 15, weight: .medium))
+                    .htzFont(15, weight: .medium)
                     .foregroundColor(HTZColor.title)
                 TextField("例如：打坐结束", text: $store.alarm.name)
-                    .font(.system(size: 15))
+                    .htzFont(15)
                     .multilineTextAlignment(.trailing)
             }
             .frame(minHeight: 44)
@@ -444,15 +445,15 @@ public struct AlarmEditView: View {
             } label: {
                 HStack(spacing: 8) {
                     Text("声音")
-                        .font(.system(size: 15, weight: .medium))
+                        .htzFont(15, weight: .medium)
                         .foregroundColor(HTZColor.title)
                     Spacer()
                     Text(soundSummary)
-                        .font(.system(size: 15))
+                        .htzFont(15)
                         .foregroundColor(HTZColor.secondary)
                         .lineLimit(1)
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 12, weight: .semibold))
+                        .htzFont(12, weight: .semibold)
                         .foregroundColor(HTZColor.hint)
                 }
                 .frame(minHeight: 44)
@@ -481,7 +482,7 @@ public struct AlarmEditView: View {
             text = "\(alarm.weekdaysText) \(alarm.windowsText)，\(alarm.intervalText)响一次（一天 \(times) 次）。"
         }
         return Text(text)
-            .font(.system(size: 13))
+            .htzFont(13)
             .foregroundColor(HTZColor.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 4)
@@ -503,7 +504,7 @@ struct AlarmSoundView: View {
                     vibration.alarmCard()
                     audioPicker.alarmCard()
                     Text("不选铃声时，到点只发通知。关联专辑后，App 在前台到点自动播放，在后台点通知进入 App 即播放。后台铃声的音量按轻、中、响三档取最接近的一档。")
-                        .font(.system(size: 12))
+                        .htzFont(12)
                         .foregroundColor(HTZColor.hint)
                         .lineSpacing(3)
                         .fixedSize(horizontal: false, vertical: true)
@@ -532,7 +533,7 @@ struct AlarmSoundView: View {
         Button(action: action) {
             HStack {
                 Text(title)
-                    .font(.system(size: 15))
+                    .htzFont(15)
                     .foregroundColor(HTZColor.title)
                 Spacer()
                 if selected {
@@ -563,22 +564,22 @@ struct AlarmSoundView: View {
                 FieldTitle("音量")
                 Spacer()
                 Button("试听") { store.send(.previewTapped) }
-                    .font(.system(size: 14))
+                    .htzFont(14)
                     .foregroundColor(HTZColor.statsAccent)
                     .buttonStyle(.plain)
             }
             HStack(spacing: 10) {
-                Image(systemName: "speaker.fill").font(.system(size: 12)).foregroundColor(HTZColor.hint)
+                Image(systemName: "speaker.fill").htzFont(12).foregroundColor(HTZColor.hint)
                 Slider(value: $store.alarm.volume, in: AlarmLimits.volumeRange)
                     .tint(HTZColor.statsAccent)
-                Image(systemName: "speaker.wave.3.fill").font(.system(size: 12)).foregroundColor(HTZColor.hint)
+                Image(systemName: "speaker.wave.3.fill").htzFont(12).foregroundColor(HTZColor.hint)
             }
         }
     }
 
     private var vibration: some View {
         Toggle(store.alarm.tone == nil ? "到点时震动" : "响铃时震动", isOn: $store.alarm.vibrates)
-            .font(.system(size: 15))
+            .htzFont(15)
             .foregroundColor(HTZColor.title)
             .tint(HTZColor.switchOn)
             .frame(minHeight: 36)
@@ -589,22 +590,22 @@ struct AlarmSoundView: View {
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("关联专辑音频")
-                        .font(.system(size: 15, weight: .medium))
+                        .htzFont(15, weight: .medium)
                         .foregroundColor(HTZColor.title)
                     if let albumTitle = store.alarm.audio?.albumTitle, !albumTitle.isEmpty {
                         Text(albumTitle)
-                            .font(.system(size: 12))
+                            .htzFont(12)
                             .foregroundColor(HTZColor.hint)
                             .lineLimit(1)
                     }
                 }
                 Spacer()
                 Text(store.alarm.audio?.itemTitle ?? "不播放")
-                    .font(.system(size: 15))
+                    .htzFont(15)
                     .foregroundColor(store.alarm.audio == nil ? HTZColor.hint : HTZColor.secondary)
                     .lineLimit(1)
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .semibold))
+                    .htzFont(12, weight: .semibold)
                     .foregroundColor(HTZColor.hint)
             }
             .frame(minHeight: 40)
@@ -813,7 +814,7 @@ public struct AlarmListView: View {
             .htzPage("闹钟") {
                 Button { store.send(.addTapped) } label: {
                     Image(systemName: "plus")
-                        .font(.system(size: 18, weight: .medium))
+                        .htzFont(18, weight: .medium)
                         .frame(width: 32, height: 44)
                         .contentShape(Rectangle())
                 }
@@ -836,13 +837,13 @@ public struct AlarmListView: View {
                 VStack(spacing: 0) {
                     VStack(spacing: 8) {
                         Image(systemName: "alarm")
-                            .font(.system(size: 30))
+                            .htzFont(30)
                             .foregroundColor(HTZColor.stroke)
                         Text("还没有闹铃")
-                            .font(.system(size: 15))
+                            .htzFont(15)
                             .foregroundColor(HTZColor.secondary)
                         Text("从常用的开始，时间可以再改。")
-                            .font(.system(size: 13))
+                            .htzFont(13)
                             .foregroundColor(HTZColor.hint)
                     }
                     .padding(.vertical, 24)
@@ -852,15 +853,15 @@ public struct AlarmListView: View {
                             HStack(spacing: 8) {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(preset.title)
-                                        .font(.system(size: 16, weight: .medium))
+                                        .htzFont(16, weight: .medium)
                                         .foregroundColor(HTZColor.title)
                                     Text(preset.detail)
-                                        .font(.system(size: 13))
+                                        .htzFont(13)
                                         .foregroundColor(HTZColor.hint)
                                 }
                                 Spacer()
                                 Image(systemName: "chevron.right")
-                                    .font(.system(size: 12, weight: .semibold))
+                                    .htzFont(12, weight: .semibold)
                                     .foregroundColor(HTZColor.hint)
                             }
                             .padding(.horizontal, 16)
@@ -917,7 +918,7 @@ public struct AlarmListView: View {
             Button { store.send(.editTapped(alarm)) } label: {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(alarm.windowsText)
-                        .font(.system(size: multi ? 20 : 30, weight: .light))
+                        .htzFont(multi ? 20 : 30, weight: .light)
                         .monospacedDigit()
                         .foregroundColor(alarm.isOn ? HTZColor.title : HTZColor.hint)
                         .lineLimit(2)
@@ -927,7 +928,7 @@ public struct AlarmListView: View {
                             .compactMap { $0 }
                             .joined(separator: " · ")
                     )
-                    .font(.system(size: 13))
+                    .htzFont(13)
                     .foregroundColor(HTZColor.hint)
                     .lineLimit(1)
                 }
@@ -953,10 +954,10 @@ public struct AlarmListView: View {
     private var deniedNotice: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("通知没有开启，闹铃到点不会在后台响。")
-                .font(.system(size: 14))
+                .htzFont(14)
                 .foregroundColor(HTZColor.title)
             Button("去系统设置打开") { store.send(.openSettingsTapped) }
-                .font(.system(size: 14))
+                .htzFont(14)
                 .foregroundColor(HTZColor.statsAccent)
                 .buttonStyle(.plain)
         }
@@ -974,7 +975,7 @@ public struct AlarmListView: View {
             }
             Text("App 在后台时请保持通知开启。")
         }
-        .font(.system(size: 12))
+        .htzFont(12)
         .foregroundColor(HTZColor.hint)
         .lineSpacing(3)
         .frame(maxWidth: .infinity, alignment: .leading)

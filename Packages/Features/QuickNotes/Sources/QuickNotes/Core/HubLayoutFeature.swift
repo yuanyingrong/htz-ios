@@ -71,16 +71,16 @@ public struct HubLayoutView: View {
                     ForEach(store.items, id: \.self) { item in
                         HStack(spacing: 12) {
                             Image(systemName: item.icon)
-                                .font(.system(size: 16))
+                                .htzFont(16)
                                 .foregroundColor(HTZColor.statsAccent)
                                 .frame(width: 24)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(item.title)
-                                    .font(.system(size: 16))
+                                    .htzFont(16)
                                     .foregroundColor(store.layout.isShown(item) ? HTZColor.title : HTZColor.hint)
                                 if item.isPublic {
                                     Text("打卡圈内容公开")
-                                        .font(.system(size: 11))
+                                        .htzFont(11)
                                         .foregroundColor(HTZColor.hint)
                                 }
                             }
@@ -97,19 +97,19 @@ public struct HubLayoutView: View {
                     .onMove { store.send(.moved($0, $1)) }
                 } header: {
                     Text("打开的显示在日课页，按住右边的把手上下拖动调整顺序")
-                        .font(.system(size: 12))
+                        .htzFont(12)
                         .foregroundColor(HTZColor.hint)
                         .textCase(nil)
                 } footer: {
                     Text("这里只决定日课页上显示什么。藏起来的项目不会被删除，已经记下的内容、设好的闹铃和提醒都照旧。")
-                        .font(.system(size: 12))
+                        .htzFont(12)
                         .foregroundColor(HTZColor.hint)
                         .padding(.top, 6)
                 }
 
                 Section {
                     Button("恢复默认") { store.send(.resetTapped) }
-                        .font(.system(size: 15))
+                        .htzFont(15)
                         .foregroundColor(HTZColor.statsAccent)
                 }
             }

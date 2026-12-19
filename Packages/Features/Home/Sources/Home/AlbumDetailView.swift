@@ -112,11 +112,11 @@ public struct AlbumDetailView: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 Text(store.album.name)
-                    .font(.system(size: 18, weight: .medium))
+                    .htzFont(18, weight: .medium)
                     .foregroundColor(HTZColor.title)
                     .lineLimit(1)
                 Text(store.album.description ?? "")
-                    .font(.system(size: 13))
+                    .htzFont(13)
                     .foregroundColor(HTZColor.hint)
                     .lineSpacing(3)
                     .lineLimit(3)
@@ -152,8 +152,8 @@ public struct AlbumDetailView: View {
             HStack(spacing: 6) {
                 icon.resizable().scaledToFit().frame(width: 18, height: 18)
                 Text(title)
+                    .htzFont(14)
             }
-            .font(.system(size: 14))
             .foregroundColor(HTZColor.title)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
@@ -166,7 +166,7 @@ public struct AlbumDetailView: View {
             Image(systemName: "play.circle")
                 .foregroundColor(HTZColor.title)
             Text(resumeText(resume))
-                .font(.system(size: 15))
+                .htzFont(15)
                 .foregroundColor(HTZColor.title)
                 .lineLimit(1)
             Spacer()
@@ -229,7 +229,7 @@ public struct AlbumDetailView: View {
     private var selectionBar: some View {
         HStack(spacing: 16) {
             Button(store.selection.isEmpty ? "全选" : "全选/取消") { store.send(.selectAll) }
-                .font(.system(size: 15))
+                .htzFont(15)
                 .foregroundColor(HTZColor.title)
             Spacer()
             Button("下载（\(store.selection.count)）") { store.send(.downloadSelected) }
@@ -258,7 +258,7 @@ private struct EpisodeRow: View {
         HStack(spacing: 12) {
             if let selection {
                 Image(systemName: selection ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 20))
+                    .htzFont(20)
                     .foregroundColor(selection ? HTZColor.ctaStart : HTZColor.hint)
             }
             HTZRemoteImage(cover, radius: 4)
@@ -267,7 +267,7 @@ private struct EpisodeRow: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
                     Text(item.title ?? "未命名")
-                        .font(.system(size: 14, weight: isCurrent ? .bold : .regular))
+                        .htzFont(14, weight: isCurrent ? .bold : .regular)
                         .foregroundColor(isCurrent ? HTZColor.secondary : Color(hex: 0x6B6B6B))
                         .lineLimit(1)
                 }
@@ -279,14 +279,14 @@ private struct EpisodeRow: View {
                     }
                 }
                 .labelStyle(CompactLabelStyle())
-                .font(.system(size: 10))
+                .htzFont(10)
                 .foregroundColor(HTZColor.hint)
             }
             Spacer(minLength: 0)
             trailing
         }
         .padding(.horizontal, 16)
-        .frame(height: 64)
+        .frame(minHeight: 64)
         .contentShape(Rectangle())
         .opacity(selection != nil && download == .finished ? 0.45 : 1)
     }
@@ -302,7 +302,7 @@ private struct EpisodeRow: View {
             if case let .downloading(fraction) = download {
                 ProgressView().scaleEffect(0.7).frame(width: 18, height: 18)
                 Text("\(Int(fraction * 100))%")
-                    .font(.system(size: 10))
+                    .htzFont(10)
                     .foregroundColor(HTZColor.hint)
             } else if download == .finished {
                 HTZImage.downloaded.resizable().scaledToFit().frame(width: 18, height: 18)
@@ -344,7 +344,7 @@ private struct EpisodePicker: View {
                             }
                         } label: {
                             Text("\(group.start + 1)-\(group.end)")
-                                .font(.system(size: 14))
+                                .htzFont(14)
                                 .foregroundColor(HTZColor.title)
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 38)

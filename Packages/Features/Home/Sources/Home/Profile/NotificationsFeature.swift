@@ -2,37 +2,39 @@ import ComposableArchitecture
 import DesignSystem
 import NetworkKit
 import SwiftUI
+import UserNotifications
 
 @Reducer
 public struct NotificationsFeature {
     @ObservableState
     public struct State: Equatable {
-        public var items: [NoticeItem] = []
+        var inbox = NoticeInbox()
+        var owner: NoticeAccount?
+        var pendingKey: String?
         public var isLoading = false
+        var marking: Set<NoticeSource> = []
         public var selected: NoticeItem?
         public var toast: String?
 
         public init() {}
-
-        public var unreadIds: [String] { items.filter { !$0.isRead }.map(\.id) }
+        var items: [NoticeItem] { inbox.items }
     }
 
     public enum Action: BindableAction, Equatable {
         case binding(BindingAction<State>)
-        case onAppear
-        case loaded([NoticeItem])
-        case failed
+        case onAppear, more, retry
+        case loaded(NoticeAccount, [NoticeSource: Int], NoticeBatch)
         case open(NoticeItem)
         case markAllRead
+        case marked(NoticeAccount, NoticeSource, [String]?, Bool)
         case delegate(Delegate)
 
         public enum Delegate: Equatable {
-            case unreadChanged(Int)
+            case unreadChanged([NoticeSource: Int])
         }
     }
 
-    @Dependency(\.library) var library
-
+    @Dependency(\.noticeClient) var client
     public init() {}
 
     public var body: some ReducerOf<Self> {
@@ -42,52 +44,84 @@ public struct NotificationsFeature {
             case .binding, .delegate:
                 return .none
 
-            case .onAppear:
-                state.isLoading = state.items.isEmpty
+            case .onAppear, .more, .retry:
+                guard let owner = NoticeAccount.current else { state = State(); return .none }
+                if let previous = state.owner, owner != previous { state = State() }
+                state.owner = owner
+                guard !state.isLoading, state.marking.isEmpty else { return .none }
+                let requests = action == .more ? state.inbox.next : action == .retry ? state.inbox.retry : NoticeInbox.first
+                guard !requests.isEmpty else { return .none }
+                state.isLoading = true
                 return .run { send in
-                    do {
-                        await send(.loaded(try await library.notifications()))
-                    } catch {
-                        await send(.failed)
+                    let result = await NoticeBatch.load(requests, account: owner, client: client)
+                    await send(.loaded(owner, requests, result))
+                }
+
+            case let .loaded(owner, requests, batch):
+                guard owner == state.owner, owner == NoticeAccount.current else { return .none }
+                state.isLoading = false
+                state.inbox.apply(batch, requests: requests)
+                let update = Action.delegate(.unreadChanged(state.inbox.counts))
+                if let key = state.pendingKey {
+                    if let item = state.items.first(where: { $0.key == key }) {
+                        state.pendingKey = nil
+                        return .merge(
+                            .send(update),
+                            .run { send in
+                                // 等外层 NavigationStack 推入系统通知页的动画结束，再推详情/网页，避免双过渡冲突卡死。
+                                try? await Task.sleep(for: .milliseconds(350))
+                                await send(.open(item))
+                            }
+                        )
+                    } else if batch.failed.isEmpty {
+                        state.pendingKey = nil
+                        state.toast = "未找到这条互动，可能已撤回"
                     }
                 }
-
-            case let .loaded(items):
-                state.isLoading = false
-                state.items = items
-                return .send(.delegate(.unreadChanged(state.unreadIds.count)))
-
-            case .failed:
-                state.isLoading = false
-                state.toast = "加载失败"
-                return .none
+                return .send(update)
 
             case let .open(item):
-                var item = item
-                let wasUnread = !item.isRead
-                item.isRead = true
-                if let index = state.items.firstIndex(where: { $0.id == item.id }) {
-                    state.items[index].isRead = true
-                }
-                state.selected = item
-                guard wasUnread else { return .none }
-                return .merge(
-                    .run { _ in await library.markNotificationsRead([item.id]) },
-                    .send(.delegate(.unreadChanged(state.unreadIds.count)))
-                )
+                guard let owner = state.owner, owner == NoticeAccount.current,
+                      let row = state.items.first(where: { $0.key == item.key }) else { return .none }
+                state.selected = row
+                guard !row.isRead, !state.marking.contains(row.source) else { return .none }
+                state.marking.insert(row.source)
+                return mark(owner, row.source, [row.id])
 
             case .markAllRead:
-                let ids = state.unreadIds
-                guard !ids.isEmpty else {
-                    state.toast = "没有未读通知"
+                guard let owner = state.owner, owner == NoticeAccount.current,
+                      state.marking.isEmpty, !state.isLoading else { return .none }
+                let ids = state.items.filter { $0.source == .system && !$0.isRead }.map(\.id)
+                var effects: [Effect<Action>] = []
+                for source in NoticeSource.allCases where (state.inbox.counts[source] ?? 0) > 0 {
+                    state.marking.insert(source)
+                    effects.append(mark(owner, source, source == .system ? ids : nil))
+                }
+                return .merge(effects)
+
+            case let .marked(owner, source, ids, success):
+                guard owner == state.owner, owner == NoticeAccount.current else { return .none }
+                state.marking.remove(source)
+                guard success else {
+                    state.toast = source.label + "标记已读失败，请重试"
                     return .none
                 }
-                for index in state.items.indices { state.items[index].isRead = true }
-                state.toast = "已全部标记为已读"
-                return .merge(
-                    .run { _ in await library.markNotificationsRead(ids) },
-                    .send(.delegate(.unreadChanged(0)))
-                )
+                state.inbox.mark(source, ids: ids)
+                if state.marking.isEmpty && state.selected == nil && state.inbox.unread == 0 {
+                    state.toast = "已全部标记为已读"
+                }
+                return .send(.delegate(.unreadChanged(state.inbox.counts)))
+            }
+        }
+    }
+
+    private func mark(_ owner: NoticeAccount, _ source: NoticeSource, _ ids: [String]?) -> Effect<Action> {
+        .run { send in
+            do {
+                try await client.read(owner, source, ids)
+                await send(.marked(owner, source, ids, true))
+            } catch {
+                await send(.marked(owner, source, ids, false))
             }
         }
     }
@@ -95,42 +129,66 @@ public struct NotificationsFeature {
 
 struct NotificationsView: View {
     @Perception.Bindable var store: StoreOf<NotificationsFeature>
+    @State private var canRequestAlerts = false
 
     var body: some View {
         WithPerceptionTracking {
             List {
-                ForEach(store.items) { item in
-                    Button {
-                        store.send(.open(item))
-                    } label: {
-                        NoticeRow(item: item)
+                if canRequestAlerts {
+                    Button("开启打卡圈和善本圈互动提醒") {
+                        Task {
+                            let center = UNUserNotificationCenter.current()
+                            _ = try? await center.requestAuthorization(options: [.alert, .sound])
+                            canRequestAlerts = await center.notificationSettings().authorizationStatus == .notDetermined
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .listRowInsets(EdgeInsets())
+                    .htzFont(14)
+                }
+                if !store.inbox.retry.isEmpty {
+                    let names = NoticeSource.allCases.filter { store.inbox.retry[$0] != nil }.map(\.label)
+                    Button(names.joined(separator: "、") + "加载失败，点此重试") { store.send(.retry) }
+                        .htzFont(13)
+                }
+                ForEach(store.items, id: \.key) { item in
+                    Button { store.send(.open(item)) } label: { NoticeRow(item: item) }
+                        .buttonStyle(.plain)
+                        .disabled(store.isLoading || store.marking.contains(item.source))
+                        .listRowInsets(EdgeInsets())
+                }
+                if !store.inbox.next.isEmpty {
+                    Button("加载更多") { store.send(.more) }
+                        .disabled(store.isLoading || !store.marking.isEmpty)
                 }
             }
             .listStyle(.plain)
             .overlay {
-                if store.isLoading {
+                if store.isLoading && store.items.isEmpty {
                     ProgressView()
-                } else if store.items.isEmpty {
+                } else if store.items.isEmpty && store.inbox.retry.isEmpty {
                     HTZEmptyView("暂无通知", icon: "bell")
                 }
             }
-            .refreshable { store.send(.onAppear) }
+            .refreshable { await store.send(.onAppear).finish() }
             .htzPage("系统通知") {
                 Button("全部已读") { store.send(.markAllRead) }
-                    .disabled(store.unreadIds.isEmpty)
+                    .disabled(store.inbox.unread == 0 || store.isLoading || !store.marking.isEmpty)
             }
             .navigationDestination(isPresented: Binding(
                 get: { store.selected != nil },
                 set: { if !$0 { store.send(.binding(.set(\.selected, nil))) } }
             )) {
                 if let item = store.selected {
-                    NoticeDetailView(item: item)
+                    if let url = item.destination?.url, let owner = store.owner {
+                        TenYearsGroupPage(interactionURL: url, source: item.source, owner: owner)
+                    } else {
+                        NoticeDetailView(item: item)
+                    }
                 }
             }
             .htzToast($store.toast)
+            .task {
+                canRequestAlerts = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .notDetermined
+            }
             .onAppear { store.send(.onAppear) }
         }
     }
@@ -148,16 +206,16 @@ private struct NoticeRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
                     Text(item.title.isEmpty ? "系统通知" : item.title)
-                        .font(.system(size: 15, weight: item.isRead ? .regular : .medium))
+                        .htzFont(15, weight: item.isRead ? .regular : .medium)
                         .foregroundColor(HTZColor.title)
                         .lineLimit(1)
                     Spacer()
                     Text(NoticeDate.short(item.createdAt))
-                        .font(.system(size: 11))
+                        .htzFont(11)
                         .foregroundColor(HTZColor.hint)
                 }
                 Text(item.message)
-                    .font(.system(size: 13))
+                    .htzFont(13)
                     .foregroundColor(HTZColor.hint)
                     .lineLimit(2)
             }
@@ -176,15 +234,15 @@ struct NoticeDetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 Text(item.title.isEmpty ? "系统通知" : item.title)
-                    .font(.system(size: 18, weight: .semibold))
+                    .htzFont(18, weight: .semibold)
                     .foregroundColor(HTZColor.title)
                 if !item.createdAt.isEmpty {
                     Text(NoticeDate.full(item.createdAt))
-                        .font(.system(size: 12))
+                        .htzFont(12)
                         .foregroundColor(HTZColor.hint)
                 }
                 Text(item.message)
-                    .font(.system(size: 15))
+                    .htzFont(15)
                     .foregroundColor(HTZColor.secondary)
                     .lineSpacing(5)
                     .textSelection(.enabled)

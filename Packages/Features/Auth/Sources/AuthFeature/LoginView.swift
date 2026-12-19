@@ -206,7 +206,7 @@ public struct LoginView: View {
             }
             .sheet(item: $legalPage) { page in
                 NavigationStack {
-                    HTZWebPage(title: page.title, url: page.url)
+                    HTZWebPage(title: page.title, url: page.url, scalesWithAppFont: true)
                         .toolbar {
                             ToolbarItem(placement: .cancellationAction) {
                                 Button("关闭") { legalPage = nil }

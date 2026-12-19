@@ -98,7 +98,7 @@ public struct SearchHit: Equatable, Identifiable, Sendable {
     }
 }
 
-public struct FavoriteItem: Equatable, Identifiable, Sendable {
+public struct FavoriteItem: Equatable, Identifiable, Sendable, Codable {
     public var id: String
     public var serverId: String
     public var sutraItemId: String
@@ -143,10 +143,13 @@ public struct ListenHistoryItem: Equatable, Identifiable, Sendable {
     }
 
     public var itemId: String { sutraItemId.isEmpty ? id : sutraItemId }
-    public var lastPositionSeconds: Int { MediaTime.seconds(lastPosition) }
+    public var lastPositionSeconds: Int { MediaTime.positionSeconds(lastPosition) }
 }
 
 public struct NoticeItem: Equatable, Identifiable, Sendable {
+    public var source: NoticeSource = .system
+    public var destination: NoticeDestination?
+    public var key: String { source.rawValue + ":" + id }
     public var id: String
     public var title: String
     public var message: String
@@ -244,10 +247,34 @@ public struct GroupDailyStatus: Equatable, Identifiable, Sendable {
     }
 }
 
+/// 首页「最新善本圈 / 最新打卡圈」单条预览。
+public struct CirclePreview: Equatable, Identifiable, Sendable {
+    public var id: String
+    public var name: String
+    public var timeLabel: String
+    public var content: String
+    public var date: String
+
+    public init(id: String, name: String, timeLabel: String, content: String, date: String = "") {
+        self.id = id
+        self.name = name
+        self.timeLabel = timeLabel
+        self.content = content
+        self.date = date
+    }
+}
+
 public enum MediaTime {
     /// Server positions and durations arrive in either milliseconds or seconds; values ≥ 100 000 are milliseconds.
     public static func seconds(_ value: Int) -> Int {
         value >= 100_000 ? value / 1000 : value
+    }
+
+    /// Listen-history positions: Android stores milliseconds, older iOS builds stored seconds.
+    /// Values above 6 hours can only be milliseconds (no episode is that long), so they are divided;
+    /// everything else is already seconds. Positions under 22 s written as milliseconds stay ambiguous.
+    public static func positionSeconds(_ value: Int) -> Int {
+        value > 21_600 ? value / 1000 : value
     }
 
     public static func clock(_ seconds: Int) -> String {

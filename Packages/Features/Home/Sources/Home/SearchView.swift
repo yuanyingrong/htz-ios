@@ -1025,15 +1025,39 @@ enum SearchHighlight {
         return result
     }
 
-    static func text(_ raw: String, keyword: String, size: CGFloat, color: Color, weight: Font.Weight = .regular) -> Text {
+    static func text(
+        _ raw: String,
+        keyword: String,
+        size: CGFloat,
+        color: Color,
+        weight: Font.Weight = .regular
+    ) -> some View {
+        SearchHighlightLabel(raw: raw, keyword: keyword, size: size, color: color, weight: weight)
+    }
+}
+
+/// 高亮片段字体跟应用内三档字号走（AttributedString 读不到 `.htzFont`）。
+private struct SearchHighlightLabel: View {
+    let raw: String
+    let keyword: String
+    let size: CGFloat
+    let color: Color
+    var weight: Font.Weight = .regular
+    @Environment(\.htzFontScale) private var scale
+
+    var body: some View {
+        Text(attributed)
+    }
+
+    private var attributed: AttributedString {
         var attributed = AttributedString()
-        for segment in segments(raw, keyword: keyword) {
+        for segment in SearchHighlight.segments(raw, keyword: keyword) {
             var piece = AttributedString(segment.text)
-            piece.font = .system(size: size, weight: weight)
+            piece.font = HTZFont.system(size, weight: weight, scale: scale)
             piece.foregroundColor = segment.highlighted ? Color(hex: 0xFF0000) : color
             attributed += piece
         }
-        return Text(attributed)
+        return attributed
     }
 }
 
@@ -1109,7 +1133,7 @@ public struct SearchView: View {
     private var scopeBar: some View {
         HStack(spacing: 4) {
             Text("搜索范围：")
-                .font(.system(size: 13))
+                .htzFont(13)
                 .foregroundColor(HTZColor.secondary)
             ForEach(SearchScope.allCases, id: \.self) { scope in
                 let selected = store.searchScope == scope
@@ -1117,7 +1141,7 @@ public struct SearchView: View {
                     store.send(.selectScope(scope))
                 } label: {
                     Text(scope.label)
-                        .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                        .htzFont(13, weight: selected ? .semibold : .regular)
                         .foregroundColor(selected ? HTZColor.statsAccent : HTZColor.secondary)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
@@ -1142,15 +1166,15 @@ public struct SearchView: View {
         } label: {
             HStack(spacing: 6) {
                 Text("筛选专辑：")
-                    .font(.system(size: 13))
+                    .htzFont(13)
                     .foregroundColor(HTZColor.secondary)
                 Text(store.filterAlbum.isEmpty ? "全部专辑" : store.filterAlbum)
-                    .font(.system(size: 13, weight: .medium))
+                    .htzFont(13, weight: .medium)
                     .foregroundColor(HTZColor.title)
                     .lineLimit(1)
                 Spacer(minLength: 8)
                 Text("▼")
-                    .font(.system(size: 10))
+                    .htzFont(10)
                     .foregroundColor(HTZColor.hint)
             }
             .padding(.horizontal, 16)
@@ -1170,16 +1194,16 @@ public struct SearchView: View {
         ForEach(store.recent, id: \.self) { item in
             HStack(spacing: 10) {
                 Image(systemName: "clock")
-                    .font(.system(size: 15))
+                    .htzFont(15)
                     .foregroundColor(HTZColor.hint)
                     .frame(width: 18)
                 Text(item)
-                    .font(.system(size: 15))
+                    .htzFont(15)
                     .foregroundColor(.black)
                     .lineLimit(1)
                 Spacer(minLength: 8)
                 Button("删除") { store.send(.deleteRecent(item)) }
-                    .font(.system(size: 13))
+                    .htzFont(13)
                     .foregroundColor(.blue)
                     .buttonStyle(.borderless)
             }
@@ -1231,7 +1255,7 @@ public struct SearchView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 6) {
                         Text("专辑")
-                            .font(.system(size: 10))
+                            .htzFont(10)
                             .foregroundColor(Color(hex: 0x3F51B5))
                             .padding(.horizontal, 4)
                             .padding(.vertical, 1)
@@ -1241,7 +1265,7 @@ public struct SearchView: View {
                     }
                     if let description = album.description, !description.isEmpty {
                         Text(description)
-                            .font(.system(size: 12))
+                            .htzFont(12)
                             .foregroundColor(HTZColor.hint)
                             .lineLimit(1)
                     }
@@ -1261,7 +1285,7 @@ public struct SearchView: View {
                     HTZRemoteImage(cover, radius: 4).frame(width: 50, height: 50)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(hit.sutraTitle)
-                            .font(.system(size: 11))
+                            .htzFont(11)
                             .foregroundColor(HTZColor.hint)
                             .lineLimit(1)
                         SearchHighlight.text(hit.title, keyword: keyword, size: 15, color: HTZColor.title)
@@ -1270,7 +1294,7 @@ public struct SearchView: View {
                             HStack(alignment: .firstTextBaseline, spacing: 6) {
                                 if !hit.displayTime.isEmpty {
                                     Text(hit.displayTime)
-                                        .font(.system(size: 11).monospacedDigit())
+                                        .htzFont(11).monospacedDigit()
                                         .foregroundColor(HTZColor.hint)
                                 }
                                 if !hit.content.isEmpty {
@@ -1294,7 +1318,7 @@ public struct SearchView: View {
                     store.send(.findSimilar(hit))
                 } label: {
                     Text("找相似")
-                        .font(.system(size: 12))
+                        .htzFont(12)
                         .foregroundColor(HTZColor.statsAccent)
                         .padding(6)
                 }
@@ -1310,14 +1334,14 @@ public struct SearchView: View {
                 ProgressView()
                 Text("正在加载...")
             }
-            .font(.system(size: 14))
+            .htzFont(14)
             .foregroundColor(HTZColor.hint)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 16)
             .listRowSeparator(.hidden)
         } else if !store.hasMore, !store.isLoading, !(store.visibleHits.isEmpty && store.visibleAlbums.isEmpty) {
             Text("没有更多数据了")
-                .font(.system(size: 14))
+                .htzFont(14)
                 .foregroundColor(HTZColor.hint)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 16)
@@ -1335,10 +1359,10 @@ private struct SearchField: View {
         WithPerceptionTracking {
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass")
-                    .font(.system(size: 14, weight: .semibold))
+                    .htzFont(14, weight: .semibold)
                     .foregroundColor(HTZColor.secondary)
                 TextField(store.searchPrompt, text: $store.query)
-                    .font(.system(size: 15))
+                    .htzFont(15)
                     .foregroundColor(HTZColor.navTitle)
                     .focused(focused)
                     .submitLabel(.search)
@@ -1348,7 +1372,7 @@ private struct SearchField: View {
                         store.query = ""
                     } label: {
                         Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 16))
+                            .htzFont(16)
                             .foregroundColor(HTZColor.hint)
                     }
                     .buttonStyle(.plain)
@@ -1385,14 +1409,14 @@ struct AlbumFilterSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("选择专辑")
-                .font(.system(size: 16, weight: .bold))
+                .htzFont(16, weight: .bold)
                 .foregroundColor(HTZColor.navTitle)
                 .padding(.horizontal, 20)
                 .padding(.top, 24)
                 .padding(.bottom, 12)
 
             TextField("搜索专辑名称…", text: $query)
-                .font(.system(size: 14))
+                .htzFont(14)
                 .foregroundColor(HTZColor.navTitle)
                 .padding(12)
                 .background(HTZColor.card, in: RoundedRectangle(cornerRadius: 8))
@@ -1422,7 +1446,7 @@ struct AlbumFilterSheet: View {
                 dismiss()
             } label: {
                 Text("取消")
-                    .font(.system(size: 15))
+                    .htzFont(15)
                     .foregroundColor(.white)
                     .frame(maxWidth: .infinity)
                     .frame(height: 44)
@@ -1446,12 +1470,12 @@ struct AlbumFilterSheet: View {
         Button(action: action) {
             HStack(spacing: 12) {
                 Text(title)
-                    .font(.system(size: 15, weight: isSelected ? .semibold : .regular))
+                    .htzFont(15, weight: isSelected ? .semibold : .regular)
                     .foregroundColor(isSelected ? HTZColor.statsAccent : HTZColor.navTitle)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if isSelected {
                     Image(systemName: "checkmark")
-                        .font(.system(size: 14, weight: .semibold))
+                        .htzFont(14, weight: .semibold)
                         .foregroundColor(HTZColor.statsAccent)
                 }
             }
@@ -1466,7 +1490,7 @@ struct AlbumFilterSheet: View {
 
     private func placeholder(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 15))
+            .htzFont(15)
             .foregroundColor(HTZColor.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 20)

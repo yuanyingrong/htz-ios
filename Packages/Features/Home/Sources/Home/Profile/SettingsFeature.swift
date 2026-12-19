@@ -17,6 +17,7 @@ public struct SettingsFeature {
         public var isLogoutConfirmPresented = false
         public var isDeleteAccountConfirmPresented = false
         public var isDeletingAccount = false
+        var deviceManagement = DeviceManagementFeature.State()
         public var helpHTML: String?
         public var toast: String?
 
@@ -36,6 +37,7 @@ public struct SettingsFeature {
         case deleteAccountConfirmed
         case deleteAccountSucceeded
         case deleteAccountFailed(String)
+        case deviceManagement(DeviceManagementFeature.Action)
         case delegate(Delegate)
 
         public enum Delegate: Equatable {
@@ -49,9 +51,10 @@ public struct SettingsFeature {
 
     public var body: some ReducerOf<Self> {
         BindingReducer()
+        Scope(state: \.deviceManagement, action: \.deviceManagement) { DeviceManagementFeature() }
         Reduce { state, action in
             switch action {
-            case .binding, .delegate:
+            case .binding, .delegate, .deviceManagement:
                 return .none
 
             case .onAppear:
@@ -101,6 +104,7 @@ public struct SettingsFeature {
                 return .none
 
             case .logoutConfirmed:
+                library.logoutCurrentDevice()
                 return .send(.delegate(.logout))
 
             case .deleteAccountConfirmed:
@@ -140,6 +144,7 @@ extension SettingsFeature {
 struct SettingsView: View {
     @Perception.Bindable var store: StoreOf<SettingsFeature>
     @Shared(.htzFontScale) private var fontScaleRaw
+    @Shared(.skipLyricEdge) private var skipLyricEdge
 
     var body: some View {
         WithPerceptionTracking {
@@ -147,6 +152,15 @@ struct SettingsView: View {
                 VStack(spacing: 12) {
                     group {
                         fontScaleRow
+                        HTZDivider()
+                        HTZSwitchRow(
+                            "跳过片头片尾",
+                            subtitle: "有讲解字幕时自动跳过片头，末句结束后跳下一集",
+                            isOn: Binding(
+                                get: { skipLyricEdge },
+                                set: { value in $skipLyricEdge.withLock { $0 = value } }
+                            )
+                        )
                         HTZDivider()
                         HTZSwitchRow(
                             "日课",
@@ -172,10 +186,14 @@ struct SettingsView: View {
                         Button { store.send(.helpTapped) } label: { HTZMenuRow(title: "功能帮助") }
                             .buttonStyle(.plain)
                         HTZDivider()
-                        NavigationLink { HTZWebPage(title: "用户协议", url: WebPage.agreement) } label: { HTZMenuRow(title: "用户协议") }
+                        NavigationLink {
+                            HTZWebPage(title: "用户协议", url: WebPage.agreement, scalesWithAppFont: true)
+                        } label: { HTZMenuRow(title: "用户协议") }
                             .buttonStyle(.plain)
                         HTZDivider()
-                        NavigationLink { HTZWebPage(title: "隐私政策", url: WebPage.privacy) } label: { HTZMenuRow(title: "隐私政策") }
+                        NavigationLink {
+                            HTZWebPage(title: "隐私政策", url: WebPage.privacy, scalesWithAppFont: true)
+                        } label: { HTZMenuRow(title: "隐私政策") }
                             .buttonStyle(.plain)
                         HTZDivider()
                         Button { store.send(.binding(.set(\.isRestoreConfirmPresented, true))) } label: { HTZMenuRow(title: "恢复默认设置") }
@@ -184,6 +202,13 @@ struct SettingsView: View {
                         NavigationLink { AboutAcademyView() } label: { HTZMenuRow(title: "关于黄庭书院") }
                             .buttonStyle(.plain)
                         HTZDivider()
+                        if AuthManager.shared.isLoggedIn {
+                            NavigationLink {
+                                DeviceManagementView(store: store.scope(state: \.deviceManagement, action: \.deviceManagement))
+                            } label: { HTZMenuRow(title: "设备管理") }
+                            .buttonStyle(.plain)
+                            HTZDivider()
+                        }
                         NavigationLink { AccountSecurityView(store: store) } label: { HTZMenuRow(title: "账号与安全") }
                             .buttonStyle(.plain)
                     }
@@ -209,7 +234,11 @@ struct SettingsView: View {
                 set: { if !$0 { store.send(.binding(.set(\.helpHTML, nil))) } }
             )) {
                 if let html = store.helpHTML {
-                    HTZWebPage(title: "功能帮助", content: .html(html, baseURL: WebPage.help))
+                    HTZWebPage(
+                        title: "功能帮助",
+                        content: .html(html, baseURL: WebPage.help),
+                        scalesWithAppFont: true
+                    )
                 }
             }
             .htzConfirmSheet(
@@ -289,7 +318,7 @@ private struct AccountSecurityView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 12))
 
                     Text("申请注销后，账号将在 7 天后永久删除。期间重新登录即可撤销注销。")
-                        .font(.system(size: 13))
+                        .htzFont(13)
                         .foregroundColor(HTZColor.hint)
                         .padding(.horizontal, 4)
                 }
@@ -311,17 +340,17 @@ private struct AboutAcademyView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 Text("书院初衷与愿景")
-                    .font(.system(size: 22, weight: .bold))
+                    .htzFont(22, weight: .bold)
                     .foregroundColor(Color(hex: 0x292929))
                 ForEach(paragraphs, id: \.self) { text in
                     Text(text)
-                        .font(.system(size: 16))
+                        .htzFont(16)
                         .foregroundColor(Color(hex: 0x555555))
                         .lineSpacing(6)
                 }
                 Link(destination: WebPage.academy) {
                     Text("内容参考黄庭禅官方网站「初衷与愿景」")
-                        .font(.system(size: 13))
+                        .htzFont(13)
                         .foregroundColor(HTZColor.hint)
                         .underline()
                 }

@@ -18,11 +18,16 @@ public struct PlayerFeature {
         public var rate: Double = 1
         public var didFinish: Bool = false
         public var isResolving: Bool = false
+        public var isBuffering: Bool = false
+        public var isLoading: Bool { isResolving || isBuffering }
         public var error: String?
         public var toast: String?
         public var showFullPlayer: Bool = false
         public var lyricKind: LyricKind = .explanation
         public var lyricLines: [LyricLine] = []
+        public var lyricWindow: LyricPlaybackWindow = .none
+        public var manualPositionOverride: Bool = false
+        public var outroTriggeredForItemId: String?
         public var playMode: PlayMode = PlayModeStore.current
         public var isFavorite: Bool = false
         public var favoriteServerId: String?
@@ -39,6 +44,7 @@ public struct PlayerFeature {
         }
         public var isQueueDescending = false
         @Shared(.lyricFontSize) public var lyricFontSize: Double = 17
+        @Shared(.skipLyricEdge) public var skipLyricEdge: Bool = false
         public var progress: Double {
             guard duration > 0 else { return 0 }
             return currentTime / duration
@@ -69,10 +75,11 @@ public struct PlayerFeature {
         case playerStateUpdated(PlayerState)
         case subscribeToPlayerState
         case remoteCommand(RemoteCommand)
-        case trackResolved(index: Int, audio: ResolvedAudio)
+        case trackResolved(itemId: String, audio: ResolvedAudio)
         case playbackDenied(revertTo: Int?)
         case playbackFailed(String, revertTo: Int?)
         case lyricsLoaded([LyricLine])
+        case lyricWindowLoaded(LyricPlaybackWindow)
         case setLyricKind(LyricKind)
         case openFullPlayer
         case closeFullPlayer
@@ -126,20 +133,22 @@ public struct PlayerFeature {
                 state.index = min(max(0, startIndex), max(tracks.count - 1, 0))
                 state.showToast(nil)
                 state.lyricLines = []
+                state.lyricWindow = .none
+                state.outroTriggeredForItemId = nil
                 // 清掉上一集的进度，避免换歌瞬间进度条还停在旧位置（甚至假终点）。
                 state.currentTime = 0
                 state.duration = 0
                 state.didFinish = false
+                let trackCue = state.queue[safe: state.index]?.cueSeconds ?? 0
                 let cue: Double = {
                     if startPosition > 1 { return startPosition }
-                    if state.queue.indices.contains(state.index),
-                       let trackCue = state.queue[state.index].cueSeconds,
-                       trackCue > 1 {
+                    if trackCue > 1 {
                         return trackCue
                     }
                     return 0
                 }()
                 state.resumeSeek = cue > 1 ? cue : nil
+                state.manualPositionOverride = trackCue > 1
                 state.isFavorite = false
                 state.favoriteServerId = nil
                 guard state.queue.indices.contains(state.index) else { return .none }
@@ -166,16 +175,20 @@ public struct PlayerFeature {
                 let wantsCue = cue > 1
                 let sameItem = tracks.indices.contains(startIndex)
                     && state.currentItem?.id == tracks[startIndex].id
-                    && state.queue.contains(where: { $0.id == tracks[startIndex].id })
+                    && state.queue[safe: state.index]?.audioURL != nil
+                    && state.error == nil
                     && !state.didFinish
                 // 同一集已在播（或暂停）：只跳到新命中点，不要 replaceCurrentItem。
                 // 否则会先从头起播；同 URL 换条目时定位还可能丢，表现为「又从开头播」。
                 if sameItem, wantsCue {
                     state.queue = tracks
+                    // 搜索给的新队列通常不带签名地址，保留引擎当前条目，暂停后仍能原地续播。
+                    state.queue[startIndex].audioURL = state.currentItem?.url
                     HTZImageCache.prefetch(tracks.compactMap(\.imageUrl))
                     state.isQueueDescending = false
                     state.index = startIndex
                     state.resumeSeek = nil
+                    state.manualPositionOverride = true
                     state.didFinish = false
                     state.currentTime = cue
                     let shouldResume = !state.isPlaying
@@ -202,9 +215,25 @@ public struct PlayerFeature {
                 )
 
             case .playButtonTapped:
+                guard !state.isResolving else { return .none }
+                if state.queue.indices.contains(state.index),
+                   state.queue[state.index].audioURL == nil || state.error != nil {
+                    // 地址请求被暂停、取址失败或播放器失败时，不能 resume 上一集或已失效的条目。
+                    if state.error != nil { state.queue[state.index].audioURL = nil }
+                    return playCurrent(state: &state, revertTo: nil)
+                }
                 return .run { _ in await playerClient.resume() }
 
             case .pauseButtonTapped:
+                state.isBuffering = false
+                if state.isResolving {
+                    state.isResolving = false
+                    state.isPlaying = false
+                    return .merge(
+                        .cancel(id: TrackResolveCancellable()),
+                        .run { _ in await playerClient.pause() }
+                    )
+                }
                 let itemId = state.currentItem?.id ?? ""
                 let position = Int(state.currentTime)
                 return .merge(
@@ -224,6 +253,7 @@ public struct PlayerFeature {
                 state.duration = 0
                 state.didFinish = false
                 state.isResolving = false
+                state.isBuffering = false
                 state.error = nil
                 state.lyricLines = []
                 state.isFavorite = false
@@ -265,6 +295,7 @@ public struct PlayerFeature {
                 return move(state: &state, auto: true, forward: true)
 
             case let .seek(seconds):
+                state.manualPositionOverride = true
                 return .run { _ in await playerClient.seek(seconds) }
 
             case let .setRate(rate):
@@ -281,7 +312,8 @@ public struct PlayerFeature {
                 if let queuedId, let incomingId = newState.currentItem?.id, queuedId != incomingId {
                     return .none
                 }
-                if state.isResolving, newState.currentItem?.id != queuedId {
+                // 取址暂停或失败时引擎里仍是旧条目，不能用它刷新占位曲目。
+                if let queued = state.queue[safe: state.index], queued.audioURL == nil {
                     return .none
                 }
                 // Never clobber UI with an empty engine item during an active queue.
@@ -299,10 +331,15 @@ public struct PlayerFeature {
                     state.currentItem = item
                 }
                 state.isPlaying = newState.isPlaying
+                state.isBuffering = newState.isBuffering && newState.isPlaying
+                    && !newState.didFinish && newState.error == nil
                 state.currentTime = newState.currentTime
                 state.duration = newState.duration
                 if newState.rate > 0 { state.rate = newState.rate }
                 state.didFinish = newState.didFinish
+                if newState.error != nil, state.error == nil {
+                    state.showToast("播放失败，请重试")
+                }
                 state.error = newState.error
 
                 var effects: [Effect<Action>] = []
@@ -316,7 +353,7 @@ public struct PlayerFeature {
                 if state.resumeSeek != nil, newState.currentTime >= 1.5 {
                     state.resumeSeek = nil
                 }
-                if let seek = state.resumeSeek, newState.duration > seek, newState.currentTime < 1.5 {
+                if !state.isBuffering, let seek = state.resumeSeek, newState.duration > seek, newState.currentTime < 1.5 {
                     state.resumeSeek = nil
                     if newState.duration - seek > 15 {
                         effects.append(.run { _ in await playerClient.seek(seek) })
@@ -328,6 +365,11 @@ public struct PlayerFeature {
                     }
                     effects.append(nowPlayingUpdate(state))
                     effects.append(.send(.trackDidFinish))
+                    return .merge(effects)
+                }
+                if newState.isPlaying, !state.isResolving, sameItem, !newState.didFinish,
+                   let skipEffect = applyLyricSkip(state: &state) {
+                    effects.append(skipEffect)
                     return .merge(effects)
                 }
                 let clockMoved = abs(state.currentTime - previousTime) >= 1
@@ -369,9 +411,11 @@ public struct PlayerFeature {
                 case let .seek(seconds): return .send(.seek(seconds))
                 }
 
-            case let .trackResolved(index, audio):
-                guard state.queue.indices.contains(index) else { return .none }
+            case let .trackResolved(itemId, audio):
+                let index = state.index
+                guard state.isResolving, state.queue[safe: index]?.id == itemId else { return .none }
                 state.isResolving = false
+                state.isBuffering = true
                 state.queue[index].audioURL = audio.audioURL
                 state.queue[index].originalLyricURL = audio.originalLyricURL ?? state.queue[index].originalLyricURL
                 state.queue[index].explanationLyricURL = audio.explanationLyricURL ?? state.queue[index].explanationLyricURL
@@ -389,6 +433,7 @@ public struct PlayerFeature {
                 )
 
             case let .playbackDenied(revertTo):
+                guard state.isResolving else { return .none }
                 return restoreAfterFailedAdvance(
                     state: &state,
                     revertTo: revertTo,
@@ -396,6 +441,7 @@ public struct PlayerFeature {
                 )
 
             case let .playbackFailed(message, revertTo):
+                guard state.isResolving else { return .none }
                 return restoreAfterFailedAdvance(
                     state: &state,
                     revertTo: revertTo,
@@ -405,6 +451,11 @@ public struct PlayerFeature {
             case let .lyricsLoaded(lines):
                 state.lyricLines = lines
                 return .none
+
+            case let .lyricWindowLoaded(window):
+                state.lyricWindow = window
+                guard state.isPlaying, !state.isResolving, !state.didFinish else { return .none }
+                return applyLyricSkip(state: &state) ?? .none
 
             case let .setLyricKind(kind):
                 state.lyricKind = kind
@@ -483,7 +534,7 @@ public struct PlayerFeature {
                             await send(.favoriteToggled(isFavorite: true, serverId: hit?.serverId))
                         }
                     } catch {
-                        await send(.playbackFailed(wasFavorite ? "取消收藏失败" : "收藏失败", revertTo: nil))
+                        await send(.toastChanged(wasFavorite ? "取消收藏失败" : "收藏失败"))
                     }
                 }
 
@@ -616,7 +667,7 @@ public struct PlayerFeature {
                             await send(.queueFavoriteToggled(itemId: itemId, serverId: hit?.serverId ?? ""))
                         }
                     } catch {
-                        await send(.playbackFailed(serverId == nil ? "收藏失败" : "取消收藏失败", revertTo: nil))
+                        await send(.toastChanged(serverId == nil ? "收藏失败" : "取消收藏失败"))
                     }
                 }
 
@@ -665,7 +716,7 @@ public struct PlayerFeature {
                 ))
                 await send(.downloadQueued)
             } catch {
-                await send(.playbackFailed("下载失败", revertTo: nil))
+                await send(.toastChanged("下载失败"))
             }
         }
     }
@@ -740,6 +791,8 @@ public struct PlayerFeature {
         message: String
     ) -> Effect<Action> {
         state.isResolving = false
+        state.isBuffering = false
+        state.isPlaying = false
         state.showToast(message)
         guard let revertTo, state.queue.indices.contains(revertTo) else { return .none }
         state.index = revertTo
@@ -765,9 +818,12 @@ public struct PlayerFeature {
         state.didFinish = false
         state.isPlaying = true
         state.lyricLines = []
+        state.lyricWindow = .none
+        state.outroTriggeredForItemId = nil
         let nextTrack = state.queue[index]
         let cue = nextTrack.cueSeconds ?? 0
         state.resumeSeek = cue > 1 ? cue : nil
+        state.manualPositionOverride = cue > 1
         state.isFavorite = false
         state.favoriteServerId = nil
         state.currentItem = playerItem(nextTrack)
@@ -789,44 +845,36 @@ public struct PlayerFeature {
         let track = state.queue[state.index]
         let index = state.index
         let cue = state.resumeSeek
-        if let local = trackResolver.localFile(track.id) {
-            var localTrack = track
-            localTrack.audioURL = local
-            state.queue[index].audioURL = local
+        state.error = nil
+        state.isPlaying = true
+        state.didFinish = false
+        if let url = trackResolver.localFile(track.id) ?? track.audioURL {
+            state.queue[index].audioURL = url
             state.isResolving = false
-            state.didFinish = false
-            let item = playerItem(localTrack)
+            state.isBuffering = true
+            let item = playerItem(state.queue[index])
             state.currentItem = item
-            state.isPlaying = true
             return .merge(
+                .cancel(id: TrackResolveCancellable()),
                 .run { _ in
                     await playerClient.play(item, startingAt: cue ?? 0)
                 },
-                loadLyrics(for: localTrack, kind: state.lyricKind)
+                loadLyrics(for: state.queue[index], kind: state.lyricKind)
             )
         }
-        if track.audioURL != nil {
-            state.isResolving = false
-            state.didFinish = false
-            let item = playerItem(track)
-            state.currentItem = item
-            state.isPlaying = true
-            return .merge(
-                .run { _ in
-                    await playerClient.play(item, startingAt: cue ?? 0)
-                },
-                loadLyrics(for: track, kind: state.lyricKind)
-            )
-        }
+        // 首次播放也先给两个播放器显示目标标题和封面，取到地址后才交给引擎。
+        state.currentItem = playerItem(track)
         state.isResolving = true
+        state.isBuffering = false
         return .run { [sutraId = track.sutraId, itemId = track.id] send in
             // Pausing in a sibling effect could land after play() and silence the new track.
             await playerClient.pause()
             do {
                 let audio = try await trackResolver.resolve(sutraId, itemId)
-                await send(.trackResolved(index: index, audio: audio))
-            } catch is CancellationError {
-                // Superseded by another resolve; the replacement path owns isResolving.
+                try Task.checkCancellation()
+                await send(.trackResolved(itemId: itemId, audio: audio))
+            } catch where Task.isCancelled {
+                // 已暂停、关闭或切换曲目，新请求负责更新加载状态。
             } catch let error as TrackResolveError {
                 if error == .accessDenied {
                     await send(.playbackDenied(revertTo: revertTo))
@@ -862,26 +910,62 @@ public struct PlayerFeature {
         }
     }
 
+    private func applyLyricSkip(state: inout State) -> Effect<Action>? {
+        let decision = state.lyricWindow.resolve(
+            positionSeconds: state.currentTime,
+            durationSeconds: state.duration,
+            enabled: state.skipLyricEdge
+        )
+        switch decision {
+        case .none:
+            return nil
+        case let .seek(target):
+            guard !state.manualPositionOverride else { return nil }
+            state.currentTime = target
+            return .run { _ in await playerClient.seek(target) }
+        case .next:
+            guard let itemId = state.currentItem?.id ?? state.queue[safe: state.index]?.id,
+                  state.outroTriggeredForItemId != itemId else { return nil }
+            state.outroTriggeredForItemId = itemId
+            return .merge(
+                .run { _ in _ = await library.reportStudyCompleted([itemId]) },
+                nowPlayingUpdate(state),
+                .send(.trackDidFinish)
+            )
+        }
+    }
+
     private func loadLyrics(for track: QueueTrack, kind: LyricKind) -> Effect<Action> {
         let kinds: [LyricKind] = kind == .original ? [.original, .explanation] : [.explanation, .original]
         let resolver = trackResolver
         return .run { send in
-            let lines = await Self.lyricLines(for: track, kinds: kinds, resolver: resolver)
+            let (lines, window) = await Self.lyricContent(for: track, kinds: kinds, resolver: resolver)
             await send(.lyricsLoaded(lines))
+            await send(.lyricWindowLoaded(window))
         }
     }
 
     /// Order: lyric files saved with the download, then the track's own URLs, then (for
     /// downloaded episodes whose saved/known URLs are missing or expired) freshly resolved URLs.
     /// Anything fetched for a downloaded episode is saved so it works offline next time.
-    private static func lyricLines(for track: QueueTrack, kinds: [LyricKind], resolver: TrackResolver) async -> [LyricLine] {
+    private static func lyricContent(
+        for track: QueueTrack,
+        kinds: [LyricKind],
+        resolver: TrackResolver
+    ) async -> ([LyricLine], LyricPlaybackWindow) {
         let isDownloaded = resolver.localFile(track.id) != nil
+
+        func parse(_ raw: String, kind: LyricKind) -> ([LyricLine], LyricPlaybackWindow) {
+            let lines = LyricParser.lines(from: raw)
+            let window = kind == .explanation ? LyricPlaybackWindow.parseLrc(raw) : .none
+            return (lines, window)
+        }
 
         for kind in kinds {
             if let file = resolver.localLyric(track.id, kind),
                let data = try? Data(contentsOf: file) {
-                let lines = LyricParser.lines(from: LyricFetcher.decode(data))
-                if !lines.isEmpty { return lines }
+                let result = parse(LyricFetcher.decode(data), kind: kind)
+                if !result.0.isEmpty { return result }
             }
         }
 
@@ -889,23 +973,23 @@ public struct PlayerFeature {
             kind == .original ? original : explanation
         }
 
-        func fetch(original: URL?, explanation: URL?) async -> [LyricLine] {
+        func fetch(original: URL?, explanation: URL?) async -> ([LyricLine], LyricPlaybackWindow) {
             for kind in kinds {
                 guard let url = remote(kind, original, explanation),
                       let data = await LyricFetcher.data(from: url) else { continue }
-                let lines = LyricParser.lines(from: LyricFetcher.decode(data))
-                guard !lines.isEmpty else { continue }
+                let result = parse(LyricFetcher.decode(data), kind: kind)
+                guard !result.0.isEmpty else { continue }
                 if isDownloaded { resolver.saveLyric(track.id, kind, data) }
-                return lines
+                return result
             }
-            return []
+            return ([], .none)
         }
 
         let known = await fetch(original: track.originalLyricURL, explanation: track.explanationLyricURL)
-        if !known.isEmpty || !isDownloaded { return known }
+        if !known.0.isEmpty || !isDownloaded { return known }
 
         guard !track.sutraId.isEmpty,
-              let resolved = try? await resolver.resolve(track.sutraId, track.id) else { return [] }
+              let resolved = try? await resolver.resolve(track.sutraId, track.id) else { return ([], .none) }
         return await fetch(original: resolved.originalLyricURL, explanation: resolved.explanationLyricURL)
     }
 

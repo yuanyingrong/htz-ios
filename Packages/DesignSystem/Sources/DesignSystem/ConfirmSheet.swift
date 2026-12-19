@@ -21,14 +21,14 @@ private struct HTZConfirmSheetContent: View {
     var body: some View {
         VStack(spacing: 0) {
             Text(title)
-                .font(.system(size: 18, weight: .bold))
+                .htzFont(18, weight: .bold)
                 .foregroundColor(HTZColor.title)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 20)
                 .padding(.top, 28)
 
             Text(message)
-                .font(.system(size: 14))
+                .htzFont(14)
                 .foregroundColor(HTZColor.hint)
                 .lineSpacing(4)
                 .multilineTextAlignment(.center)
@@ -39,18 +39,18 @@ private struct HTZConfirmSheetContent: View {
             HStack(spacing: 12) {
                 Button(action: onConfirm) {
                     Text(confirmTitle)
-                        .font(.system(size: 15))
+                        .htzFont(15)
                         .foregroundColor(.white)
                         .frame(maxWidth: .infinity)
-                        .frame(height: 44)
+                        .frame(minHeight: 44)
                         .background(HTZColor.cta, in: Capsule())
                 }
                 Button(action: onCancel) {
                     Text("取消")
-                        .font(.system(size: 15))
+                        .htzFont(15)
                         .foregroundColor(HTZColor.title)
                         .frame(maxWidth: .infinity)
-                        .frame(height: 44)
+                        .frame(minHeight: 44)
                         .background(Color(hex: 0xF0F0F0), in: Capsule())
                 }
             }

@@ -58,8 +58,9 @@ public class AuthManager {
         self.unionid = nil
         self.appleUserId = nil
         WeChatProfileCache.clear()
-        // The on-device history belongs to the account that just signed out.
+        // The on-device history / favorites belong to the account that just signed out.
         LocalHistory.shared.removeAll()
+        LocalFavorites.shared.removeAll()
         NotificationCenter.default.post(name: .htzLibraryShouldRefresh, object: nil)
     }
 

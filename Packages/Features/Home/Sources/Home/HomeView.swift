@@ -32,6 +32,10 @@ public struct HomeView: View {
                             if quickNotesEnabled {
                                 groupCard
                             }
+                            shanbenCircleCard
+                            if quickNotesEnabled {
+                                checkInCircleCard
+                            }
                             studyCard
                         }
                         .padding(.horizontal, 20)
@@ -105,50 +109,53 @@ public struct HomeView: View {
     }
 
     private var historyCard: some View {
-        HTZCard {
-            VStack(alignment: .leading, spacing: 4) {
-                HomeModuleHeader(
-                    title: "收听历史",
-                    icon: Image(systemName: "clock").htzFont(16).foregroundColor(HTZColor.secondary),
-                    actionTitle: "更多",
-                    actionColor: HTZColor.title
-                ) { store.send(.historyMoreTapped) }
-                ForEach(Array(store.recentHistories.enumerated()), id: \.element.id) { index, item in
-                    Button {
-                        store.send(.playHistory(item))
-                    } label: {
-                        HomeHistoryRow(
-                            title: item.title.isEmpty ? "未命名章节" : item.title,
-                            album: item.sutraName,
-                            cover: CoverLookup.url(store.historyCovers[item.sutraId], fallback: item.cover)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    if index < store.recentHistories.count - 1 {
-                        HTZDivider(leading: 56)
+        WithPerceptionTracking {
+            let items = store.recentHistories
+            let covers = store.historyCovers
+            let durations = store.historyDurations
+            HTZCard {
+                VStack(alignment: .leading, spacing: 4) {
+                    HomeModuleHeader(
+                        title: "收听历史",
+                        icon: Image(systemName: "clock").htzFont(16).foregroundColor(HTZColor.secondary),
+                        actionTitle: "更多",
+                        actionColor: HTZColor.title
+                    ) { store.send(.historyMoreTapped) }
+                    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                        Button {
+                            store.send(.playHistory(item))
+                        } label: {
+                            HomeHistoryRow(
+                                label: HomeHistoryLabel(item, duration: durations[item.itemId]),
+                                cover: CoverLookup.url(covers[item.sutraId], fallback: item.cover)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        if index < items.count - 1 { HTZDivider(leading: 56) }
                     }
                 }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 7)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 7)
         }
     }
 
     private var groupCard: some View {
         WithPerceptionTracking {
+            let card = groupCardBody
             Group {
                 if AuthManager.shared.unionid != nil {
                     NavigationLink {
                         TenYearsGroupPage()
                     } label: {
-                        groupCardBody
+                        card
                     }
                     .buttonStyle(.plain)
                 } else {
                     Button {
                         store.send(.groupTapped)
                     } label: {
-                        groupCardBody
+                        card
                     }
                     .buttonStyle(.plain)
                 }
@@ -157,7 +164,9 @@ public struct HomeView: View {
     }
 
     private var groupCardBody: some View {
-        HTZCard {
+        let groups = store.groups
+        let ready = store.groupsReady
+        return HTZCard {
             VStack(alignment: .leading, spacing: 4) {
                 HomeModuleHeader(
                     title: "我的团队",
@@ -166,7 +175,7 @@ public struct HomeView: View {
                     actionColor: HTZColor.statsAccent,
                     actionSize: 13
                 )
-                if store.groupsReady, store.groups.isEmpty {
+                if ready, groups.isEmpty {
                     Text("还没有加入团队，点击去查看")
                         .htzFont(13)
                         .foregroundColor(HTZColor.hint)
@@ -174,7 +183,7 @@ public struct HomeView: View {
                         .padding(.top, 6)
                         .padding(.bottom, 4)
                 } else {
-                    ForEach(Array(store.groups.enumerated()), id: \.element.id) { index, group in
+                    ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
                         HStack(spacing: 8) {
                             Text(group.displayName)
                                 .htzFont(14)
@@ -191,7 +200,142 @@ public struct HomeView: View {
                                 .foregroundColor(HTZColor.statsAccent)
                         }
                         .padding(.vertical, 8)
-                        if index < store.groups.count - 1 {
+                        if index < groups.count - 1 {
+                            HTZDivider(leading: 0)
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+        }
+    }
+
+    private var shanbenCircleCard: some View {
+        WithPerceptionTracking {
+            circlePreviewCard(
+                title: "最新善本圈",
+                icon: Image(systemName: "leaf.fill").htzFont(15).foregroundColor(HTZColor.trial),
+                posts: store.shanbenCircle,
+                ready: store.shanbenCircleReady,
+                failed: store.shanbenCircleFailed,
+                emptyText: "还没有善本分享，去善本圈看看",
+                failedText: "暂时没拉到最新善本，下拉试试",
+                source: .shanben,
+                headerURL: WebPage.shanbenCircle,
+                rowURL: { _ in WebPage.shanbenCircle }
+            )
+        }
+    }
+
+    private var checkInCircleCard: some View {
+        WithPerceptionTracking {
+            let firstDate = store.checkInCircle.first?.date
+            circlePreviewCard(
+                title: "最新打卡圈",
+                icon: Image(systemName: "checkmark.seal.fill").htzFont(15).foregroundColor(HTZColor.statsAccent),
+                posts: store.checkInCircle,
+                ready: store.checkInCircleReady,
+                failed: store.checkInCircleFailed,
+                emptyText: "近几天还没有公开打卡，去打卡圈看看",
+                failedText: "暂时没拉到最新打卡，下拉试试",
+                source: .checkIn,
+                headerURL: WebPage.checkInCircle(date: firstDate),
+                rowURL: { post in WebPage.checkInCircle(date: post.date, reportId: post.id) }
+            )
+        }
+    }
+
+    private func circlePreviewCard<Icon: View>(
+        title: String,
+        icon: Icon,
+        posts: [CirclePreview],
+        ready: Bool,
+        failed: Bool,
+        emptyText: String,
+        failedText: String,
+        source: NoticeSource,
+        headerURL: URL,
+        rowURL: @escaping (CirclePreview) -> URL
+    ) -> some View {
+        let loggedIn = AuthManager.shared.unionid != nil
+        return HTZCard {
+            VStack(alignment: .leading, spacing: 4) {
+                if loggedIn {
+                    NavigationLink {
+                        TenYearsGroupPage(interactionURL: headerURL, source: source)
+                    } label: {
+                        HomeModuleHeader(
+                            title: title,
+                            icon: icon,
+                            actionTitle: "去看看",
+                            actionColor: HTZColor.statsAccent,
+                            actionSize: 13
+                        )
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    Button { store.send(.groupTapped) } label: {
+                        HomeModuleHeader(
+                            title: title,
+                            icon: icon,
+                            actionTitle: "去看看",
+                            actionColor: HTZColor.statsAccent,
+                            actionSize: 13
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                if posts.isEmpty {
+                    if ready || failed {
+                        Text(failed ? failedText : emptyText)
+                            .htzFont(13)
+                            .foregroundColor(HTZColor.hint)
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 6)
+                            .padding(.bottom, 4)
+                    }
+                } else {
+                    ForEach(Array(posts.enumerated()), id: \.element.id) { index, post in
+                        let row = VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 8) {
+                                Text(post.name)
+                                    .htzFont(14, weight: .medium)
+                                    .foregroundColor(HTZColor.title)
+                                    .lineLimit(1)
+                                Spacer(minLength: 8)
+                                if !post.timeLabel.isEmpty {
+                                    Text(post.timeLabel)
+                                        .htzFont(11)
+                                        .foregroundColor(HTZColor.hint)
+                                }
+                            }
+                            Text(post.content)
+                                .htzFont(13)
+                                .foregroundColor(HTZColor.secondary)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
+                        }
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+
+                        if loggedIn {
+                            NavigationLink {
+                                TenYearsGroupPage(interactionURL: rowURL(post), source: source)
+                            } label: {
+                                row
+                            }
+                            .buttonStyle(.plain)
+                        } else {
+                            Button { store.send(.groupTapped) } label: {
+                                row
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        if index < posts.count - 1 {
                             HTZDivider(leading: 0)
                         }
                     }
@@ -206,6 +350,7 @@ public struct HomeView: View {
         // ScrollView's escaping content closure loses the outer tracking scope; re-wrap
         // so accesses to `store.study` stay observable.
         WithPerceptionTracking {
+            let study = store.study
             HTZCard {
                 VStack(alignment: .leading, spacing: 12) {
                     HomeModuleHeader(
@@ -213,26 +358,26 @@ public struct HomeView: View {
                         icon: Image(systemName: "chart.bar.xaxis").htzFont(16).foregroundColor(HTZColor.secondary)
                     )
                     HStack {
-                        let parts = store.study.totalParts
+                        let parts = study.totalParts
                         StatNumber(value: parts.0, unit: parts.1, caption: "累计学习时长", tint: HTZColor.statsAccent)
                         Rectangle().fill(HTZColor.divider).frame(width: 1, height: 36)
-                        StatNumber(value: "\(store.study.completedLessons)", unit: "课", caption: "累计完成课程", tint: HTZColor.statsAccent)
+                        StatNumber(value: "\(study.completedLessons)", unit: "课", caption: "累计完成课程", tint: HTZColor.statsAccent)
                     }
                     HTZDivider(leading: 0)
                     HStack {
-                        period("今日", store.study.todayText)
-                        period("本周", store.study.weekText)
-                        period("本月", store.study.monthText)
+                        period("今日", study.todayText)
+                        period("本周", study.weekText)
+                        period("本月", study.monthText)
                     }
                     Text("近七日学习时长")
                         .htzFont(12)
                         .foregroundColor(HTZColor.hint)
                     HStack(alignment: .bottom) {
-                        let peak = max(store.study.bars.map(\.milliseconds).max() ?? 0, 3_600_000)
-                        ForEach(Array(store.study.bars.enumerated()), id: \.element.id) { index, bar in
+                        let peak = max(study.bars.map(\.milliseconds).max() ?? 0, 3_600_000)
+                        ForEach(Array(study.bars.enumerated()), id: \.element.id) { index, bar in
                             VStack(spacing: 6) {
                                 RoundedRectangle(cornerRadius: 3)
-                                    .fill(index == store.study.bars.count - 1 ? HTZColor.statsAccent : HTZColor.statsTrack)
+                                    .fill(index == study.bars.count - 1 ? HTZColor.statsAccent : HTZColor.statsTrack)
                                     .frame(width: 14, height: barHeight(bar.milliseconds, peak: peak))
                                 Text(bar.label)
                                     .htzFont(12)
@@ -262,6 +407,8 @@ public struct HomeView: View {
             Text(value)
                 .htzFont(14, weight: .bold)
                 .foregroundColor(HTZColor.title)
+                .lineLimit(1)
+                .minimumScaleFactor(0.65)
         }
         .frame(maxWidth: .infinity)
     }
@@ -338,7 +485,7 @@ private struct HomeModuleHeader<Icon: View>: View {
 
     private func trailing(_ text: String) -> some View {
         HStack(spacing: 4) {
-            Text(text).font(.system(size: actionSize))
+            Text(text).htzFont(actionSize)
             Image(systemName: "chevron.right").htzFont(10, weight: .semibold)
         }
         .foregroundColor(actionColor)
@@ -411,9 +558,35 @@ private struct RecommendationBanner: View {
     }
 }
 
-private struct HomeHistoryRow: View {
+struct HomeHistoryLabel: Equatable {
     let title: String
-    let album: String
+    let episode: String
+    let progress: String
+
+    init(_ item: ListenHistoryItem, duration: Int?) {
+        title = item.sutraName.isEmpty ? (item.title.isEmpty ? "未命名章节" : item.title) : item.sutraName
+        let name = item.title == title ? "" : item.title
+        let seconds = item.lastPositionSeconds
+        let finished = seconds < 0 || (duration.map { $0 > 0 && seconds >= $0 } ?? false)
+        if finished {
+            episode = name.isEmpty ? "已听完" : "已听完：\(name)"
+            progress = ""
+        } else {
+            episode = name.isEmpty ? "" : "听到：\(name)"
+            if seconds <= 0 {
+                progress = ""
+            } else if let duration, duration > 0, Double(seconds) * 100 >= Double(duration) {
+                progress = "已播 \(Int(Double(seconds) * 100 / Double(duration)))%"
+            } else {
+                progress = "已播 \(MediaTime.clock(seconds))"
+            }
+        }
+    }
+}
+
+private struct HomeHistoryRow: View {
+    @Environment(\.htzFontScale) private var scale
+    let label: HomeHistoryLabel
     let cover: URL?
 
     var body: some View {
@@ -421,16 +594,32 @@ private struct HomeHistoryRow: View {
             HTZRemoteImage(cover, radius: 4)
                 .frame(width: 44, height: 44)
             VStack(alignment: .leading, spacing: 4) {
-                Text(title)
+                Text(label.title)
                     .htzFont(14, weight: .bold)
                     .foregroundColor(HTZColor.title)
                     .lineLimit(1)
-                Text(album)
+                if !label.episode.isEmpty || !label.progress.isEmpty {
+                    Group {
+                        if scale == .xlarge && !label.episode.isEmpty && !label.progress.isEmpty {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(label.episode).lineLimit(2)
+                                Text(label.progress).lineLimit(1)
+                            }
+                        } else {
+                            HStack(spacing: 4) {
+                                if !label.episode.isEmpty { Text(label.episode).lineLimit(2) }
+                                if !label.progress.isEmpty {
+                                    Text(label.episode.isEmpty ? label.progress : "· " + label.progress)
+                                        .lineLimit(1).layoutPriority(1)
+                                }
+                            }
+                        }
+                    }
                     .htzFont(12)
                     .foregroundColor(HTZColor.hint)
-                    .lineLimit(1)
+                }
             }
-            Spacer()
+            Spacer(minLength: 0)
             Image(systemName: "play.circle.fill")
                 .symbolRenderingMode(.palette)
                 .foregroundStyle(Color.white, Color(hex: 0x43C56A))

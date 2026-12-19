@@ -201,15 +201,15 @@ public struct WaitView: View {
                 GoalRing(fraction: progress.fraction, isDone: progress.isDone)
                 VStack(spacing: 0) {
                     Text("今日次数")
-                        .font(.system(size: 12))
+                        .htzFont(12)
                         .foregroundColor(HTZColor.hint)
                     Text("\(progress.today)")
-                        .font(.system(size: 56, weight: .light))
+                        .htzFont(56, weight: .light)
                         .foregroundColor(HTZColor.navTitle)
                         .monospacedDigit()
                         .contentTransition(.numericText())
                     Text("/ \(progress.goal)")
-                        .font(.system(size: 14))
+                        .htzFont(14)
                         .foregroundColor(HTZColor.hint)
                         .monospacedDigit()
                 }
@@ -220,16 +220,16 @@ public struct WaitView: View {
                 // 目标次数已经写在圆环里的「/ N」，这里只在达成时说一句。
                 if progress.isDone {
                     Label(WaitContent.goalDone, systemImage: "checkmark.circle.fill")
-                        .font(.system(size: 14, weight: .medium))
+                        .htzFont(14, weight: .medium)
                         .foregroundColor(HTZColor.statsAccent)
                 }
                 Text("总 \(store.stats.total) 次")
-                    .font(.system(size: 13))
+                    .htzFont(13)
                     .foregroundColor(HTZColor.hint)
                 // 总数未达标时仍显示到昨天；这里只说规则，不催、不倒数。
                 if !progress.isDone, store.carried > 0 {
                     Text("今天达标，总数会累计；不达标，总数会归零")
-                        .font(.system(size: 13))
+                        .htzFont(13)
                         .foregroundColor(HTZColor.secondary)
                 }
             }
@@ -248,7 +248,7 @@ public struct WaitView: View {
                 store.send(.plusTapped)
             } label: {
                 Text(WaitContent.plusTitle)
-                    .font(.system(size: 24, weight: .medium))
+                    .htzFont(24, weight: .medium)
                     .foregroundColor(.white)
                     .frame(width: 148, height: 148)
                     .background(Circle().fill(HTZColor.statsAccent))
@@ -258,7 +258,7 @@ public struct WaitView: View {
             .padding(.vertical, 8)
 
             Button("撤销最近一次") { store.send(.undoTapped) }
-                .font(.system(size: 13))
+                .htzFont(13)
                 .foregroundColor(HTZColor.hint)
                 .buttonStyle(.plain)
                 .opacity(store.canUndo ? 1 : 0)
@@ -270,21 +270,21 @@ public struct WaitView: View {
     private var noteCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("心得体会")
-                .font(.system(size: 16, weight: .semibold))
+                .htzFont(16, weight: .semibold)
                 .foregroundColor(HTZColor.navTitle)
             ZStack(alignment: .topLeading) {
                 TextEditor(text: Binding(
                     get: { store.note },
                     set: { store.send(.noteChanged($0)) }
                 ))
-                .font(.system(size: 15))
+                .htzFont(15)
                 .frame(minHeight: 96)
                 .scrollContentBackground(.hidden)
                 .padding(6)
                 .background(HTZColor.page, in: RoundedRectangle(cornerRadius: HTZRadius.sm, style: .continuous))
                 if store.note.isEmpty {
                     Text("今天宽两秒的体会")
-                        .font(.system(size: 15))
+                        .htzFont(15)
                         .foregroundColor(HTZColor.hint)
                         .padding(.horizontal, 13)
                         .padding(.vertical, 14)
@@ -345,15 +345,15 @@ struct WaitStepsList: View {
             ForEach(Array(WaitContent.steps(for: stage).enumerated()), id: \.offset) { index, step in
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Text("\(index + 1)")
-                        .font(.system(size: 18, weight: .medium))
+                        .htzFont(18, weight: .medium)
                         .foregroundColor(HTZColor.statsAccent)
                         .frame(width: 20, alignment: .leading)
                     Text(step.title)
-                        .font(.system(size: 16))
+                        .htzFont(16)
                         .foregroundColor(HTZColor.title)
                     if let note = step.note {
                         Text("（\(note)）")
-                            .font(.system(size: 13))
+                            .htzFont(13)
                             .foregroundColor(HTZColor.hint)
                     }
                 }
@@ -370,12 +370,12 @@ struct WaitStagePicker: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(isFirstTime ? "先选一个阶段" : "换个阶段")
-                .font(.system(size: 17, weight: .semibold))
+                .htzFont(17, weight: .semibold)
                 .foregroundColor(HTZColor.navTitle)
                 .padding(.horizontal, 20)
                 .padding(.top, 24)
             Text("按你现在练到的地方选，之后随时可以改。")
-                .font(.system(size: 13))
+                .htzFont(13)
                 .foregroundColor(HTZColor.hint)
                 .padding(.horizontal, 20)
                 .padding(.top, 4)
@@ -385,15 +385,15 @@ struct WaitStagePicker: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(stage.title)
-                                .font(.system(size: 16, weight: .medium))
+                                .htzFont(16, weight: .medium)
                                 .foregroundColor(HTZColor.title)
                             Text(WaitContent.tagline(stage))
-                                .font(.system(size: 13))
+                                .htzFont(13)
                                 .foregroundColor(HTZColor.hint)
                         }
                         Spacer()
                         Text(WaitContent.goalShort(stage))
-                            .font(.system(size: 12))
+                            .htzFont(12)
                             .foregroundColor(HTZColor.statsAccent)
                         if !isFirstTime, stage == current {
                             Image(systemName: "checkmark")
@@ -447,11 +447,11 @@ struct WaitPracticeView: View {
                             .accessibilityLabel("\(stage.title)四步骤示意图")
                     }
                     Text(WaitContent.tagline(stage))
-                        .font(.system(size: 15))
+                        .htzFont(15)
                         .foregroundColor(HTZColor.secondary)
                         .lineSpacing(5)
                     Text(WaitContent.goalText(stage))
-                        .font(.system(size: 14, weight: .medium))
+                        .htzFont(14, weight: .medium)
                         .foregroundColor(HTZColor.statsAccent)
                     WaitStepsList(stage: stage)
                         .padding(16)
@@ -538,7 +538,7 @@ public struct WaitHistoryView: View {
                 }
                 if store.entries.isEmpty {
                     Text("还没有记录")
-                        .font(.system(size: 14))
+                        .htzFont(14)
                         .foregroundColor(HTZColor.hint)
                         .frame(maxWidth: .infinity)
                         .padding(.top, 40)
@@ -555,7 +555,7 @@ public struct WaitHistoryView: View {
                         }
                     } header: {
                         Text("\(NoteCalendar.dayTitle(day.date)) · \(day.entries.count) 次")
-                            .font(.system(size: 13))
+                            .htzFont(13)
                             .foregroundColor(HTZColor.hint)
                     }
                 }
@@ -571,11 +571,11 @@ public struct WaitHistoryView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text(entry.stage.title)
-                    .font(.system(size: 15, weight: .medium))
+                    .htzFont(15, weight: .medium)
                     .foregroundColor(HTZColor.title)
                 Spacer()
                 Text(NoteCalendar.timeText(entry.occurredAt))
-                    .font(.system(size: 12))
+                    .htzFont(12)
                     .foregroundColor(HTZColor.hint)
                     .monospacedDigit()
             }

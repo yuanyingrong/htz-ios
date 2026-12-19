@@ -115,7 +115,7 @@ public struct ShanbenWebView: View {
                 }
             }) {
                 Button("提醒") { store.send(.reminderTapped) }
-                    .font(.system(size: 15))
+                    .htzFont(15)
                     .foregroundColor(HTZColor.title)
             }
             .onDisappear { store.send(.disappeared) }
@@ -128,10 +128,10 @@ public struct ShanbenWebView: View {
     private var reminderSheet: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("善本提醒")
-                .font(.system(size: 17, weight: .semibold))
+                .htzFont(17, weight: .semibold)
                 .foregroundColor(HTZColor.title)
             Text(NoteModule.deed.reminderBody)
-                .font(.system(size: 13))
+                .htzFont(13)
                 .foregroundColor(HTZColor.secondary)
             ReminderSettingsView(store: store.scope(state: \.reminder, action: \.reminder))
                 .clipShape(RoundedRectangle(cornerRadius: HTZRadius.md, style: .continuous))

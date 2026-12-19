@@ -51,6 +51,11 @@ public struct HTZWebPage: View {
     private let resetsSiteData: Bool
     private let includesPageChrome: Bool
     private let backBridge: HTZWebBackBridge?
+    /// 静态协议页等不认 `htz_font_scale` 的页面，用 WebView `pageZoom` 跟应用内字号。
+    /// 善本 / 十年持志等已自行读 localStorage 的不要开，否则会放大两次。
+    private let scalesWithAppFont: Bool
+    private let allowsExcelExport: Bool
+    @Environment(\.htzFontScale) private var fontScale
     @State private var progress: Double = 0
 
     /// `localStorage` is written before any page script runs; `resetsSiteData` wipes the site's
@@ -63,7 +68,9 @@ public struct HTZWebPage: View {
         localStorage: [String: String] = [:],
         resetsSiteData: Bool = false,
         includesPageChrome: Bool = true,
-        backBridge: HTZWebBackBridge? = nil
+        backBridge: HTZWebBackBridge? = nil,
+        scalesWithAppFont: Bool = false,
+        allowsExcelExport: Bool = false
     ) {
         self.title = title
         self.content = .url(url)
@@ -71,15 +78,19 @@ public struct HTZWebPage: View {
         self.resetsSiteData = resetsSiteData
         self.includesPageChrome = includesPageChrome
         self.backBridge = backBridge
+        self.scalesWithAppFont = scalesWithAppFont
+        self.allowsExcelExport = allowsExcelExport
     }
 
-    public init(title: String, content: HTZWebContent) {
+    public init(title: String, content: HTZWebContent, scalesWithAppFont: Bool = false) {
         self.title = title
         self.content = content
         self.localStorage = [:]
         self.resetsSiteData = false
         self.includesPageChrome = true
         self.backBridge = nil
+        self.scalesWithAppFont = scalesWithAppFont
+        self.allowsExcelExport = false
     }
 
     public var body: some View {
@@ -88,7 +99,9 @@ public struct HTZWebPage: View {
             localStorage: localStorage,
             resetsSiteData: resetsSiteData,
             progress: $progress,
-            backBridge: backBridge
+            backBridge: backBridge,
+            pageZoom: scalesWithAppFont ? fontScale.multiplier : 1,
+            allowsExcelExport: allowsExcelExport
         )
             .overlay(alignment: .top) {
                 if progress < 1 {
@@ -120,6 +133,8 @@ public struct HTZWebView: UIViewRepresentable {
     private let localStorage: [String: String]
     private let resetsSiteData: Bool
     private let backBridge: HTZWebBackBridge?
+    private let pageZoom: CGFloat
+    private let allowsExcelExport: Bool
     @Binding private var progress: Double
 
     public init(
@@ -127,13 +142,17 @@ public struct HTZWebView: UIViewRepresentable {
         localStorage: [String: String] = [:],
         resetsSiteData: Bool = false,
         progress: Binding<Double> = .constant(1),
-        backBridge: HTZWebBackBridge? = nil
+        backBridge: HTZWebBackBridge? = nil,
+        pageZoom: CGFloat = 1,
+        allowsExcelExport: Bool = false
     ) {
         self.content = content
         self.localStorage = localStorage
         self.resetsSiteData = resetsSiteData
         self._progress = progress
         self.backBridge = backBridge
+        self.pageZoom = pageZoom
+        self.allowsExcelExport = allowsExcelExport
     }
 
     public func makeUIView(context: Context) -> WKWebView {
@@ -148,10 +167,16 @@ public struct HTZWebView: UIViewRepresentable {
         }
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator
+        if allowsExcelExport, case let .url(entry) = content {
+            let export = HTZWebExcelExport(entryURL: entry)
+            context.coordinator.excelExport = export
+            export.install(in: webView)
+        }
         // 关掉长按链接的系统预览（Open Link / Copy Link），App 内 H5 导航不需要这个。
         webView.allowsLinkPreview = false
         // SPA 里前进后退靠 hash / history；打开后顶栏返回才能先退 H5 再关页。
         webView.allowsBackForwardNavigationGestures = true
+        webView.pageZoom = pageZoom
         context.coordinator.webView = webView
         context.coordinator.backBridge = backBridge
         backBridge?.webView = webView
@@ -178,12 +203,17 @@ public struct HTZWebView: UIViewRepresentable {
         context.coordinator.backBridge = backBridge
         context.coordinator.localStorage = localStorage
         backBridge?.webView = uiView
+        if uiView.pageZoom != pageZoom {
+            uiView.pageZoom = pageZoom
+        }
         if let loaded = context.coordinator.loaded, loaded != content {
             context.coordinator.load(content, in: uiView)
         }
     }
 
     public static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
+        coordinator.excelExport?.uninstall()
+        coordinator.excelExport = nil
         uiView.configuration.userContentController.removeScriptMessageHandler(forName: HTZWebMediaPicker.messageName)
         coordinator.backBridge?.webView = nil
         coordinator.webView = nil
@@ -218,6 +248,7 @@ public struct HTZWebView: UIViewRepresentable {
         var localStorage: [String: String] = [:]
         weak var webView: WKWebView?
         var mediaSession: HTZWebMediaPicker.Session?
+        var excelExport: HTZWebExcelExport?
 
         init(progress: Binding<Double>, backBridge: HTZWebBackBridge?) {
             self.progress = progress

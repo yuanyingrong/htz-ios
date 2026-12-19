@@ -24,15 +24,15 @@ struct StatsCard: View {
         VStack(spacing: 4) {
             HStack(alignment: .firstTextBaseline, spacing: 2) {
                 Text("\(value)")
-                    .font(.system(size: 30, weight: .medium))
+                    .htzFont(30, weight: .medium)
                     .foregroundColor(HTZColor.navTitle)
                     .monospacedDigit()
                 Text(unit)
-                    .font(.system(size: 13))
+                    .htzFont(13)
                     .foregroundColor(HTZColor.hint)
             }
             Text(title)
-                .font(.system(size: 13))
+                .htzFont(13)
                 .foregroundColor(HTZColor.hint)
         }
         .frame(maxWidth: .infinity)
@@ -51,11 +51,11 @@ struct FieldTitle: View {
     var body: some View {
         HStack(spacing: 6) {
             Text(title)
-                .font(.system(size: 15, weight: .medium))
+                .htzFont(15, weight: .medium)
                 .foregroundColor(HTZColor.title)
             if let range {
                 Text(range)
-                    .font(.system(size: 12))
+                    .htzFont(12)
                     .foregroundColor(HTZColor.hint)
             }
         }
@@ -87,10 +87,10 @@ struct OptionPills: View {
                 } label: {
                     VStack(spacing: 2) {
                         Text(option.title)
-                            .font(.system(size: columns > 6 ? 14 : 15, weight: isSelected ? .semibold : .regular))
+                            .htzFont(columns > 6 ? 14 : 15, weight: isSelected ? .semibold : .regular)
                         if let subtitle = option.subtitle {
                             Text(subtitle)
-                                .font(.system(size: 12))
+                                .htzFont(12)
                         }
                     }
                     .foregroundColor(isSelected ? .white : HTZColor.title)
@@ -118,7 +118,7 @@ struct BackfillRow: View {
     var body: some View {
         HStack {
             Text("时间")
-                .font(.system(size: 15, weight: .medium))
+                .htzFont(15, weight: .medium)
                 .foregroundColor(HTZColor.title)
             Spacer()
             if date != nil {
@@ -132,7 +132,7 @@ struct BackfillRow: View {
             }
             if date == nil || allowsReset {
                 Button(date == nil ? "补记其他时间" : "改回现在", action: onToggle)
-                    .font(.system(size: 13))
+                    .htzFont(13)
                     .foregroundColor(HTZColor.statsAccent)
                     .buttonStyle(.plain)
             }

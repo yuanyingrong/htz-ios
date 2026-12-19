@@ -138,13 +138,13 @@ struct UserInfoView: View {
                 VStack(spacing: 0) {
                     HStack {
                         Text("头像")
-                            .font(.system(size: 15))
+                            .htzFont(15)
                             .foregroundColor(HTZColor.title)
                         Spacer()
                         Avatar(url: store.profile.avatar, size: 56)
                     }
                     .padding(.horizontal, 16)
-                    .frame(height: 76)
+                    .frame(minHeight: 76)
                     .background(HTZColor.card)
                     HTZDivider()
                     row("昵称", store.profile.nickname) { store.send(.edit(.nickname)) }
@@ -239,7 +239,7 @@ private struct RegionPicker: View {
             HStack {
                 Button("取消") { dismiss() }
                 Spacer()
-                Text("选择地区").font(.system(size: 16, weight: .medium))
+                Text("选择地区").htzFont(16, weight: .medium)
                 Spacer()
                 Button("确定") {
                     onConfirm(province, city)

@@ -167,23 +167,42 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
 
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
-        willPresent notification: UNNotification
-    ) async -> UNNotificationPresentationOptions {
-        // Read-only dictionary of plain values; it is only handed to the main actor once.
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
         nonisolated(unsafe) let userInfo = notification.request.content.userInfo
-        await MainActor.run { QuickNotesApp.handleForegroundNotification(userInfo: userInfo) }
-        // One alarm just went off, so there is room for another: top the schedule up.
-        await QuickNotesApp.rescheduleAlarms()
-        return []
+        let identifier = notification.request.identifier
+        Task { @MainActor in
+            if InteractionAlerts.isInteraction(identifier) {
+                let options: UNNotificationPresentationOptions =
+                    (userInfo["account"] as? String) == NoticeAccount.current?.key ? [.banner, .list] : []
+                completionHandler(options)
+                return
+            }
+            QuickNotesApp.handleForegroundNotification(userInfo: userInfo)
+            completionHandler([])
+            // One alarm just went off, so there is room for another: top the schedule up.
+            await QuickNotesApp.rescheduleAlarms()
+        }
     }
 
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
-        didReceive response: UNNotificationResponse
-    ) async {
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
         nonisolated(unsafe) let userInfo = response.notification.request.content.userInfo
-        await MainActor.run { QuickNotesApp.handleNotificationTap(userInfo: userInfo) }
-        await QuickNotesApp.rescheduleAlarms()
+        let identifier = response.notification.request.identifier
+        Task { @MainActor in
+            if InteractionAlerts.isInteraction(identifier) {
+                InteractionAlerts.shared.receive(userInfo)
+                completionHandler()
+                return
+            }
+            QuickNotesApp.handleNotificationTap(userInfo: userInfo)
+            completionHandler()
+            await QuickNotesApp.rescheduleAlarms()
+        }
     }
 
     func application(

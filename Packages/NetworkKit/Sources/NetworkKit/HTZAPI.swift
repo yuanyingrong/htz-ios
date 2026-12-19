@@ -31,6 +31,10 @@ public enum HTZAPI {
     case ensureCheckInUser(parameters: [String: String])
     case deleteAccount
     case cancelDeleteAccount
+    case deviceSessions(token: String)
+    case deleteDeviceSession(id: String, token: String)
+    case deleteOtherDeviceSessions(token: String)
+    case logoutCurrentDevice(token: String)
     case addUserInfo(parameters: [String: Any])
     case sutraCoverURL(sutraId: String, expireSeconds: Int?)
     case sutraItemFileURL(sutraId: String, sutraItemId: String, expireSeconds: Int?)
@@ -47,8 +51,10 @@ public enum HTZAPI {
     case favorites
     case deleteFavorite(id: String)
     case deleteAllFavorites
-    case notifications(pageIndex: Int, pageSize: Int)
-    case markNotificationsRead(ids: [String])
+    case notifications(pageIndex: Int, pageSize: Int, token: String? = nil)
+    case markNotificationsRead(ids: [String], token: String? = nil)
+    case checkInNotifications(user: String, page: Int, size: Int)
+    case readCheckInNotifications(user: String, ids: [String]?)
     case userInfo(unionid: String)
     case userInfoByPhone(telephone: String)
     case updateUserInfo(parameters: [String: Any])
@@ -70,12 +76,14 @@ public enum HTZAPI {
     case checkInTemplate(id: String)
     case checkInDefaultTemplate
     case checkInReportByDate(userId: String, date: String)
+    case checkInReportsByDate(date: String)
     case saveCheckInReport(fields: [String: String])
     /// 首页「我的团队」：当前用户相关团队某日打卡完成概况（十年持志 8081）。
     case groupsDailyStatus(unionId: String, date: String)
     /// 善本（sutra 主服务）：全部 POST + JSON，路径形如 `get/shanben/stats`。App 只读统计，见 `ShanbenService`；
     /// 记录、行事历、善本圈都在 H5 里。
     case shanben(path: String, parameters: [String: Any])
+    case shanbenNotice(path: String, parameters: [String: Any], token: String)
 }
 
 public enum APIHost {
@@ -168,6 +176,25 @@ public enum WebPage {
         h5Override(path: "#/shanben/calendar")
             ?? URL(string: "https://app.htzchina.org/shanben/#/shanben/calendar")!
     }
+    /// 善本圈 H5。
+    public static var shanbenCircle: URL {
+        h5Override(path: "#/shanben/circle")
+            ?? URL(string: "https://app.htzchina.org/shanben/#/shanben/circle")!
+    }
+    /// 打卡圈 H5（可带 date / reportId 定位）。
+    public static func checkInCircle(date: String? = nil, reportId: String? = nil) -> URL {
+        let base = h5Override(path: "#/checkinCircle")
+            ?? URL(string: "http://app.htzchina.org/shanben/#/checkinCircle")!
+        var items: [URLQueryItem] = []
+        if let date, !date.isEmpty { items.append(.init(name: "date", value: date)) }
+        if let reportId, !reportId.isEmpty { items.append(.init(name: "reportId", value: reportId)) }
+        guard !items.isEmpty, var comps = URLComponents(url: base, resolvingAgainstBaseURL: false) else { return base }
+        var query = URLComponents()
+        query.queryItems = items
+        let encoded = query.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B") ?? ""
+        comps.percentEncodedFragment = "/checkinCircle?" + encoded
+        return comps.url ?? base
+    }
 
     private static func h5Override(path: String) -> URL? {
         #if DEBUG
@@ -190,8 +217,8 @@ extension HTZAPI: TargetType {
              .markNotificationsRead, .feedbackAdd, .feedbackUpload, .studyDuration, .studyCompleted,
              .reportUsage, .reportStudyCompleted:
             return APIHost.personal
-        case .checkInUser, .checkInMonth, .checkInAll, .checkInTemplate, .checkInDefaultTemplate,
-             .checkInReportByDate, .saveCheckInReport, .ensureCheckInUser, .groupsDailyStatus:
+        case .checkInNotifications, .readCheckInNotifications, .checkInUser, .checkInMonth, .checkInAll, .checkInTemplate, .checkInDefaultTemplate,
+             .checkInReportByDate, .checkInReportsByDate, .saveCheckInReport, .ensureCheckInUser, .groupsDailyStatus:
             return APIHost.checkIn
         default:
             return APIHost.main
@@ -213,6 +240,10 @@ extension HTZAPI: TargetType {
         case .ensureCheckInUser: return "save"
         case .deleteAccount: return "post/user/delete"
         case .cancelDeleteAccount: return "post/user/delete/cancel"
+        case .deviceSessions: return "get/user/sessions"
+        case .deleteDeviceSession: return "post/user/session/delete"
+        case .deleteOtherDeviceSessions: return "post/user/session/delete-others"
+        case .logoutCurrentDevice: return "post/logout"
         case .addUserInfo: return "userinfo/add"
         case .sutraCoverURL: return "get/sutra/cover_url"
         case .sutraItemFileURL: return "get/sutra/item/file_url"
@@ -227,6 +258,8 @@ extension HTZAPI: TargetType {
         case .favorites: return "get/favorites"
         case .deleteFavorite: return "delete/favorite"
         case .deleteAllFavorites: return "delete/favorites/all"
+        case .checkInNotifications: return "getCheckinNotifications"
+        case .readCheckInNotifications: return "markCheckinNotificationsRead"
         case .notifications: return "get/notifications"
         case .markNotificationsRead: return "put/user/notifications"
         case .userInfo: return "userinfo/get"
@@ -249,17 +282,18 @@ extension HTZAPI: TargetType {
         case .checkInTemplate: return "getReportTemplateById"
         case .checkInDefaultTemplate: return "getAllDefaultTemplate2"
         case .checkInReportByDate: return "getReportInfoByUserIdAndDate"
+        case .checkInReportsByDate: return "getReportInfoByDate"
         case .saveCheckInReport: return "saveReportInfo"
         case .groupsDailyStatus: return "getMyGroupsDailyStatus"
-        case let .shanben(path, _): return path
+        case let .shanben(path, _), let .shanbenNotice(path, _, _): return path
         }
     }
 
     public var method: Moya.Method {
         switch self {
-        case .userInfo, .userInfoByPhone, .sendSms, .secureKey, .bindTelephone,
+        case .checkInNotifications, .userInfo, .userInfoByPhone, .sendSms, .secureKey, .bindTelephone,
              .studyDuration, .studyCompleted, .checkInUser, .checkInMonth, .checkInAll,
-             .checkInTemplate, .checkInDefaultTemplate, .checkInReportByDate, .groupsDailyStatus:
+             .checkInTemplate, .checkInDefaultTemplate, .checkInReportByDate, .checkInReportsByDate, .groupsDailyStatus:
             return .get
         case .playedCountInc:
             return .put
@@ -291,7 +325,9 @@ extension HTZAPI: TargetType {
             return json(LoginDeviceInfo.merge(into: parameters))
         case let .updateUserInfo(parameters), let .feedbackAdd(parameters), let .addUserInfo(parameters):
             return json(parameters)
-        case .deleteAccount, .cancelDeleteAccount:
+        case let .deleteDeviceSession(id, _):
+            return json(["session_id": id])
+        case .deleteAccount, .cancelDeleteAccount, .deviceSessions, .deleteOtherDeviceSessions, .logoutCurrentDevice:
             return .requestPlain
         case let .sutraCoverURL(sutraId, expireSeconds):
             var params: [String: Any] = ["sutra_id": sutraId]
@@ -310,8 +346,9 @@ extension HTZAPI: TargetType {
             }
             return json(params)
         case let .postListenHistory(itemId, position):
-            return json(["sutra_item_id": itemId, "last_position": position])
-        case let .listenHistories(pageIndex, pageSize), let .notifications(pageIndex, pageSize):
+            // `position` is seconds on the device; the server stores milliseconds like Android does.
+            return json(["sutra_item_id": itemId, "last_position": position * 1000])
+        case let .listenHistories(pageIndex, pageSize), let .notifications(pageIndex, pageSize, _):
             return json(["page_index": pageIndex, "page_size": pageSize])
         case let .deleteListenHistory(id), let .deleteFavorite(id):
             return json(["id": id])
@@ -321,7 +358,13 @@ extension HTZAPI: TargetType {
             return .requestPlain
         case let .addFavorite(itemId):
             return json(["sutra_item_id": itemId])
-        case let .markNotificationsRead(ids):
+        case let .checkInNotifications(user, page, size):
+            return query(["userId": user, "page": page, "pageSize": size])
+        case let .readCheckInNotifications(user, ids):
+            var body: [String: Any] = ["userId": user]
+            if let ids { body["ids"] = ids }
+            return json(body)
+        case let .markNotificationsRead(ids, _):
             // Personal server (8082) expects a raw JSON array body, same as Android
             // `PUT /put/user/notifications` — not `{"ids":[...]}`.
             let data = (try? JSONSerialization.data(withJSONObject: ids)) ?? Data("[]".utf8)
@@ -374,11 +417,13 @@ extension HTZAPI: TargetType {
             return .requestPlain
         case let .checkInReportByDate(userId, date):
             return query(["userId": userId, "date": date])
+        case let .checkInReportsByDate(date):
+            return query(["date": date])
         case let .saveCheckInReport(fields):
             return .requestParameters(parameters: fields, encoding: URLEncoding.httpBody)
         case let .groupsDailyStatus(unionId, date):
             return query(["unionId": unionId, "date": date])
-        case let .shanben(_, parameters):
+        case let .shanben(_, parameters), let .shanbenNotice(_, parameters, _):
             return json(parameters)
         }
     }
@@ -393,8 +438,17 @@ extension HTZAPI: TargetType {
         default:
             headers["Content-Type"] = "application/json"
         }
-        if let token = AuthManager.shared.token {
+        // 设备操作须使用确认时校验过的凭证，防止组装请求期间换号。
+        switch self {
+        case .checkInNotifications, .readCheckInNotifications:
+            break // 十年持志按 unionid 查询，不向 8081 发送主服务 token。
+        case let .notifications(_, _, token), let .markNotificationsRead(_, token):
+            headers["token"] = token ?? AuthManager.shared.token
+        case let .shanbenNotice(_, _, token), let .deviceSessions(token), let .deleteDeviceSession(_, token),
+             let .deleteOtherDeviceSessions(token), let .logoutCurrentDevice(token):
             headers["token"] = token
+        default:
+            headers["token"] = AuthManager.shared.token
         }
         return headers
     }

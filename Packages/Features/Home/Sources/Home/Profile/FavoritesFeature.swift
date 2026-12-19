@@ -37,6 +37,34 @@ public struct FavoritesFeature {
 
     public init() {}
 
+    private func reload() -> Effect<Action> {
+        .run { send in
+            do {
+                // Prefer the shelf already on device so trial gating does not wait on albums().
+                var albums = library.cachedAlbums()
+                if albums == nil {
+                    albums = try? await library.albums()
+                }
+                let items = try await library.favorites()
+                let filtered: [FavoriteItem]
+                if let albums {
+                    let gate = await LibraryVisibility.gate(albums: albums) { id in
+                        if let cached = library.cachedItems(id), !cached.isEmpty { return cached }
+                        return (try? await library.items(id)) ?? []
+                    }
+                    filtered = items.filter { gate.allowsEpisode(sutraId: $0.sutraId, itemId: $0.itemId) }
+                } else {
+                    filtered = items
+                }
+                // Persist the list the page actually shows (already trial-gated).
+                LocalFavorites.shared.replace(filtered)
+                await send(.loaded(filtered))
+            } catch {
+                await send(.failed)
+            }
+        }
+    }
+
     public var body: some ReducerOf<Self> {
         BindingReducer()
         Reduce { state, action in
@@ -45,34 +73,40 @@ public struct FavoritesFeature {
                 return .none
 
             case .onAppear:
-                state.isLoading = state.items.isEmpty
-                return .run { send in
-                    do {
-                        let albums = try? await library.albums()
-                        let items = try await library.favorites()
-                        let filtered: [FavoriteItem]
-                        if let albums {
-                            let gate = await LibraryVisibility.gate(albums: albums) { id in
-                                (try? await library.items(id)) ?? library.cachedItems(id) ?? []
-                            }
-                            filtered = items.filter { gate.allowsEpisode(sutraId: $0.sutraId, itemId: $0.itemId) }
-                        } else {
-                            filtered = items
-                        }
-                        await send(.loaded(filtered))
-                    } catch {
-                        await send(.failed)
-                    }
+                // Show the last list at once; the server list replaces it when it arrives.
+                if state.items.isEmpty {
+                    state.items = library.cachedFavorites()
                 }
+                let ids = Set(state.items.map(\.sutraId).filter { !$0.isEmpty })
+                var seeded: [String: String] = [:]
+                for id in ids {
+                    if let url = library.cachedCoverURL(id) { seeded[id] = url }
+                }
+                if !seeded.isEmpty {
+                    state.covers.merge(seeded) { _, new in new }
+                }
+                CoverLookup.prefetch(signed: state.covers, fallbacks: state.items.map(\.cover))
+                let missing = ids.subtracting(state.covers.keys)
+                state.isLoading = state.items.isEmpty
+                return .merge(
+                    reload(),
+                    missing.isEmpty
+                        ? .none
+                        : .run { send in
+                            await send(.coversLoaded(await CoverLookup.signed(for: missing, library: library)))
+                        }
+                )
 
             case let .loaded(items):
                 state.isLoading = false
                 state.items = items
                 CoverLookup.prefetch(signed: state.covers, fallbacks: items.map(\.cover))
                 let missing = Set(items.map(\.sutraId)).subtracting(state.covers.keys)
-                return .run { send in
-                    await send(.coversLoaded(await CoverLookup.signed(for: missing, library: library)))
-                }
+                return missing.isEmpty
+                    ? .none
+                    : .run { send in
+                        await send(.coversLoaded(await CoverLookup.signed(for: missing, library: library)))
+                    }
 
             case let .coversLoaded(covers):
                 state.covers.merge(covers) { _, new in new }

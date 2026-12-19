@@ -38,16 +38,16 @@ struct ObservationGuideView: View {
     private func section(_ title: String, items: [String]) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(title)
-                .font(.system(size: 16, weight: .semibold))
+                .htzFont(16, weight: .semibold)
                 .foregroundColor(HTZColor.navTitle)
             ForEach(Array(items.enumerated()), id: \.offset) { index, text in
                 HStack(alignment: .top, spacing: 10) {
                     Text("\(index + 1)")
-                        .font(.system(size: 14, weight: .medium))
+                        .htzFont(14, weight: .medium)
                         .foregroundColor(HTZColor.statsAccent)
                         .frame(width: 18, alignment: .leading)
                     Text(text)
-                        .font(.system(size: 15))
+                        .htzFont(15)
                         .foregroundColor(HTZColor.title)
                         .lineSpacing(5)
                         .fixedSize(horizontal: false, vertical: true)

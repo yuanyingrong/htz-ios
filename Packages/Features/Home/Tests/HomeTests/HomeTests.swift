@@ -6,6 +6,33 @@ import PlayerFeature
 @testable import Home
 
 final class HomeTests: XCTestCase {
+    func testRecentListenOnlyHighlightsThePlayingAlbum() {
+        var player = PlayerFeature.State()
+        let audio = URL(string: "https://example.com/audio.mp3")!
+        player.isPlaying = true
+        XCTAssertNil(player.playingAlbumID)
+        player.currentItem = .init(id: "1", url: audio, title: "第一集", artist: nil, imageUrl: nil, sutraId: "a")
+        player.isResolving = true
+        XCTAssertNil(player.playingAlbumID)
+        player.isResolving = false
+        player.isBuffering = true
+        XCTAssertNil(player.playingAlbumID)
+        player.isBuffering = false
+        XCTAssertEqual(player.playingAlbumID, "a")
+        player.currentItem = .init(id: "2", url: audio, title: "第二集", artist: nil, imageUrl: nil, sutraId: "a")
+        XCTAssertEqual(player.playingAlbumID, "a")
+        player.isPlaying = false
+        XCTAssertNil(player.playingAlbumID)
+        player.isPlaying = true
+        player.currentItem = .init(id: "3", url: audio, title: "第三集", artist: nil, imageUrl: nil, sutraId: "b")
+        XCTAssertEqual(player.playingAlbumID, "b")
+        player.didFinish = true
+        XCTAssertNil(player.playingAlbumID)
+        player.didFinish = false
+        player.error = "播放失败"
+        XCTAssertNil(player.playingAlbumID)
+    }
+
     func testPackageLoads() {
         XCTAssertNotNil(HomeFeature.State())
     }
@@ -17,6 +44,88 @@ final class HomeTests: XCTestCase {
             SutraItem(id: "b", title: "002.第二", lesson: 2)
         ]
         XCTAssertEqual(AlbumDetailFeature.sortedAscending(items).map(\.id), ["a", "b", "c"])
+    }
+
+    private func homeRecord(_ id: String, album: String, name: String, position: Int = 60) -> ListenHistoryItem {
+        ListenHistoryItem(id: "h-" + id, sutraItemId: id, sutraId: album, title: id, sutraName: name, cover: "", lastPosition: position)
+    }
+
+    func testHomeUsesThreeDistinctAlbumsWithoutChangingFullHistory() {
+        let items = [
+            homeRecord("最新", album: "a", name: "同名"),
+            homeRecord("上一集", album: "a", name: "同名"),
+            homeRecord("缺编号", album: "", name: "同名"),
+            homeRecord("第二张", album: "b", name: "同名"),
+            homeRecord("第三张", album: "c", name: "丙"),
+            homeRecord("第四张", album: "d", name: "丁")
+        ]
+        XCTAssertEqual(HomeFeature.recentAlbums(items, gate: nil).map(\.title), ["最新", "第二张", "第三张"])
+        XCTAssertEqual(items.aggregatedByLesson.count, 6)
+    }
+
+    func testHomeChoosesLatestPlayableLessonBeforeGrouping() {
+        let trial = Album(id: "a", name: "甲", imageUrl: nil, isPaid: true, isPurchased: false, hasTrial: true)
+        let gate = LibraryEpisodeGate(albums: [trial], trialItemIDs: ["试听"])
+        let items = [homeRecord("未购", album: "a", name: "甲"), homeRecord("试听", album: "a", name: "甲")]
+        XCTAssertEqual(HomeFeature.recentAlbums(items, gate: gate), [items[1]])
+    }
+
+    func testHomeHistoryShowsEpisodeAndProgressWithTimeFallback() {
+        let item = homeRecord("第十二集", album: "a", name: "黄庭禅入门", position: 120_000)
+        let label = HomeHistoryLabel(item, duration: 480)
+        XCTAssertEqual(label.title, "黄庭禅入门")
+        XCTAssertEqual(label.episode, "听到：第十二集")
+        XCTAssertEqual(label.progress, "已播 25%")
+        XCTAssertEqual(HomeHistoryLabel(item, duration: nil).progress, "已播 02:00")
+        XCTAssertEqual(HomeHistoryLabel(item, duration: 13_000).progress, "已播 02:00")
+        XCTAssertEqual(HomeHistoryLabel(item, duration: 120).episode, "已听完：第十二集")
+        let done = homeRecord("独集", album: "b", name: "独集", position: -1)
+        XCTAssertEqual(HomeHistoryLabel(done, duration: nil).episode, "已听完")
+        XCTAssertEqual(HomeHistoryLabel(done, duration: nil).progress, "")
+    }
+
+    @MainActor
+    func testHomeRefreshUsesCachedDurationAndResumesSelectedEpisode() async {
+        let item = homeRecord("b", album: "s", name: "专辑", position: 45)
+        let older = homeRecord("a", album: "s", name: "专辑")
+        let episodes = [SutraItem(id: "a", lesson: 1), SutraItem(id: "b", lesson: 2, duration: 180_000)]
+        let played = LockIsolated<(String, Double)?>(nil)
+        let store = TestStore(initialState: HomeFeature.State()) {
+            HomeFeature()
+        } withDependencies: {
+            $0.library.albums = { [Album(id: "s", name: "专辑", imageUrl: nil)] }
+            $0.library.histories = { [item, older] }
+            $0.library.coverURL = { _ in nil }
+            $0.library.cachedItems = { _ in episodes }
+            $0.library.items = { _ in episodes }
+            $0.playback.play = { tracks, index, _, position in
+                played.setValue((tracks[index].id, position))
+            }
+        }
+        await store.send(.historyChanged)
+        await store.receive(\.historiesLoaded) {
+            $0.recentHistories = [item]
+            $0.historyDurations = ["b": 180]
+        }
+        await store.send(.playHistory(item))
+        await store.finish()
+        XCTAssertEqual(played.value?.0, "b")
+        XCTAssertEqual(played.value?.1, 45)
+    }
+
+    func testHomeStudyPeriodsAcrossWeekAndMonthBoundaries() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+        let stats = HomeStats.study(
+            durations: ["2026-11-30": 3_600_000, "2026-12-01": 1_200_000,
+                        "2026-12-14": 600_000, "2026-12-15": 1_800_000],
+            completed: 18, now: date("2026-12-15", calendar: calendar), calendar: calendar
+        )
+        XCTAssertEqual(stats.todayText, "30分钟")
+        XCTAssertEqual(stats.weekText, "40分钟")
+        XCTAssertEqual(stats.monthText, "1小时0分钟")
+        XCTAssertEqual(stats.totalMilliseconds, 7_200_000)
+        XCTAssertEqual(stats.bars.map { $0.milliseconds }, [0, 0, 0, 0, 0, 600_000, 1_800_000])
     }
 
     func testStudyDurationBuckets() {

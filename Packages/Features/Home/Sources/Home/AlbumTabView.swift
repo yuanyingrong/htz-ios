@@ -2,6 +2,7 @@ import SwiftUI
 import ComposableArchitecture
 import DesignSystem
 import NetworkKit
+import PlayerFeature
 
 public struct AlbumTabView: View {
     @Perception.Bindable var store: StoreOf<AlbumsFeature>
@@ -43,7 +44,7 @@ public struct AlbumTabView: View {
                             } else if let error = store.errorMessage, store.albums.isEmpty {
                                 VStack(spacing: 12) {
                                     Text(error)
-                                        .font(.system(size: 14))
+                                        .htzFont(14)
                                         .foregroundColor(HTZColor.hint)
                                         .multilineTextAlignment(.center)
                                     Button("重试") { store.send(.refresh) }
@@ -55,10 +56,10 @@ public struct AlbumTabView: View {
                             } else if store.albums.isEmpty {
                                 VStack(spacing: 8) {
                                     Text("暂无可用专辑")
-                                        .font(.system(size: 15))
+                                        .htzFont(15)
                                         .foregroundColor(HTZColor.title)
                                     Text("免费与已购内容会显示在这里。若其他平台已购买，请绑定同一手机号后下拉刷新。")
-                                        .font(.system(size: 13))
+                                        .htzFont(13)
                                         .foregroundColor(HTZColor.hint)
                                         .multilineTextAlignment(.center)
                                 }
@@ -94,37 +95,80 @@ public struct AlbumTabView: View {
     }
 }
 
+extension PlayerFeature.State {
+    /// 取地址和缓冲期间 isPlaying 也可能为 true，此时还不能显示「播放中」。
+    var playingAlbumID: String? {
+        guard isPlaying, !isLoading, !didFinish, error == nil,
+              let id = currentItem?.sutraId, !id.isEmpty else { return nil }
+        return id
+    }
+}
+
 private struct RecentListenCard: View {
+    @Environment(\.playerStore) private var player
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let album: Album
     let itemTitle: String
     let onOpen: () -> Void
     let onResume: () -> Void
 
     var body: some View {
+        WithPerceptionTracking {
+            let playing = player.playingAlbumID == album.id
+            HStack(spacing: 8) {
+                Button(action: onOpen) {
+                    details(title: playing ? (player.currentItem?.title ?? itemTitle) : itemTitle)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.leading, 12)
+                        .padding(.vertical, 12)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    // 播放或加载同一专辑时直接打开播放器，不用历史进度覆盖当前播放位置。
+                    if playing || (player.isLoading && player.currentItem?.sutraId == album.id) {
+                        player.send(.openFullPlayer)
+                    } else {
+                        onResume()
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        if playing {
+                            HTZAnimatedBars(isAnimating: !reduceMotion, color: .white)
+                                .frame(width: 14, height: 14)
+                                .accessibilityHidden(true)
+                        }
+                        Text(playing ? "播放中" : "继续收听")
+                            .lineLimit(1)
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+                }
+                .buttonStyle(HTZPillButtonStyle())
+                .padding(.trailing, 12)
+            }
+            .background(HTZColor.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+    }
+
+    private func details(title: String) -> some View {
         HStack(spacing: 12) {
             HTZRemoteImage(album.imageUrl, radius: 6)
                 .frame(width: 56, height: 56)
             VStack(alignment: .leading, spacing: 4) {
                 Text("最近收听")
-                    .font(.system(size: 12))
+                    .htzFont(12)
                     .foregroundColor(HTZColor.hint)
                 Text(album.name)
-                    .font(.system(size: 15, weight: .semibold))
+                    .htzFont(15, weight: .semibold)
                     .foregroundColor(HTZColor.title)
                     .lineLimit(1)
-                Text(itemTitle)
-                    .font(.system(size: 12))
+                Text(title)
+                    .htzFont(12)
                     .foregroundColor(HTZColor.hint)
                     .lineLimit(1)
             }
-            Spacer(minLength: 8)
-            Button("继续收听", action: onResume)
-                .buttonStyle(HTZPillButtonStyle())
         }
-        .padding(12)
-        .background(HTZColor.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .contentShape(Rectangle())
-        .onTapGesture(perform: onOpen)
     }
 }
 
@@ -137,7 +181,7 @@ private struct AlbumGridCell: View {
                 .aspectRatio(1, contentMode: .fit)
                 .overlay(HTZRemoteImage(album.imageUrl, radius: 8))
             Text(album.name)
-                .font(.system(size: 13))
+                .htzFont(13)
                 .foregroundColor(HTZColor.title)
                 .lineLimit(2)
                 .frame(maxWidth: .infinity, alignment: .leading)

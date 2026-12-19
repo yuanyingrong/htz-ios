@@ -23,6 +23,8 @@ public struct LibraryClient: Sendable {
     public var incrementPlayedCount: @Sendable (_ itemId: String) async -> Void
 
     public var favorites: @Sendable () async throws -> [FavoriteItem]
+    /// Last favorites list on device (no network); empty when never fetched this account.
+    public var cachedFavorites: @Sendable () -> [FavoriteItem] = { [] }
     public var addFavorite: @Sendable (_ itemId: String) async throws -> Void
     public var deleteFavorite: @Sendable (_ serverId: String) async throws -> Void
     public var deleteAllFavorites: @Sendable () async throws -> Void
@@ -59,10 +61,17 @@ public struct LibraryClient: Sendable {
     public var checkInAllDates: @Sendable (_ userId: String) async -> [String]? = { _ in nil }
     /// 首页「我的团队」；`nil` = 请求失败，调用方保留上次结果。
     public var groupsDailyStatus: @Sendable (_ userId: String) async -> [GroupDailyStatus]? = { _ in nil }
+    /// 首页「最新善本圈」；`nil` = 请求失败。
+    public var shanbenCirclePreviews: @Sendable (_ force: Bool) async -> [CirclePreview]? = { _ in nil }
+    /// 首页「最新打卡圈」；`nil` = 请求失败。
+    public var checkInCirclePreviews: @Sendable (_ force: Bool) async -> [CirclePreview]? = { _ in nil }
     public var studyRecord: @Sendable (_ userId: String) async throws -> StudyRecord
     public var reportStudyDuration: @Sendable (_ durations: [String: Int]) async -> Bool = { _ in false }
     public var reportStudyCompleted: @Sendable (_ itemIds: [String]) async -> Bool = { _ in false }
     public var helpDocument: @Sendable () async throws -> String
+    public var deviceSessions: @Sendable () async throws -> DeviceSessionList
+    public var disconnectDevice: @Sendable (_ target: DeviceDisconnect, _ list: DeviceSessionList) async throws -> Int
+    public var logoutCurrentDevice: @Sendable () -> Void
 }
 
 extension LibraryClient: DependencyKey {
@@ -82,6 +91,7 @@ extension LibraryClient: DependencyKey {
         searchSimilar: { try await LibraryAPI.searchSimilar(key: $0, limit: $1, excludeItemIds: $2) },
         incrementPlayedCount: { await LibraryAPI.incrementPlayedCount(itemId: $0) },
         favorites: { try await LibraryAPI.favorites() },
+        cachedFavorites: { LibraryAPI.cachedFavorites() },
         addFavorite: { try await LibraryAPI.addFavorite(itemId: $0) },
         deleteFavorite: { try await LibraryAPI.deleteFavorite(serverId: $0) },
         deleteAllFavorites: { try await LibraryAPI.deleteAllFavorites() },
@@ -105,10 +115,15 @@ extension LibraryClient: DependencyKey {
         checkInDates: { await LibraryAPI.checkInDates(userId: $0, month: $1) },
         checkInAllDates: { await LibraryAPI.checkInAllDates(userId: $0) },
         groupsDailyStatus: { await LibraryAPI.groupsDailyStatus(userId: $0) },
+        shanbenCirclePreviews: { await LibraryAPI.shanbenCirclePreviews(force: $0) },
+        checkInCirclePreviews: { await LibraryAPI.checkInCirclePreviews(force: $0) },
         studyRecord: { try await LibraryAPI.studyRecord(userId: $0) },
         reportStudyDuration: { await LibraryAPI.reportStudyDuration($0) },
         reportStudyCompleted: { await LibraryAPI.reportStudyCompleted(itemIds: $0) },
-        helpDocument: { try await LibraryAPI.helpDocument() }
+        helpDocument: { try await LibraryAPI.helpDocument() },
+        deviceSessions: { try await LibraryAPI.deviceSessions() },
+        disconnectDevice: { try await LibraryAPI.disconnectDevice($0, in: $1) },
+        logoutCurrentDevice: { LibraryAPI.logoutCurrentDevice() }
     )
 
     public static let testValue = LibraryClient()

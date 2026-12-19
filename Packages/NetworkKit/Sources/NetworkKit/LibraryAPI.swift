@@ -215,17 +215,28 @@ public enum LibraryAPI {
             )
         }
         let missing = rows.filter { $0.title.isEmpty || $0.sutraName.isEmpty || $0.sutraId.isEmpty }
-        guard !missing.isEmpty else { return rows }
-        let directory = await ItemDirectory.shared.entries(for: missing.map { ($0.sutraItemId, $0.sutraId) })
-        return rows.map { row in
-            guard let entry = directory[row.sutraItemId] else { return row }
-            var row = row
-            if row.title.isEmpty { row.title = entry.title }
-            if row.sutraName.isEmpty { row.sutraName = entry.sutraName }
-            if row.sutraId.isEmpty { row.sutraId = entry.sutraId }
-            if row.cover.isEmpty { row.cover = entry.cover }
-            return row
+        let resolved: [FavoriteItem]
+        if missing.isEmpty {
+            resolved = rows
+        } else {
+            let directory = await ItemDirectory.shared.entries(for: missing.map { ($0.sutraItemId, $0.sutraId) })
+            resolved = rows.map { row in
+                guard let entry = directory[row.sutraItemId] else { return row }
+                var row = row
+                if row.title.isEmpty { row.title = entry.title }
+                if row.sutraName.isEmpty { row.sutraName = entry.sutraName }
+                if row.sutraId.isEmpty { row.sutraId = entry.sutraId }
+                if row.cover.isEmpty { row.cover = entry.cover }
+                return row
+            }
         }
+        LocalFavorites.shared.replace(resolved)
+        return resolved
+    }
+
+    /// Last favorites list stored on this device (no network).
+    public static func cachedFavorites() -> [FavoriteItem] {
+        LocalFavorites.shared.cached()
     }
 
     public static func addFavorite(itemId: String) async throws {
@@ -234,10 +245,12 @@ public enum LibraryAPI {
 
     public static func deleteFavorite(serverId: String) async throws {
         try ensureSuccess(await request(.deleteFavorite(id: serverId)))
+        LocalFavorites.shared.remove(serverId: serverId)
     }
 
     public static func deleteAllFavorites() async throws {
         try ensureSuccess(await request(.deleteAllFavorites))
+        LocalFavorites.shared.removeAll()
     }
 
     /// Server history plus plays the server has not confirmed yet (e.g. made offline). Without a
@@ -366,8 +379,8 @@ public enum LibraryAPI {
 
     // MARK: Notifications
 
-    public static func notifications() async throws -> [NoticeItem] {
-        let data = try await request(.notifications(pageIndex: 0, pageSize: 200))
+    public static func notifications(page: Int = 0, token: String? = nil) async throws -> [NoticeItem] {
+        let data = try await request(.notifications(pageIndex: page, pageSize: 200, token: token))
         return arrayPayload(try jsonObject(data)).map { row in
             NoticeItem(
                 id: string(row, "id"),
@@ -788,6 +801,111 @@ public enum LibraryAPI {
         return groups
     }
 
+    /// 首页「最新善本圈」：取最新 3 条，5 分钟内存缓存（下拉刷新传 `force: true` 跳过缓存）。
+    public static func shanbenCirclePreviews(force: Bool = false, now: Date = Date()) async -> [CirclePreview]? {
+        let userId = AuthManager.shared.unionid ?? ""
+        guard !userId.isEmpty else { return [] }
+        if !force, let cached = CirclePreviewCache.load(kind: "shanben", userId: userId, now: now) {
+            return cached
+        }
+        guard let data = try? await request(.shanben(
+            path: "get/shanben/circle",
+            parameters: ["limit": 3, "before_created_at": 0, "before_id": ""]
+        )),
+              let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              intValue(root, "code") == 200,
+              let rows = root["data"] as? [[String: Any]] else {
+            return nil
+        }
+        let posts = rows.prefix(3).compactMap { row -> CirclePreview? in
+            let id = string(row, "id")
+            guard !id.isEmpty else { return nil }
+            let author = row["author"] as? [String: Any]
+            let rawName = author.map { string($0, "name") }?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let name = rawName.isEmpty ? "善友" : rawName
+            let photos = row["photos"] as? [Any] ?? []
+            let rawContent = string(row, "content").trimmingCharacters(in: .whitespacesAndNewlines)
+            let content = rawContent.isEmpty
+                ? (photos.isEmpty ? "分享了一条善行" : "分享了 \(photos.count) 张照片")
+                : rawContent
+            let createdAt = doubleValue(row, "created_at")
+            return CirclePreview(
+                id: id,
+                name: name,
+                timeLabel: relativeTimeLabel(createdAt, now: now),
+                content: content
+            )
+        }
+        CirclePreviewCache.store(posts, kind: "shanben", userId: userId, now: now)
+        return posts
+    }
+
+    /// 首页「最新打卡圈」：从今天起往前最多 7 天凑满 3 条公开打卡，5 分钟内存缓存。
+    public static func checkInCirclePreviews(force: Bool = false, now: Date = Date()) async -> [CirclePreview]? {
+        let userId = AuthManager.shared.unionid ?? ""
+        guard !userId.isEmpty else { return [] }
+        if !force, let cached = CirclePreviewCache.load(kind: "checkin", userId: userId, now: now) {
+            return cached
+        }
+        let cal = Calendar(identifier: .gregorian)
+        let today = dayKey(now)
+        var collected: [CirclePreview] = []
+        var people: [String: (name: String, open: Bool)] = [:]
+        var lookups = 0
+
+        for dayOffset in 0..<7 {
+            if collected.count >= 3 { break }
+            guard let targetDate = cal.date(byAdding: .day, value: -dayOffset, to: now) else { break }
+            let dateStr = dayKey(targetDate)
+            guard let data = try? await request(.checkInReportsByDate(date: dateStr)),
+                  let rows = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else {
+                return collected.isEmpty ? nil : collected
+            }
+            var scanned = 0
+            var budgetSpent = false
+            for row in rows {
+                if collected.count >= 3 || scanned >= 20 { break }
+                let id = string(row, "id")
+                let uid = string(row, "userId")
+                guard !id.isEmpty, !uid.isEmpty else { continue }
+                scanned += 1
+                if people[uid] == nil {
+                    if lookups >= 20 {
+                        budgetSpent = true
+                        break
+                    }
+                    lookups += 1
+                    if let userData = try? await request(.checkInUser(id: uid)),
+                       let user = (try? JSONSerialization.jsonObject(with: userData)) as? [String: Any] {
+                        let nick = string(user, "nickname").trimmingCharacters(in: .whitespacesAndNewlines)
+                        let fallback = string(user, "name").trimmingCharacters(in: .whitespacesAndNewlines)
+                        let display = !nick.isEmpty ? nick : (!fallback.isEmpty ? fallback : "道友")
+                        let isOpen = string(user, "open") == "1" || intValue(user, "open") == 1
+                        people[uid] = (display, isOpen)
+                    } else {
+                        people[uid] = ("道友", false)
+                    }
+                }
+                guard let person = people[uid], person.open else { continue }
+                let share = string(row, "share").trimmingCharacters(in: .whitespacesAndNewlines)
+                let note = string(row, "note").trimmingCharacters(in: .whitespacesAndNewlines)
+                let content = !share.isEmpty ? share : (!note.isEmpty ? note : "完成了今日打卡")
+                let reportDate = String(string(row, "date").prefix(10))
+                let effectiveDate = reportDate.count == 10 ? reportDate : dateStr
+                collected.append(CirclePreview(
+                    id: id,
+                    name: person.name,
+                    timeLabel: checkInDateLabel(effectiveDate, today: today, now: now),
+                    content: content,
+                    date: effectiveDate
+                ))
+            }
+            if budgetSpent { break }
+        }
+        CirclePreviewCache.store(collected, kind: "checkin", userId: userId, now: now)
+        return collected
+    }
+
     public static func studyRecord(userId: String) async throws -> StudyRecord {
         async let durationData = Result { try await request(.studyDuration(userId: userId)) }
         async let completedData = Result { try await request(.studyCompleted(userId: userId)) }
@@ -1161,6 +1279,60 @@ private enum GroupsDailyStatusCache {
         self.fetchedAt = now
         self.groups = groups
     }
+}
+
+private enum CirclePreviewCache {
+    private static let interval: TimeInterval = 5 * 60
+    private static let lock = NSLock()
+    private static var entries: [String: (userId: String, fetchedAt: Date, posts: [CirclePreview])] = [:]
+
+    static func load(kind: String, userId: String, now: Date) -> [CirclePreview]? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let entry = entries[kind], entry.userId == userId,
+              now.timeIntervalSince(entry.fetchedAt) < interval else { return nil }
+        return entry.posts
+    }
+
+    static func store(_ posts: [CirclePreview], kind: String, userId: String, now: Date) {
+        lock.lock()
+        defer { lock.unlock() }
+        entries[kind] = (userId, now, posts)
+    }
+}
+
+private func doubleValue(_ dict: [String: Any], _ key: String) -> Double {
+    if let n = dict[key] as? Double { return n }
+    if let n = dict[key] as? Int { return Double(n) }
+    if let s = dict[key] as? String, let n = Double(s) { return n }
+    return 0
+}
+
+private func relativeTimeLabel(_ timestamp: Double, now: Date) -> String {
+    guard timestamp > 0 else { return "" }
+    let seconds = timestamp > 10_000_000_000 ? timestamp / 1000 : timestamp
+    let date = Date(timeIntervalSince1970: seconds)
+    let diff = Int(now.timeIntervalSince(date))
+    if diff < 60 { return "刚刚" }
+    if diff < 3600 { return "\(diff / 60) 分钟前" }
+    if diff < 86400 { return "\(diff / 3600) 小时前" }
+    let f = DateFormatter()
+    f.locale = Locale(identifier: "zh_CN")
+    f.dateFormat = "M月d日"
+    return f.string(from: date)
+}
+
+private func checkInDateLabel(_ dateStr: String, today: String, now: Date) -> String {
+    if dateStr == today { return "今天" }
+    if let yesterday = Calendar(identifier: .gregorian).date(byAdding: .day, value: -1, to: now),
+       dateStr == dayKey(yesterday) {
+        return "昨天"
+    }
+    let parts = dateStr.split(separator: "-")
+    if parts.count == 3, let m = Int(parts[1]), let d = Int(parts[2]) {
+        return "\(m)月\(d)日"
+    }
+    return dateStr
 }
 
 private func dayKey(_ date: Date) -> String {

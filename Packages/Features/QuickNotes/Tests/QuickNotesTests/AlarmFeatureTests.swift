@@ -51,15 +51,17 @@ final class AlarmFeatureTests: XCTestCase {
         XCTAssertEqual(store.state.editor?.isNew, true)
     }
 
-    func testNewAlarmDefaultsToOneTimeOfDay() async {
+    func testNewAlarmDefaultsToIntervalMode() async {
         let (store, _) = store()
         await store.send(.onAppear)
         await store.receive(\.loaded)
         await store.send(.addTapped)
         let alarm = store.state.editor?.alarm
-        XCTAssertEqual(alarm?.mode, .once)
+        XCTAssertEqual(alarm?.mode, .interval)
+        XCTAssertEqual(alarm?.intervalMinutes, 60)
         XCTAssertEqual(alarm?.windows.count, 1)
-        XCTAssertEqual(alarm?.dailyMinutes, [9 * 60])
+        XCTAssertEqual(alarm?.windows.first?.startMinutes, 9 * 60)
+        XCTAssertEqual(alarm?.windows.first?.endMinutes, 18 * 60)
         XCTAssertEqual(store.state.editor?.canSave, true)
     }
 

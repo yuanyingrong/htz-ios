@@ -74,12 +74,14 @@ public enum HTZImage {
     public static var historyButton: Image { Image("htzHistoryButton", bundle: .module) }
 }
 
-/// Port of Android's `AnimatedBarsView`: four #666 bars, left aligned, bouncing between 15 % and 55 % of the height.
+/// Android 同款四根音柱，列表用灰色，播放中的渐变按钮用白色。
 public struct HTZAnimatedBars: View {
     private let isAnimating: Bool
+    private let color: Color
 
-    public init(isAnimating: Bool) {
+    public init(isAnimating: Bool, color: Color = HTZColor.secondary) {
         self.isAnimating = isAnimating
+        self.color = color
     }
 
     public var body: some View {
@@ -87,7 +89,7 @@ public struct HTZAnimatedBars: View {
             let unit = geo.size.width / 12
             ZStack(alignment: .topLeading) {
                 ForEach(0..<4, id: \.self) { index in
-                    Bar(index: index, isAnimating: isAnimating, height: geo.size.height)
+                    Bar(index: index, isAnimating: isAnimating, height: geo.size.height, color: color)
                         .frame(width: unit, height: geo.size.height)
                         .offset(x: CGFloat(index) * 2 * unit)
                 }
@@ -99,6 +101,7 @@ public struct HTZAnimatedBars: View {
         let index: Int
         let isAnimating: Bool
         let height: CGFloat
+        let color: Color
         @State private var high = false
 
         private static let resting: [CGFloat] = [0.35, 0.5, 0.25, 0.45]
@@ -106,7 +109,7 @@ public struct HTZAnimatedBars: View {
         var body: some View {
             let fraction: CGFloat = isAnimating ? (high ? 0.55 : 0.15) : Self.resting[index]
             Rectangle()
-                .fill(Color(hex: 0x666666))
+                .fill(color)
                 .frame(height: height * fraction)
                 .frame(maxHeight: .infinity)
                 .onAppear { update() }
@@ -628,9 +631,13 @@ extension EnvironmentValues {
 private struct HTZTabRootModifier: ViewModifier {
     @Environment(\.htzTabBarAccessory) private var accessory
     @Environment(\.scenePhase) private var scenePhase
-    /// Bumped when returning to foreground so a session-stuck suspended bar can relayout
-    /// without needing a cold start (the bug is intermittent and clears after relaunch).
+    /// Pushed `htzPage` / H5 count. Dropping back to 0 is when the suspended bar usually appears.
+    @ObservedObject private var chrome = HTZChrome.shared
+    /// Bumped to remount the bar after a session-stuck bottom safe area (clears on relaunch;
+    /// also after H5 pop — scenePhase alone never fires for an in-app return).
     @State private var barLayoutEpoch = 0
+    /// Probe may fire once per navigation/foreground cycle; avoids remount loops if layout stays wrong.
+    @State private var flushProbeArmed = true
 
     @ViewBuilder
     func body(content: Content) -> some View {
@@ -648,19 +655,86 @@ private struct HTZTabRootModifier: ViewModifier {
                         .frame(maxWidth: .infinity)
                 }
                 .background(Color.white)
+                .background(HTZTabBarFlushProbe {
+                    guard flushProbeArmed else { return }
+                    flushProbeArmed = false
+                    refreshBarLayout()
+                })
                 .id(barLayoutEpoch)
                 .transaction { $0.animation = nil }
             }
         }
         .background(HTZColor.page.ignoresSafeArea())
         .onChange(of: scenePhase) { phase in
-            if phase == .active { barLayoutEpoch &+= 1 }
+            if phase == .active {
+                flushProbeArmed = true
+                refreshBarLayout()
+            }
+        }
+        .onChange(of: chrome.subpageCount) { count in
+            // H5 / any htzPage pop: remount after the transition. Waiting matches
+            // HTZSubpageMarker's appear delay so we don't fight the pop animation.
+            guard count == 0 else { return }
+            flushProbeArmed = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                refreshBarLayout()
+            }
         }
 
         if accessory != nil {
-            root.ignoresSafeArea(.container, edges: .bottom)
+            // `.keyboard` too: WKWebView inputs can leave a keyboard inset stuck on the
+            // nav stack after dismiss, which lifts this root even though RootView ignores it.
+            root
+                .ignoresSafeArea(.container, edges: .bottom)
+                .ignoresSafeArea(.keyboard, edges: .bottom)
         } else {
             root
+        }
+    }
+
+    private func refreshBarLayout() {
+        barLayoutEpoch &+= 1
+    }
+}
+
+/// Detects when the tab bar's bottom edge is left hanging above the window (NavigationStack
+/// + WKWebView sometimes drops `ignoresSafeArea` for the rest of the session). Remounting
+/// the bar restores a flush layout without a cold start.
+private struct HTZTabBarFlushProbe: UIViewRepresentable {
+    var onSuspended: () -> Void
+
+    func makeUIView(context: Context) -> Probe { Probe(onSuspended: onSuspended) }
+    func updateUIView(_ uiView: Probe, context: Context) {
+        uiView.onSuspended = onSuspended
+    }
+
+    final class Probe: UIView {
+        var onSuspended: () -> Void
+        private var lastBump: TimeInterval = 0
+
+        init(onSuspended: @escaping () -> Void) {
+            self.onSuspended = onSuspended
+            super.init(frame: .zero)
+            isUserInteractionEnabled = false
+            backgroundColor = .clear
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError() }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard let window else { return }
+            let bottom = convert(CGPoint(x: 0, y: bounds.maxY), to: window).y
+            let gap = window.bounds.maxY - bottom
+            // Home indicator is ~34pt; anything past a couple of points means the bar is floating.
+            guard gap > 2 else { return }
+            let now = ProcessInfo.processInfo.systemUptime
+            guard now - lastBump > 0.6 else { return }
+            lastBump = now
+            DispatchQueue.main.async { [weak self] in
+                self?.onSuspended()
+            }
         }
     }
 }

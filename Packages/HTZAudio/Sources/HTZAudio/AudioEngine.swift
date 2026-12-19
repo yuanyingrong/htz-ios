@@ -9,12 +9,22 @@ public final class AudioEngine {
     private var player: AVPlayer
     private var playerItem: AVPlayerItem?
     private var playerItemStatusObserver: AnyCancellable?
+    private var timeControlObserver: AnyCancellable?
+    private var failedToEndObserver: AnyCancellable?
     private var timeObserverToken: Any?
     private var didPlayToEndObserver: AnyCancellable?
     private var interruptionObserver: AnyCancellable?
 
     private var currentPlayerState: PlayerState {
-        didSet { PlaybackBroadcaster.shared.yield(currentPlayerState) }
+        didSet { publishState() }
+    }
+
+    private func publishState() {
+        var snapshot = currentPlayerState
+        snapshot.isBuffering = snapshot.isPlaying && !snapshot.didFinish && snapshot.error == nil
+            && (pendingStart != nil || playerItem?.status == .unknown
+                || player.timeControlStatus == .waitingToPlayAtSpecifiedRate)
+        PlaybackBroadcaster.shared.yield(snapshot)
     }
 
     private var isSessionConfigured = false
@@ -29,7 +39,11 @@ public final class AudioEngine {
     private init() {
         self.player = AVPlayer()
         self.currentPlayerState = PlayerState()
-        PlaybackBroadcaster.shared.yield(currentPlayerState)
+        // 缓冲时进度可能完全不动，不能依赖周期进度回调收起或显示加载圈。
+        timeControlObserver = player.publisher(for: \.timeControlStatus)
+            .sink { [weak self] _ in
+                Task { @MainActor in self?.publishState() }
+            }
     }
 
     public func play(item: PlayerItem, startAt: Double = 0) async {
@@ -66,6 +80,11 @@ public final class AudioEngine {
         guard !currentPlayerState.isPlaying else { return }
         pausedByInterruption = false
         reactivateAudioSession()
+        if pendingStart != nil {
+            // 在定位期间暂停后继续，仍由 seekThenPlay 从目标位置起播。
+            currentPlayerState.isPlaying = true
+            return
+        }
         let rate = Float(currentPlayerState.rate == 0 ? 1 : currentPlayerState.rate)
         player.play()
         if rate != 1 {
@@ -95,12 +114,14 @@ public final class AudioEngine {
     }
 
     public func seek(to seconds: Double) async {
+        guard let item = playerItem else { return }
         // 用户自己拖动：不再按起播位置定位。
         let startWasPending = pendingStart != nil
         pendingStart = nil
         let clamped = max(0, seconds)
         let time = CMTime(seconds: clamped, preferredTimescale: 600)
         await player.seek(to: time)
+        guard playerItem === item else { return }
         if startWasPending, currentPlayerState.isPlaying, player.rate == 0 {
             // 起播时本来要等定位完成才播；被这次 seek 接手了，定位好后接着播。
             let rate = Float(currentPlayerState.rate == 0 ? 1 : currentPlayerState.rate)
@@ -143,28 +164,39 @@ public final class AudioEngine {
     }
 
     private func observePlayerItem() {
-        playerItemStatusObserver = playerItem?.publisher(for: \.status)
-            .receive(on: DispatchQueue.main)
-            .sink { status in
+        guard let item = playerItem else { return }
+        playerItemStatusObserver = item.publisher(for: \.status)
+            .sink { [weak self, weak item] status in
                 Task { @MainActor in
-                    AudioEngine.shared.handlePlayerItemStatusChange(status: status)
+                    guard let self, let item, self.playerItem === item else { return }
+                    self.handlePlayerItemStatusChange(status: status)
                 }
             }
         didPlayToEndObserver = NotificationCenter.default
-            .publisher(for: .AVPlayerItemDidPlayToEndTime, object: playerItem)
-            .receive(on: DispatchQueue.main)
-            .sink { _ in
+            .publisher(for: .AVPlayerItemDidPlayToEndTime, object: item)
+            .sink { [weak self, weak item] _ in
                 Task { @MainActor in
-                    AudioEngine.shared.handleDidPlayToEndTime()
+                    guard let self, let item, self.playerItem === item else { return }
+                    self.handleDidPlayToEndTime()
+                }
+            }
+        failedToEndObserver = NotificationCenter.default
+            .publisher(for: .AVPlayerItemFailedToPlayToEndTime, object: item)
+            .sink { [weak self, weak item] _ in
+                Task { @MainActor in
+                    guard let self, let item, self.playerItem === item else { return }
+                    self.handlePlayerItemStatusChange(status: .failed)
                 }
             }
     }
 
     private func addPeriodicTimeObserver() {
+        guard let item = playerItem else { return }
         let interval = CMTime(seconds: 0.25, preferredTimescale: CMTimeScale(NSEC_PER_SEC))
-        timeObserverToken = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { time in
+        timeObserverToken = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self, weak item] time in
             Task { @MainActor in
-                AudioEngine.shared.updatePlaybackProgress(time: time)
+                guard let self, let item, self.playerItem === item else { return }
+                self.updatePlaybackProgress(time: time)
             }
         }
     }
@@ -205,6 +237,7 @@ public final class AudioEngine {
             #if DEBUG
             print("[HTZDebug] AVPlayerItem playback failed: \(errorDescription)")
             #endif
+            pendingStart = nil
             currentPlayerState.error = errorDescription
             currentPlayerState.isPlaying = false
         default:
@@ -266,6 +299,7 @@ public final class AudioEngine {
 
     private func removeObservers() {
         playerItemStatusObserver?.cancel()
+        failedToEndObserver?.cancel()
         didPlayToEndObserver?.cancel()
         if let token = timeObserverToken {
             player.removeTimeObserver(token)

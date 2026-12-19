@@ -29,7 +29,8 @@ struct CheckInPage: View {
                     localStorage: Self.storage(unionid: AuthManager.shared.unionid ?? "", profile: profile),
                     resetsSiteData: resetsSiteData,
                     includesPageChrome: false,
-                    backBridge: webBack.bridge
+                    backBridge: webBack.bridge,
+                    allowsExcelExport: true
                 )
             } else {
                 ProgressView()

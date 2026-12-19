@@ -399,7 +399,7 @@ struct DownloadsView: View {
         } label: {
             VStack(spacing: 0) {
                 Text(title)
-                    .font(.system(size: 15, weight: selected ? .semibold : .regular))
+                    .htzFont(15, weight: selected ? .semibold : .regular)
                     .foregroundColor(selected ? HTZColor.title : HTZColor.tabNormal)
                     .frame(maxWidth: .infinity)
                     .frame(height: 44)
@@ -456,9 +456,9 @@ struct DownloadsView: View {
             Button { store.send(.playAll) } label: {
                 HStack(spacing: 10) {
                     Image(systemName: "play.circle")
-                        .font(.system(size: 20))
-                    Text("播放全部").font(.system(size: 15))
-                    Text("共\(total)首").font(.system(size: 14)).foregroundColor(HTZColor.hint)
+                        .htzFont(20)
+                    Text("播放全部").htzFont(15)
+                    Text("共\(total)首").htzFont(14).foregroundColor(HTZColor.hint)
                 }
                 .foregroundColor(HTZColor.title)
                 .frame(maxHeight: .infinity)
@@ -469,8 +469,8 @@ struct DownloadsView: View {
             Button { store.send(.toggleEditing) } label: {
                 HStack(spacing: 4) {
                     Image(systemName: "square.and.pencil")
-                        .font(.system(size: 16))
-                    Text("编辑").font(.system(size: 14))
+                        .htzFont(16)
+                    Text("编辑").htzFont(14)
                 }
                 .foregroundColor(HTZColor.title)
                 .padding(.horizontal, 12)
@@ -489,11 +489,11 @@ struct DownloadsView: View {
                 .frame(width: 50, height: 50)
             VStack(alignment: .leading, spacing: 4) {
                 Text(group.name)
-                    .font(.system(size: 15, weight: .bold))
+                    .htzFont(15, weight: .bold)
                     .foregroundColor(HTZColor.title)
                     .lineLimit(1)
                 Text("共\(group.items.count)首")
-                    .font(.system(size: 12))
+                    .htzFont(12)
                     .foregroundColor(HTZColor.hint)
             }
             Spacer(minLength: 8)
@@ -502,14 +502,14 @@ struct DownloadsView: View {
             } else {
                 if hasPlaying { PlayingBars(isPlaying: isPlaying) }
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 13, weight: .medium))
+                    .htzFont(13, weight: .medium)
                     .foregroundColor(HTZColor.hint)
                     .rotationEffect(.degrees(expanded ? 180 : 0))
                     .frame(width: 20, height: 20)
             }
         }
         .padding(.horizontal, 16)
-        .frame(height: 65)
+        .frame(minHeight: 65)
         .contentShape(Rectangle())
         .onTapGesture {
             if store.isEditing {
@@ -533,11 +533,11 @@ struct DownloadsView: View {
                 .frame(width: 36, height: 36)
             VStack(alignment: .leading, spacing: 2) {
                 Text(record.title)
-                    .font(.system(size: 13, weight: current ? .bold : .regular))
+                    .htzFont(13, weight: current ? .bold : .regular)
                     .foregroundColor(current ? HTZColor.secondary : HTZColor.title)
                     .lineLimit(1)
                 Text(record.albumName)
-                    .font(.system(size: 11))
+                    .htzFont(11)
                     .foregroundColor(HTZColor.hint)
                     .lineLimit(1)
             }
@@ -553,7 +553,7 @@ struct DownloadsView: View {
                     ))
                 } label: {
                     Image(systemName: "trash")
-                        .font(.system(size: 15))
+                        .htzFont(15)
                         .foregroundColor(HTZColor.title)
                         .frame(width: 32, height: 32)
                         .contentShape(Rectangle())
@@ -563,7 +563,7 @@ struct DownloadsView: View {
         }
         .padding(.leading, 30)
         .padding(.trailing, 12)
-        .frame(height: 50)
+        .frame(minHeight: 50)
         .contentShape(Rectangle())
         .onTapGesture {
             store.send(store.isEditing ? .toggleSelection(record.id) : .play(record))
@@ -572,7 +572,7 @@ struct DownloadsView: View {
 
     private func radio(_ checked: Bool) -> some View {
         Image(systemName: checked ? "checkmark.circle.fill" : "circle")
-            .font(.system(size: 20))
+            .htzFont(20)
             .foregroundColor(checked ? HTZColor.ctaStart : HTZColor.hint)
             .frame(width: 24, height: 24)
     }
@@ -596,8 +596,8 @@ struct DownloadsView: View {
 
     private func barLabel(_ icon: String, _ text: String) -> some View {
         VStack(spacing: 5) {
-            Image(systemName: icon).font(.system(size: 18))
-            Text(text).font(.system(size: 13))
+            Image(systemName: icon).htzFont(18)
+            Text(text).htzFont(13)
         }
         .foregroundColor(HTZColor.title)
         .frame(maxWidth: .infinity)
@@ -607,11 +607,11 @@ struct DownloadsView: View {
     private var undoBar: some View {
         HStack {
             Text("已删除")
-                .font(.system(size: 14))
+                .htzFont(14)
                 .foregroundColor(.white)
             Spacer()
             Button("撤销") { store.send(.undoDelete) }
-                .font(.system(size: 14, weight: .bold))
+                .htzFont(14, weight: .bold)
                 .foregroundColor(Color(hex: 0xFFD54F))
         }
         .padding(.horizontal, 16)
@@ -663,8 +663,8 @@ struct DownloadsView: View {
     private func toolButton(_ icon: String, _ title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 6) {
-                Image(systemName: icon).font(.system(size: 13))
-                Text(title).font(.system(size: 12))
+                Image(systemName: icon).htzFont(13)
+                Text(title).htzFont(12)
             }
             .foregroundColor(HTZColor.title)
             .frame(maxWidth: .infinity)
@@ -686,7 +686,7 @@ private struct ActiveDownloadRow: View {
                 .frame(width: 45, height: 45)
             VStack(alignment: .leading, spacing: 5) {
                 Text(record.title)
-                    .font(.system(size: 14))
+                    .htzFont(14)
                     .foregroundColor(HTZColor.title)
                     .lineLimit(1)
                 HStack(spacing: 12) {
@@ -700,14 +700,14 @@ private struct ActiveDownloadRow: View {
                     }
                     .frame(height: 4)
                     Text(status)
-                        .font(.system(size: 10))
+                        .htzFont(10)
                         .foregroundColor(HTZColor.orange)
                         .frame(width: 64, alignment: .trailing)
                 }
             }
             Button(action: onCancel) {
                 Image(systemName: "trash")
-                    .font(.system(size: 16))
+                    .htzFont(16)
                     .foregroundColor(HTZColor.title)
                     .frame(width: 32, height: 32)
                     .contentShape(Rectangle())
@@ -715,7 +715,7 @@ private struct ActiveDownloadRow: View {
             .buttonStyle(.plain)
         }
         .padding(.horizontal, 16)
-        .frame(height: 60)
+        .frame(minHeight: 60)
         .contentShape(Rectangle())
         .onTapGesture(perform: onToggle)
     }

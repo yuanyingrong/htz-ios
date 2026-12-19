@@ -3,6 +3,29 @@ import UIKit
 import ComposableArchitecture
 import DesignSystem
 import HTZAudio
+
+/// 与 Android ic_loading_arc 相同的 3/4 圆弧。只替换图标，按钮仍可暂停。
+private struct PlaybackLoadingRing: View {
+    let diameter: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var spinning = false
+
+    var body: some View {
+        Circle()
+            .trim(from: 0, to: 0.75)
+            .stroke(Color(white: 166 / 255), style: StrokeStyle(lineWidth: diameter / 12, lineCap: .round))
+            .frame(width: diameter, height: diameter)
+            .rotationEffect(.degrees(spinning ? 360 : 0))
+            .onAppear {
+                guard !reduceMotion else { return }
+                withAnimation(.linear(duration: 0.9).repeatForever(autoreverses: false)) {
+                    spinning = true
+                }
+            }
+            .onDisappear { spinning = false }
+    }
+}
+
 public struct NowPlayingBarView: View {
     let store: StoreOf<PlayerFeature>
 
@@ -44,15 +67,21 @@ public struct NowPlayingBarView: View {
                                 .trim(from: 0, to: store.progress)
                                 .stroke(PlayerPalette.orange, style: StrokeStyle(lineWidth: 2, lineCap: .round))
                                 .rotationEffect(.degrees(-90))
-                            Image(systemName: store.isPlaying ? "pause.fill" : "play.fill")
-                                .htzFont(13)
-                                .foregroundColor(PlayerPalette.title)
+                            if store.isLoading {
+                                PlaybackLoadingRing(diameter: 19)
+                            } else {
+                                Image(systemName: store.isPlaying ? "pause.fill" : "play.fill")
+                                    .htzFont(13)
+                                    .foregroundColor(PlayerPalette.title)
+                            }
                         }
                         .frame(width: 32, height: 32)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(store.isPlaying ? "暂停" : "播放")
+                    .accessibilityValue(store.isLoading ? "正在加载" : "")
                     Button {
                         store.send(.closeBarTapped)
                     } label: {
@@ -72,9 +101,17 @@ public struct NowPlayingBarView: View {
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(red: 226 / 255, green: 226 / 255, blue: 226 / 255), lineWidth: 1))
                 .shadow(color: .black.opacity(0.06), radius: 6, y: 2)
                 .accessibilityIdentifier("now-playing-bar")
-                .accessibilityValue(store.error ?? (store.currentTime > 0.3 ? "playing" : "buffering"))
+                .accessibilityValue(playbackStatus)
             }
         }
+    }
+
+    private var playbackStatus: String {
+        if let error = store.error { return error }
+        if store.isLoading { return "buffering" }
+        guard store.isPlaying else { return "paused" }
+        // 保留 UI 测试对实际进度的检查。
+        return store.currentTime > 0.3 ? "playing" : "buffering"
     }
 
     private func artwork(_ url: URL?) -> some View {
@@ -263,12 +300,20 @@ public struct FullPlayerView: View {
                 Button {
                     store.send(store.isPlaying ? .pauseButtonTapped : .playButtonTapped)
                 } label: {
-                    Image(systemName: store.isPlaying ? "pause.fill" : "play.fill")
-                        .htzFont(28)
-                        .frame(width: 56, height: 56)
-                        .contentShape(Rectangle())
+                    Group {
+                        if store.isLoading {
+                            PlaybackLoadingRing(diameter: 34)
+                        } else {
+                            Image(systemName: store.isPlaying ? "pause.fill" : "play.fill")
+                                .htzFont(28)
+                        }
+                    }
+                    .frame(width: 56, height: 56)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(store.isPlaying ? "暂停" : "播放")
+                .accessibilityValue(store.isLoading ? "正在加载" : "")
                 Spacer()
                 Button { store.send(.nextTrack) } label: {
                     Image(systemName: "forward.end.fill")
