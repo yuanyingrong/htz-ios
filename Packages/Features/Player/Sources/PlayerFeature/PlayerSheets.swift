@@ -5,11 +5,11 @@ import DesignSystem
 // white card, 18 pt bold title, #4D4D4D text and a grey pill 「取消」 at the bottom.
 
 private enum SheetStyle {
-    static let ink = Color(red: 77 / 255, green: 77 / 255, blue: 77 / 255)
-    static let hint = Color(red: 153 / 255, green: 153 / 255, blue: 153 / 255)
-    static let line = Color(red: 229 / 255, green: 229 / 255, blue: 229 / 255)
-    static let grey = Color(red: 240 / 255, green: 240 / 255, blue: 240 / 255)
-    static let accent = Color(red: 1, green: 0.52, blue: 0.2)
+    static let ink = PlayerPalette.ink
+    static let hint = PlayerPalette.sub
+    static let line = PlayerPalette.line
+    static let grey = PlayerPalette.sheetFill
+    static let accent = PlayerPalette.goldDeep
 }
 
 private struct FittedHeightKey: PreferenceKey {
@@ -76,18 +76,21 @@ struct SpeedSheet: View {
                         Spacer()
                         if selected {
                             Image(systemName: "checkmark")
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundColor(SheetStyle.accent)
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundColor(PlayerPalette.gold)
                         }
                     }
-                    .padding(.horizontal, 20)
-                    .frame(height: 50)
+                    .padding(.horizontal, 16)
+                    .frame(height: 48)
+                    .background(
+                        RoundedRectangle(cornerRadius: 14)
+                            .fill(selected ? PlayerPalette.rowSelected : Color.clear)
+                    )
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .overlay(alignment: .bottom) {
-                    Rectangle().fill(SheetStyle.line).frame(height: 1).padding(.horizontal, 20)
-                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 1)
             }
             CancelPill { dismiss() }
                 .padding(.horizontal, 16)
@@ -140,7 +143,9 @@ public struct ShareSheet: View {
             dismiss()
         } label: {
             label(title) {
-                icon.resizable().scaledToFit().frame(width: 40, height: 40)
+                icon.resizable().scaledToFit().frame(width: 30, height: 30)
+                    .frame(width: 56, height: 56)
+                    .background(PlayerPalette.bg, in: RoundedRectangle(cornerRadius: 18))
             }
         }
         .buttonStyle(.plain)
@@ -159,9 +164,9 @@ public struct ShareSheet: View {
                 label("更多") {
                     Image(systemName: "ellipsis")
                         .font(.system(size: 18, weight: .semibold))
-                        .foregroundColor(SheetStyle.ink)
-                        .frame(width: 40, height: 40)
-                        .background(SheetStyle.grey, in: Circle())
+                        .foregroundColor(PlayerPalette.icon)
+                        .frame(width: 56, height: 56)
+                        .background(PlayerPalette.bg, in: RoundedRectangle(cornerRadius: 18))
                 }
             }
             .buttonStyle(.plain)

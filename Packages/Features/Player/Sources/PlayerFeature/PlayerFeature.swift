@@ -58,6 +58,9 @@ public struct PlayerFeature {
             let ms = Int(currentTime * 1000)
             return lyricLines.lastIndex { $0.millisecond <= ms }
         }
+        public var hasOriginalLyric: Bool {
+            queue[safe: index]?.originalLyricURL != nil
+        }
         public init() {}
 
         public mutating func showToast(_ message: String?) {
@@ -315,7 +318,9 @@ public struct PlayerFeature {
 
             case let .seek(seconds):
                 state.manualPositionOverride = true
-                return .run { _ in await playerClient.seek(seconds) }
+                let clamped = state.duration > 0 ? min(max(0, seconds), state.duration) : max(0, seconds)
+                state.currentTime = clamped
+                return .run { _ in await playerClient.seek(clamped) }
 
             case let .setRate(rate):
                 state.rate = rate

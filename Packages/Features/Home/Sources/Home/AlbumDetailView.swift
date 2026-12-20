@@ -40,6 +40,8 @@ public struct AlbumDetailView: View {
                         withAnimation { proxy.scrollTo(id, anchor: .top) }
                     }
                     .presentationDetents([.medium])
+                    .presentationDragIndicator(.visible)
+                    .modifier(PlaylistCorners())
                 }
             }
             .safeAreaInset(edge: .bottom) {
@@ -130,7 +132,7 @@ public struct AlbumDetailView: View {
 
     private var actionBar: some View {
         HStack(spacing: 0) {
-            actionButton(HTZImage.sort(ascending: store.isAscending), "排序") {
+            actionButton(HTZImage.sort(ascending: store.isAscending), store.isAscending ? "正序" : "倒序") {
                 store.send(.toggleSort)
             }
             separator
@@ -329,7 +331,9 @@ private struct EpisodeRow: View {
                     .htzFont(10)
                     .foregroundColor(HTZColor.hint)
             } else if download == .finished {
-                HTZImage.downloaded.resizable().scaledToFit().frame(width: 18, height: 18)
+                Image(systemName: "checkmark.circle.fill")
+                    .htzFont(17)
+                    .foregroundColor(Color(red: 192 / 255, green: 138 / 255, blue: 75 / 255))
             }
         }
         .padding(.trailing, 10)
@@ -358,7 +362,12 @@ private struct EpisodePicker: View {
     let onPick: (String) -> Void
 
     var body: some View {
-        NavigationStack {
+        VStack(spacing: 0) {
+            Text("选集")
+                .htzFont(18, weight: .bold)
+                .foregroundColor(Color(red: 58 / 255, green: 51 / 255, blue: 45 / 255))
+                .padding(.top, 22)
+                .padding(.bottom, 14)
             ScrollView {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
                     ForEach(groups, id: \.start) { group in
@@ -368,20 +377,27 @@ private struct EpisodePicker: View {
                             }
                         } label: {
                             Text("\(group.start + 1)-\(group.end)")
-                                .htzFont(14)
-                                .foregroundColor(HTZColor.title)
+                                .htzFont(14, weight: .medium)
+                                .foregroundColor(Color(red: 58 / 255, green: 51 / 255, blue: 45 / 255))
                                 .frame(maxWidth: .infinity)
-                                .frame(height: 38)
-                                .background(HTZColor.page, in: RoundedRectangle(cornerRadius: 8))
+                                .frame(height: 40)
+                                .background(
+                                    Color(red: 247 / 255, green: 243 / 255, blue: 236 / 255),
+                                    in: RoundedRectangle(cornerRadius: 10)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10)
+                                        .stroke(Color(red: 230 / 255, green: 221 / 255, blue: 208 / 255), lineWidth: 1)
+                                )
                         }
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(16)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 20)
             }
-            .navigationTitle("选集")
-            .navigationBarTitleDisplayMode(.inline)
         }
+        .background(Color.white)
     }
 
     private var groups: [(start: Int, end: Int)] {

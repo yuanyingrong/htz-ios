@@ -242,6 +242,10 @@ public struct HomeFeature {
     }
 
     private func loadLibrary(state: inout State) -> Effect<Action> {
+        if state.albums.isEmpty, let cached = library.cachedAlbums()?.libraryVisible, !cached.isEmpty {
+            state.albums = cached
+            state.libraryReady = true
+        }
         state.isLoading = state.albums.isEmpty
         state.errorMessage = nil
         return .merge(
@@ -411,6 +415,9 @@ public struct AlbumsFeature {
                 return loadRecent()
 
             case .refresh:
+                if state.albums.isEmpty, let cached = library.cachedAlbums()?.libraryVisible, !cached.isEmpty {
+                    state.albums = cached
+                }
                 state.isLoading = state.albums.isEmpty
                 state.errorMessage = nil
                 return .merge(

@@ -18,10 +18,20 @@ public enum LibraryAPI {
             .eraseToAnyPublisher()
             .async()
         if let owner, owner == NoticeAccount.current, let albums = response.data {
-            let permissions = albums.libraryVisible.map {
-                Album(id: $0.id, name: "", imageUrl: nil, isPaid: $0.isPaid, isPurchased: $0.isPurchased, hasTrial: $0.hasTrial)
+            let persisted = albums.libraryVisible.map {
+                Album(
+                    id: $0.id,
+                    name: $0.name,
+                    imageUrl: MediaTime.ossURL($0.imageUrl)?.absoluteString,
+                    description: $0.description,
+                    isPaid: $0.isPaid,
+                    price: $0.price,
+                    isPurchased: $0.isPurchased,
+                    paidUrl: $0.paidUrl,
+                    hasTrial: $0.hasTrial
+                )
             }
-            if let data = try? JSONEncoder().encode(permissions) {
+            if let data = try? JSONEncoder().encode(persisted) {
                 UserDefaults.standard.set(data, forKey: "htz.offlineAlbums." + owner.key)
             }
         }
@@ -37,10 +47,19 @@ public enum LibraryAPI {
         return result
     }
 
-    /// 最近一次成功拉到的书架（同一登录态、30 分钟内）。搜索页等先拿它出结果，再后台刷新；
-    /// 换账号 / 退出登录后 token 变了，不会返回上一个账号的购买状态。
+    /// 最近一次成功拉到的书架：优先内存缓存（同一登录态、30 分钟内），未命中时回退本机磁盘缓存
+    /// （供离线浏览；跳过老版本只存了权限、没有名字的旧缓存）。
     public static func cachedAlbums() -> [Album]? {
-        AlbumsCache.shared.get(token: AuthManager.shared.token)
+        if let mem = AlbumsCache.shared.get(token: AuthManager.shared.token), !mem.isEmpty {
+            return mem
+        }
+        guard let owner = NoticeAccount.current,
+              let disk = offlineAlbums(for: owner),
+              !disk.isEmpty,
+              disk.contains(where: { !$0.name.isEmpty }) else {
+            return nil
+        }
+        return disk
     }
 
     private static func signedCovers(_ albums: [Album]) async -> [Album] {

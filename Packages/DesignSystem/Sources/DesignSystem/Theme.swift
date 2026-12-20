@@ -486,12 +486,17 @@ public struct HTZToast: ViewModifier {
                     .transition(.opacity)
                     .allowsHitTesting(false)
                     .task(id: message) {
-                        try? await Task.sleep(nanoseconds: 1_800_000_000)
-                        withAnimation { self.message = nil }
+                        do {
+                            try await Task.sleep(nanoseconds: 1_200_000_000)
+                        } catch {
+                            return
+                        }
+                        guard !Task.isCancelled else { return }
+                        withAnimation(.easeOut(duration: 0.15)) { self.message = nil }
                     }
             }
         }
-        .animation(.easeInOut(duration: 0.2), value: message)
+        .animation(.easeOut(duration: 0.12), value: message != nil)
     }
 }
 

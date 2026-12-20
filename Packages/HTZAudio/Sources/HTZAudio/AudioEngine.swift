@@ -35,6 +35,9 @@ public final class AudioEngine {
     /// 起播要先定位到的秒数（搜索歌词命中、历史续播）。条目 ready 并 seek 完之前不出声、也不上报进度，
     /// 否则会先从 0:00 播一小段、进度条先显示 0 再跳到目标。
     private var pendingStart: Double?
+    /// 手动 seek 期间屏蔽 AVPlayer 旧进度的周期回调，避免松手后进度条与字幕先弹回旧位置再跳回目标。
+    private var seekGeneration: Int = 0
+    private var pendingSeekGeneration: Int?
 
     private init() {
         self.player = AVPlayer()
@@ -55,6 +58,7 @@ public final class AudioEngine {
         player.pause()
         removeObservers()
         pendingStart = startAt > 1 ? startAt : nil
+        pendingSeekGeneration = nil
         playerItem = AVPlayerItem(url: item.url)
         player.replaceCurrentItem(with: playerItem)
         observePlayerItem()
@@ -106,6 +110,7 @@ public final class AudioEngine {
     public func stop() async {
         pausedByInterruption = false
         pendingStart = nil
+        pendingSeekGeneration = nil
         player.pause()
         removeObservers()
         player.replaceCurrentItem(with: nil)
@@ -119,9 +124,14 @@ public final class AudioEngine {
         let startWasPending = pendingStart != nil
         pendingStart = nil
         let clamped = max(0, seconds)
+        seekGeneration += 1
+        let gen = seekGeneration
+        pendingSeekGeneration = gen
+        currentPlayerState.currentTime = clamped
         let time = CMTime(seconds: clamped, preferredTimescale: 600)
         await player.seek(to: time)
-        guard playerItem === item else { return }
+        guard playerItem === item, pendingSeekGeneration == gen else { return }
+        pendingSeekGeneration = nil
         if startWasPending, currentPlayerState.isPlaying, player.rate == 0 {
             // 起播时本来要等定位完成才播；被这次 seek 接手了，定位好后接着播。
             let rate = Float(currentPlayerState.rate == 0 ? 1 : currentPlayerState.rate)
@@ -205,8 +215,8 @@ public final class AudioEngine {
 
     private func updatePlaybackProgress(time: CMTime) {
         guard time.isValid, time.isNumeric else { return }
-        // 等定位完成再报进度，别把定位前的 0 秒报给界面。
-        guard pendingStart == nil else { return }
+        // 等定位完成再报进度，别把定位前的旧位置报给界面。
+        guard pendingStart == nil, pendingSeekGeneration == nil else { return }
         currentPlayerState.currentTime = time.seconds
         if currentPlayerState.duration == 0, let duration = playerItem?.duration.seconds, duration.isFinite, !duration.isNaN {
             currentPlayerState.duration = duration
