@@ -51,7 +51,7 @@ public final class AudioEngine {
 
     public func play(item: PlayerItem, startAt: Double = 0) async {
         #if DEBUG
-        print("[HTZDebug] AudioEngine play requested: url=\(item.url)")
+        print("[HTZDebug] AudioEngine play requested: item=\(item.id)")
         #endif
         pausedByInterruption = false
         configureAudioSessionIfNeeded()
@@ -99,9 +99,9 @@ public final class AudioEngine {
     }
 
     public func pause() async {
-        guard currentPlayerState.isPlaying else { return }
         // Explicit pause (UI / lock screen) — do not auto-resume after an interruption ends.
         pausedByInterruption = false
+        guard currentPlayerState.isPlaying else { return }
         player.pause()
         currentPlayerState.isPlaying = false
     }
@@ -216,7 +216,7 @@ public final class AudioEngine {
     private func updatePlaybackProgress(time: CMTime) {
         guard time.isValid, time.isNumeric else { return }
         // 等定位完成再报进度，别把定位前的旧位置报给界面。
-        guard pendingStart == nil, pendingSeekGeneration == nil else { return }
+        guard currentPlayerState.error == nil, pendingStart == nil, pendingSeekGeneration == nil else { return }
         currentPlayerState.currentTime = time.seconds
         if currentPlayerState.duration == 0, let duration = playerItem?.duration.seconds, duration.isFinite, !duration.isNaN {
             currentPlayerState.duration = duration
@@ -249,9 +249,13 @@ public final class AudioEngine {
             #if DEBUG
             print("[HTZDebug] AVPlayerItem playback failed: \(errorDescription)")
             #endif
+            // 一次上报失败和停播，防止刷新地址期间旧条目再发送一次失败。
+            var failed = currentPlayerState
+            failed.currentTime = pendingStart ?? failed.currentTime
             pendingStart = nil
-            currentPlayerState.error = errorDescription
-            currentPlayerState.isPlaying = false
+            failed.error = errorDescription
+            failed.isPlaying = false
+            currentPlayerState = failed
         default:
             break
         }

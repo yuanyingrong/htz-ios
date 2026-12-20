@@ -29,6 +29,17 @@ public struct PlayerFeature {
         public var manualPositionOverride: Bool = false
         public var outroTriggeredForItemId: String?
         public var retriedItemIds: Set<String> = []
+        var retriedStream = false
+        // 暂停指令与引擎回调异步到达，期间不能把失败当作需要自动续播。
+        var pauseRequested = false
+        var signedStream: URL? {
+            guard let track = queue[safe: index], track.expiresAt != nil,
+                  let url = track.audioURL, !url.isFileURL else { return nil }
+            return url
+        }
+        var bufferingStream: URL? {
+            isPlaying && isBuffering && !isResolving ? signedStream : nil
+        }
         public var playMode: PlayMode = PlayModeStore.current
         public var isFavorite: Bool = false
         public var favoriteServerId: String?
@@ -81,6 +92,7 @@ public struct PlayerFeature {
         case seek(Double)
         case setRate(Double)
         case playerStateUpdated(PlayerState)
+        case bufferingTimedOut(URL)
         case subscribeToPlayerState
         case remoteCommand(RemoteCommand)
         case trackResolved(itemId: String, audio: ResolvedAudio)
@@ -127,6 +139,7 @@ public struct PlayerFeature {
     @Dependency(\.library) var library
     @Dependency(\.downloads) var downloads
     @Dependency(\.continuousClock) var clock
+    @Dependency(\.date.now) var now
     private var studyTracker: StudyTimeTracker { .shared }
 
     public init() {}
@@ -146,6 +159,7 @@ public struct PlayerFeature {
                 state.lyricWindow = .none
                 state.outroTriggeredForItemId = nil
                 state.retriedItemIds = []
+                state.retriedStream = false
                 // 清掉上一集的进度，避免换歌瞬间进度条还停在旧位置（甚至假终点）。
                 state.currentTime = 0
                 state.duration = 0
@@ -183,9 +197,11 @@ public struct PlayerFeature {
                 // 否则会先从头起播；同 URL 换条目时定位还可能丢，表现为「又从开头播」。
                 if sameItem, lyricCue > 1 {
                     let cue = lyricCue
+                    let expiresAt = state.queue[state.index].expiresAt
                     state.queue = tracks
                     // 搜索给的新队列通常不带签名地址，保留引擎当前条目，暂停后仍能原地续播。
                     state.queue[startIndex].audioURL = state.currentItem?.url
+                    state.queue[startIndex].expiresAt = expiresAt
                     HTZImageCache.prefetch(tracks.compactMap(\.imageUrl))
                     state.isQueueDescending = false
                     state.index = startIndex
@@ -193,7 +209,14 @@ public struct PlayerFeature {
                     state.manualPositionOverride = true
                     state.didFinish = false
                     state.currentTime = cue
-                    let shouldResume = !state.isPlaying
+                    let shouldResume = !state.isPlaying || state.pauseRequested
+                    state.pauseRequested = false
+                    if shouldResume, needsRefresh(state.queue[startIndex]) {
+                        return .merge(
+                            refreshStream(state: &state, position: cue),
+                            present ? .send(.openFullPlayer) : .none
+                        )
+                    }
                     return .merge(
                         .run { [playerClient] _ in
                             await playerClient.seek(cue)
@@ -218,6 +241,12 @@ public struct PlayerFeature {
 
             case .playButtonTapped:
                 guard !state.isResolving else { return .none }
+                state.pauseRequested = false
+                state.retriedStream = false
+                if let track = state.queue[safe: state.index], !state.isPlaying,
+                   needsRefresh(track) || (state.error != nil && state.signedStream != nil) {
+                    return refreshStream(state: &state, position: state.resumeSeek ?? state.currentTime)
+                }
                 if state.queue.indices.contains(state.index),
                    state.queue[state.index].audioURL == nil || state.error != nil {
                     // 地址请求被暂停、取址失败或播放器失败时，不能 resume 上一集或已失效的条目。
@@ -227,6 +256,7 @@ public struct PlayerFeature {
                 return .run { _ in await playerClient.resume() }
 
             case .pauseButtonTapped:
+                state.pauseRequested = state.signedStream != nil
                 state.isBuffering = false
                 if state.isResolving {
                     state.isResolving = false
@@ -326,6 +356,18 @@ public struct PlayerFeature {
                 state.rate = rate
                 return .run { _ in await playerClient.setRate(rate) }
 
+            case let .bufferingTimedOut(url):
+                guard state.bufferingStream == url else { return .none }
+                let position = state.resumeSeek ?? state.currentTime
+                if !state.retriedStream {
+                    return refreshStream(state: &state, position: position, retry: true)
+                }
+                // 第二次仍卡住，停止等待，保留断点供用户手动重试。
+                state.queue[state.index].audioURL = nil
+                state.resumeSeek = position
+                let recovery = restoreAfterFailedAdvance(state: &state, message: "播放超时，请重试")
+                return .concatenate(.run { _ in await playerClient.pause() }, recovery, nowPlayingUpdate(state))
+
             case let .playerStateUpdated(newState):
                 // Bar was dismissed: drop late ticks from the engine instead of resurrecting it.
                 if state.queue.isEmpty, state.currentItem == nil, newState.currentItem != nil {
@@ -340,9 +382,26 @@ public struct PlayerFeature {
                 if let queued = state.queue[safe: state.index], queued.audioURL == nil {
                     return .none
                 }
+                // 同一集重新签名后，旧地址的失败或暂停回调也可能晚到。
+                if let url = state.signedStream, let incoming = newState.currentItem, incoming.url != url {
+                    return .none
+                }
                 // Never clobber UI with an empty engine item during an active queue.
                 if newState.currentItem == nil, state.currentItem != nil {
                     return .none
+                }
+                if state.pauseRequested, newState.isPlaying { return .none }
+                if let url = state.signedStream, newState.currentItem?.url == url, !newState.didFinish,
+                   !state.pauseRequested {
+                    if newState.error != nil, state.isPlaying, !state.retriedStream {
+                        let position = state.resumeSeek ?? (newState.currentTime > 0 ? newState.currentTime : state.currentTime)
+                        return refreshStream(state: &state, position: position, retry: true)
+                    }
+                    // 系统音频中断结束时引擎自行恢复，可能没有经过播放按钮。
+                    if !state.isPlaying, newState.isPlaying, newState.error == nil,
+                       needsRefresh(state.queue[state.index]) {
+                        return refreshStream(state: &state, position: state.resumeSeek ?? newState.currentTime)
+                    }
                 }
                 let previousTime = state.currentTime
                 let previousPlaying = state.isPlaying
@@ -468,6 +527,7 @@ public struct PlayerFeature {
                 state.isResolving = false
                 state.isBuffering = true
                 state.queue[index].audioURL = audio.audioURL
+                state.queue[index].expiresAt = audio.expiresAt
                 state.queue[index].originalLyricURL = audio.originalLyricURL ?? state.queue[index].originalLyricURL
                 state.queue[index].explanationLyricURL = audio.explanationLyricURL ?? state.queue[index].explanationLyricURL
                 let item = playerItem(state.queue[index])
@@ -730,6 +790,27 @@ public struct PlayerFeature {
                 return .none
             }
         }
+        .onChange(of: \.bufferingStream) { _, state in
+            guard let url = state.bufferingStream else { return .cancel(id: BufferingTimer()) }
+            return .run { [clock] send in
+                try await clock.sleep(for: .seconds(45))
+                await send(.bufferingTimedOut(url))
+            }
+            .cancellable(id: BufferingTimer(), cancelInFlight: true)
+        }
+    }
+
+    private func needsRefresh(_ track: QueueTrack) -> Bool {
+        guard let url = track.audioURL, !url.isFileURL, let expiry = track.expiresAt else { return false }
+        return expiry.timeIntervalSince(now) <= 10 * 60
+    }
+
+    private func refreshStream(state: inout State, position: Double, retry: Bool = false) -> Effect<Action> {
+        state.retriedStream = retry
+        state.queue[state.index].audioURL = nil
+        state.currentTime = position
+        state.resumeSeek = position > 1 ? position : nil
+        return playCurrent(state: &state, revertTo: nil)
     }
 
     private func downloadTrack(state: inout State, index: Int) -> Effect<Action> {
@@ -744,7 +825,7 @@ public struct PlayerFeature {
                 let url: URL
                 var original = track.originalLyricURL
                 var explanation = track.explanationLyricURL
-                if let existing = track.audioURL, !existing.isFileURL {
+                if let existing = track.audioURL, !existing.isFileURL, !needsRefresh(track) {
                     url = existing
                 } else {
                     let resolved = try await trackResolver.resolve(track.sutraId, track.id)
@@ -772,14 +853,6 @@ public struct PlayerFeature {
 
     private func move(state: inout State, auto: Bool, forward: Bool) -> Effect<Action> {
         guard !state.queue.isEmpty else { return .none }
-        if auto, state.playMode == .single {
-            state.didFinish = false
-            state.currentTime = 0
-            return .run { _ in
-                await playerClient.seek(0)
-                await playerClient.resume()
-            }
-        }
         // Manual next/prev always follow list order (下一集/上一集).
         // Shuffle only affects auto-advance when a track finishes — otherwise
         // tapping next feels like a random jump to a far episode.
@@ -799,8 +872,13 @@ public struct PlayerFeature {
             return .none
         }
         if target == state.index, auto {
+            state.pauseRequested = false
             state.didFinish = false
             state.currentTime = 0
+            state.retriedStream = false
+            if needsRefresh(state.queue[state.index]) {
+                return refreshStream(state: &state, position: 0)
+            }
             return .run { _ in
                 await playerClient.seek(0)
                 await playerClient.resume()
@@ -845,6 +923,7 @@ public struct PlayerFeature {
         guard let previous = state.fallbackID,
               let index = state.queue.firstIndex(where: { $0.id == previous }) else { return .none }
         state.index = index
+        state.retriedStream = false
         state.pendingStartID = nil
         state.fallbackID = nil
         state.currentTime = state.fallbackTime
@@ -868,6 +947,7 @@ public struct PlayerFeature {
             state.fallbackTime = state.didFinish ? 0 : state.currentTime
         }
         state.index = index
+        state.retriedStream = false
         // Keep a cached signed URL when we already have one; clearing forced a
         // re-resolve on every skip and made next/prev feel dead while waiting.
         state.currentTime = 0
@@ -896,6 +976,10 @@ public struct PlayerFeature {
 
     private func playCurrent(state: inout State, revertTo: Int?) -> Effect<Action> {
         guard state.queue.indices.contains(state.index) else { return .none }
+        state.pauseRequested = false
+        if needsRefresh(state.queue[state.index]) {
+            state.queue[state.index].audioURL = nil
+        }
         let track = state.queue[state.index]
         let index = state.index
         let cue = state.resumeSeek
@@ -1069,6 +1153,7 @@ private extension Array {
 
 private struct PlayerClientCancellable: Hashable {}
 private struct RemoteCancellable: Hashable {}
+private struct BufferingTimer: Hashable {}
 private struct TrackResolveCancellable: Hashable {}
 private struct SleepTimerCancellable: Hashable {}
 private struct PlaylistDownloadsCancellable: Hashable {}

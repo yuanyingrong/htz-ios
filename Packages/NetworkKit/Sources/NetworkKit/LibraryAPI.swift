@@ -148,16 +148,26 @@ public enum LibraryAPI {
         )
     }
 
+    static let mediaSignatureLifetime = 4 * 60 * 60
+
     public static func fileURL(sutraId: String, itemId: String) async throws -> MediaFileURLs {
+        let requestedAt = Date()
         let response: APIResponse<SutraItemFileURLResponse> = try await NetworkManager<HTZAPI>()
-            .request(.sutraItemFileURL(sutraId: sutraId, sutraItemId: itemId, expireSeconds: 3600))
+            .request(.sutraItemFileURL(sutraId: sutraId, sutraItemId: itemId, expireSeconds: mediaSignatureLifetime))
             .eraseToAnyPublisher()
             .async()
-        let signed = response.data?.signedUrls
+        return mediaURLs(response.data, requestedAt: requestedAt)
+    }
+
+    static func mediaURLs(_ data: SutraItemFileURLResponse?, requestedAt: Date) -> MediaFileURLs {
+        let signed = data?.signedUrls
+        // 从发请求开始算，避免把网络耗时计入剩余有效期。兼容旧服务未返回时长的情况。
+        let lifetime = data?.expireSeconds ?? 3600
         return MediaFileURLs(
             audioURL: url(signed?.audio),
             originalLyricURL: url(signed?.originalLyric),
-            explanationLyricURL: url(signed?.explanationLyric)
+            explanationLyricURL: url(signed?.explanationLyric),
+            expiresAt: requestedAt.addingTimeInterval(TimeInterval(lifetime))
         )
     }
 

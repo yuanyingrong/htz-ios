@@ -4,11 +4,13 @@ public struct MediaFileURLs: Equatable, Sendable {
     public var audioURL: URL?
     public var originalLyricURL: URL?
     public var explanationLyricURL: URL?
+    public var expiresAt: Date?
 
-    public init(audioURL: URL?, originalLyricURL: URL? = nil, explanationLyricURL: URL? = nil) {
+    public init(audioURL: URL?, originalLyricURL: URL? = nil, explanationLyricURL: URL? = nil, expiresAt: Date? = nil) {
         self.audioURL = audioURL
         self.originalLyricURL = originalLyricURL
         self.explanationLyricURL = explanationLyricURL
+        self.expiresAt = expiresAt
     }
 }
 

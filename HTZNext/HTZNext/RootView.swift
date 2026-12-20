@@ -8,22 +8,18 @@ import PlayerFeature
 import AuthFeature
 import QuickNotes
 
-/// 悬浮播放条只在首页、专辑两个 Tab 的根页面显示，其余（我的、任何子页面）都不显示。
-/// It owns the `HTZChrome` subscription so a page appearing only re-evaluates this overlay.
-private struct MiniPlayerOverlay: View {
+/// 悬浮播放条画在首页、专辑两个 Tab 的 NavigationStack 根视图上（经 `htzTabRoot` 挂载），
+/// 推入子页面时随根视图一起被盖住，返回时与根视图同步露出，不再等子页面 `onDisappear` 才显示。
+private struct MiniPlayerAccessory: View {
     let store: StoreOf<PlayerFeature>
-    let pathOpen: Bool
     let hidesChrome: Bool
-    let selectedTab: Int
-    @ObservedObject private var chrome = HTZChrome.shared
 
     var body: some View {
         WithPerceptionTracking {
-            let inSubpage = chrome.isInSubpage || pathOpen
-            if store.currentItem != nil, !inSubpage, !hidesChrome, selectedTab == 0 || selectedTab == 1 {
+            if store.currentItem != nil, !hidesChrome {
                 NowPlayingBarView(store: store)
                     .padding(.horizontal, 10)
-                    .padding(.bottom, 64)
+                    .padding(.bottom, 6)
                     .transaction { $0.animation = nil }
             }
         }
@@ -93,11 +89,8 @@ struct RootView: View {
             @ComposableArchitecture.Bindable var authStore = authStore
             @ComposableArchitecture.Bindable var playerStore = playerStore
 
-            // 底栏画在每个 Tab 的根页面上，子页面盖住它。迷你播放条仍只在根页面显示。
-            // `HTZChrome` (pages pushed outside a TCA path) is observed by `MiniPlayerOverlay`, not here:
-            // observing it in this body re-ran the whole shell ~0.4s after every push, right as the
-            // push animation ended, and the nav title row visibly hitched.
-            let pathOpen = !homeStore.path.isEmpty || !albumStore.path.isEmpty || !profileStore.path.isEmpty || !quickNotesStore.path.isEmpty
+            // 底栏和迷你播放条都画在 Tab 的根页面上，子页面推入时直接盖住、返回时同步露出。
+            let miniPlayer = AnyView(MiniPlayerAccessory(store: playerStore, hidesChrome: hidesChrome))
 
             Group {
                 if authStore.isLoggedIn {
@@ -111,8 +104,10 @@ struct RootView: View {
                             switch id {
                             case 0:
                                 HomeView(store: homeStore, onShowAlbums: { selectedTab = 1 })
+                                    .environment(\.htzMiniPlayerAccessory, miniPlayer)
                             case 1:
                                 AlbumTabView(store: albumStore)
+                                    .environment(\.htzMiniPlayerAccessory, miniPlayer)
                             case Self.quickNotesTab:
                                 QuickNotesView(store: quickNotesStore, interactionCount: profileStore.interactionCount) {
                                     selectedTab = 2
@@ -126,14 +121,6 @@ struct RootView: View {
                                 Color.clear
                             }
                         }
-                    }
-                    .overlay(alignment: .bottom) {
-                        MiniPlayerOverlay(
-                            store: playerStore,
-                            pathOpen: pathOpen,
-                            hidesChrome: hidesChrome,
-                            selectedTab: selectedTab
-                        )
                     }
                     .onAppear {
                         syncQuickNotesFlags()

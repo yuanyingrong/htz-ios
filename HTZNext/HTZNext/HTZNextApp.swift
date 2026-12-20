@@ -293,6 +293,11 @@ struct HTZApp: App {
                     _ = WXApi.handleOpen(url, delegate: appDelegate)
                     #endif
                 }
+                .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { userActivity in
+                    #if !targetEnvironment(simulator)
+                    _ = WXApi.handleOpenUniversalLink(userActivity, delegate: appDelegate)
+                    #endif
+                }
         }
     }
 }

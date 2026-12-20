@@ -672,16 +672,28 @@ private struct HTZTabBarAccessoryKey: EnvironmentKey {
     static let defaultValue: AnyView? = nil
 }
 
+private struct HTZMiniPlayerAccessoryKey: EnvironmentKey {
+    static let defaultValue: AnyView? = nil
+}
+
 extension EnvironmentValues {
     /// The custom tab bar, drawn on each tab's NavigationStack root so destinations cover it.
     public var htzTabBarAccessory: AnyView? {
         get { self[HTZTabBarAccessoryKey.self] }
         set { self[HTZTabBarAccessoryKey.self] = newValue }
     }
+
+    /// The floating mini player bar, drawn on each eligible tab's NavigationStack root
+    /// right above the tab bar so pushed pages cover it and popping reveals it immediately.
+    public var htzMiniPlayerAccessory: AnyView? {
+        get { self[HTZMiniPlayerAccessoryKey.self] }
+        set { self[HTZMiniPlayerAccessoryKey.self] = newValue }
+    }
 }
 
 private struct HTZTabRootModifier: ViewModifier {
     @Environment(\.htzTabBarAccessory) private var accessory
+    @Environment(\.htzMiniPlayerAccessory) private var miniPlayer
     @Environment(\.scenePhase) private var scenePhase
     /// Pushed `htzPage` / H5 count. Dropping back to 0 is when the suspended bar usually appears.
     @ObservedObject private var chrome = HTZChrome.shared
@@ -696,6 +708,11 @@ private struct HTZTabRootModifier: ViewModifier {
         let root = VStack(spacing: 0) {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay(alignment: .bottom) {
+                    if let miniPlayer {
+                        miniPlayer
+                    }
+                }
             if let accessory {
                 // Paint the home-indicator band in layout height so white reaches the
                 // screen edge without depending on a background that NavigationStack

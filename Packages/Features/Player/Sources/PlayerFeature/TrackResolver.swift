@@ -48,7 +48,8 @@ extension TrackResolver: DependencyKey {
             return ResolvedAudio(
                 audioURL: audio,
                 originalLyricURL: urls.originalLyricURL,
-                explanationLyricURL: urls.explanationLyricURL
+                explanationLyricURL: urls.explanationLyricURL,
+                expiresAt: urls.expiresAt
             )
         },
         localFile: { DownloadCenter.shared.localFile(for: $0) },
