@@ -228,6 +228,16 @@ final class CheckInSyncTests: XCTestCase {
         XCTAssertEqual(fields["state"], "1")
     }
 
+    func testEightyPicksAdvanceAndDropsBackToGrowth() {
+        XCTAssertEqual(CheckInPayload.advanceScore, 80)
+        XCTAssertEqual(CheckInPayload.growthState(score: 80, day: PracticeDay(dayStart: date(20)), now: date(20, 9)), "2")
+        XCTAssertEqual(CheckInPayload.growthState(score: 100, day: PracticeDay(dayStart: date(20)), now: date(20, 9)), "2")
+        XCTAssertEqual(CheckInPayload.growthState(score: 79, day: PracticeDay(dayStart: date(20)), now: date(20, 9)), "1")
+        XCTAssertEqual(CheckInPayload.growthState(score: 50, day: PracticeDay(dayStart: date(20)), now: date(20, 9)), "1")
+        // 当天先到了精进、又把某项改小：50 分以上的日子，已有的 "2" 要被改写回 "1"，不留在原地。
+        XCTAssertEqual(build(strongDay(20), existing: ["state": "2"], now: date(20, 9))["state"], "1")
+    }
+
     func testBelowFiftyLeavesStateAloneUntilTheDayIsOver() {
         var day = PracticeDay(dayStart: date(20))
         day.zuoFirstMinutes = 45

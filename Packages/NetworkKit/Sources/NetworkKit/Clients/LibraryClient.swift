@@ -1,6 +1,17 @@
 import ComposableArchitecture
 import Foundation
 
+/// 十年持志一天的打卡记录：日期 + 「精气神」状态（`"2"` 精进 / `"1"` 长养 / `"0"` 没长养 / 空）。
+public struct CheckInRecord: Equatable, Sendable {
+    public var date: String
+    public var state: String
+
+    public init(date: String, state: String = "") {
+        self.date = date
+        self.state = state
+    }
+}
+
 @DependencyClient
 public struct LibraryClient: Sendable {
     public var albums: @Sendable () async throws -> [Album]
@@ -59,6 +70,8 @@ public struct LibraryClient: Sendable {
     public var checkInDates: @Sendable (_ userId: String, _ month: String) async -> [String] = { _, _ in [] }
     /// 全量打卡日期；`nil` = 接口失败，调用方按月回退。
     public var checkInAllDates: @Sendable (_ userId: String) async -> [String]? = { _ in nil }
+    /// 全量打卡记录（日期 + 状态，算长养 / 精进累乘用）；`nil` = 接口失败，调用方退回 `checkInAllDates`。
+    public var checkInAllRecords: @Sendable (_ userId: String) async -> [CheckInRecord]? = { _ in nil }
     /// 首页「我的团队」；`nil` = 请求失败，调用方保留上次结果。
     public var groupsDailyStatus: @Sendable (_ userId: String) async -> [GroupDailyStatus]? = { _ in nil }
     /// 首页「最新善本圈」；`nil` = 请求失败。
@@ -114,6 +127,7 @@ extension LibraryClient: DependencyKey {
         checkInStartMonth: { await LibraryAPI.checkInStartMonth(userId: $0) },
         checkInDates: { await LibraryAPI.checkInDates(userId: $0, month: $1) },
         checkInAllDates: { await LibraryAPI.checkInAllDates(userId: $0) },
+        checkInAllRecords: { await LibraryAPI.checkInAllRecords(userId: $0) },
         groupsDailyStatus: { await LibraryAPI.groupsDailyStatus(userId: $0) },
         shanbenCirclePreviews: { await LibraryAPI.shanbenCirclePreviews(force: $0) },
         checkInCirclePreviews: { await LibraryAPI.checkInCirclePreviews(force: $0) },

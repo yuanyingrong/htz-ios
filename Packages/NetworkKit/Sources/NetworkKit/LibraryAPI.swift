@@ -809,6 +809,17 @@ public enum LibraryAPI {
         return rows.compactMap { $0["date"] as? String }
     }
 
+    /// 全部打卡记录（日期 + 精气神状态）。失败返回 `nil`。
+    public static func checkInAllRecords(userId: String) async -> [CheckInRecord]? {
+        guard let data = try? await request(.checkInAll(userId: userId)),
+              let json = try? JSONSerialization.jsonObject(with: data) else { return nil }
+        let rows = (json as? [[String: Any]]) ?? arrayPayload(json as? [String: Any] ?? [:])
+        return rows.compactMap { row -> CheckInRecord? in
+            guard let date = row["date"] as? String else { return nil }
+            return CheckInRecord(date: date, state: string(row, "state"))
+        }
+    }
+
     /// 首页「我的团队」当日概况。成功返回列表（可空）；失败返回 `nil`（调用方保留上次结果）。
     /// 5 分钟内复用内存缓存，对齐安卓 `GroupStatusManager`。
     public static func groupsDailyStatus(userId: String, now: Date = Date()) async -> [GroupDailyStatus]? {

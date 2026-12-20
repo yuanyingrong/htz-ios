@@ -576,6 +576,16 @@ private struct CheckInCard: View {
                 number(summary.totalDays, "累计打卡")
             }
 
+            if summary.totalDays > 0 {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(CheckInGrowth.line(summary.monthGrowth, label: "本月"))
+                    Text(CheckInGrowth.line(summary.yearGrowth, label: "今年"))
+                }
+                .htzFont(12)
+                .foregroundColor(HTZColor.statsAccent)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
             HStack(spacing: 0) {
                 ForEach(summary.recent) { day in
                     VStack(spacing: 6) {

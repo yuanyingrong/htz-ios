@@ -17,11 +17,19 @@ public enum CheckInStats {
         public var totalDays = 0
         public var checkedInToday = false
         public var recent: [Day] = []
+        /// 本月 / 本年的长养、精进累乘（没打卡的日子不乘）。
+        public var monthGrowth = CheckInGrowth.Period()
+        public var yearGrowth = CheckInGrowth.Period()
 
         public init() {}
     }
 
-    public static func summary(dates: Set<String>, now: Date = Date(), calendar: Calendar = .current) -> Summary {
+    public static func summary(
+        dates: Set<String>,
+        states: [String: String] = [:],
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> Summary {
         var stats = Summary()
         stats.totalDays = dates.count
         let today = dayKey(now, calendar: calendar)
@@ -50,12 +58,30 @@ public enum CheckInStats {
 
         let monthPrefix = String(today.prefix(7))
         stats.monthDays = dates.filter { $0.hasPrefix(monthPrefix) }.count
+        stats.monthGrowth = CheckInGrowth.period(dates: dates, states: states, now: now, year: false, calendar: calendar)
+        stats.yearGrowth = CheckInGrowth.period(dates: dates, states: states, now: now, year: true, calendar: calendar)
         return stats
     }
 
     public static func load(unionid: String, library: LibraryClient) async -> Summary {
         guard !unionid.isEmpty else { return summary(dates: []) }
-        return summary(dates: await checkInDates(userId: unionid, library: library))
+        let result = await checkIn(userId: unionid, library: library)
+        return summary(dates: result.dates, states: result.states)
+    }
+
+    private static func checkIn(userId: String, library: LibraryClient) async -> (dates: Set<String>, states: [String: String]) {
+        // 优先全量记录（带精气神状态，算长养 / 精进累乘）；失败退回只有日期的接口，状态按长养算。
+        if let records = await library.checkInAllRecords(userId) {
+            var states: [String: String] = [:]
+            var dates = Set<String>()
+            for record in records {
+                guard let day = normalize(record.date) else { continue }
+                dates.insert(day)
+                states[day] = record.state
+            }
+            return (dates, states)
+        }
+        return (await checkInDates(userId: userId, library: library), [:])
     }
 
     private static func checkInDates(userId: String, library: LibraryClient) async -> Set<String> {

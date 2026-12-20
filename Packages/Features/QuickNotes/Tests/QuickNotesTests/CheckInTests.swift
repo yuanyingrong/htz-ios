@@ -68,9 +68,80 @@ final class CheckInTests: XCTestCase {
             XCTFail("monthly fallback should not run")
             return []
         }
+        library.checkInAllRecords = { _ in nil }
         library.checkInAllDates = { _ in ["2026-01-01", "2025-06-15", "2024-12-01"] }
         let summary = await CheckInStats.load(unionid: "u1", library: library)
         XCTAssertEqual(summary.totalDays, 3)
+    }
+
+    // MARK: 长养 / 精进累乘
+
+    private func shanghai() -> Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+        return calendar
+    }
+
+    func testGrowthTiersAndEmptyStateCountsAsGrowth() {
+        XCTAssertEqual(CheckInGrowth.tier(state: "2"), .advance)
+        XCTAssertEqual(CheckInGrowth.tier(state: "1"), .growth)
+        XCTAssertEqual(CheckInGrowth.tier(state: "0"), .low)
+        XCTAssertEqual(CheckInGrowth.tier(state: ""), .growth)
+        XCTAssertEqual(CheckInGrowth.tier(state: nil), .growth)
+    }
+
+    func testMonthAndYearGrowthMultiplyOnlyCheckedInDays() {
+        let calendar = shanghai()
+        let now = date("2026-12-11", calendar: calendar)
+        let dates: Set<String> = ["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-11-30", "2025-12-31", "2026-12-20"]
+        let states = ["2026-12-01": "1", "2026-12-02": "2", "2026-12-03": "0", "2026-12-04": "", "2026-11-30": "1", "2025-12-31": "2", "2026-12-20": "2"]
+        let month = CheckInGrowth.period(dates: dates, states: states, now: now, year: false, calendar: calendar)
+        XCTAssertEqual(month.checked, 4)
+        XCTAssertEqual(month.growthDays, 3)
+        XCTAssertEqual(month.advanceDays, 1)
+        XCTAssertEqual(month.lowDays, 1)
+        XCTAssertEqual(month.factor, 1.01 * 1.02 * 0.99 * 1.01, accuracy: 1e-12)
+        let year = CheckInGrowth.period(dates: dates, states: states, now: now, year: true, calendar: calendar)
+        XCTAssertEqual(year.checked, 5, "去年和未来的日子不算")
+        XCTAssertEqual(year.factor, 1.01 * 1.02 * 0.99 * 1.01 * 1.01, accuracy: 1e-12)
+        XCTAssertEqual(CheckInGrowth.period(dates: [], states: [:], now: now, year: true, calendar: calendar), CheckInGrowth.Period())
+    }
+
+    func testFullYearOfGrowthIsAbout37AndAdvanceAbout1377() {
+        XCTAssertEqual(pow(CheckInGrowth.growthFactor, 365), 37.78, accuracy: 0.01)
+        XCTAssertEqual(pow(CheckInGrowth.advanceFactor, 365), 1377.4, accuracy: 0.1)
+    }
+
+    func testGrowthTextsStayPositive() {
+        XCTAssertEqual(CheckInGrowth.factorText(1.3478), "1.35")
+        XCTAssertEqual(CheckInGrowth.factorText(37.78), "37.8")
+        XCTAssertEqual(CheckInGrowth.factorText(1377.4), "1,377")
+        let calendar = shanghai()
+        let now = date("2026-12-11", calendar: calendar)
+        let low = CheckInGrowth.period(dates: ["2026-12-01", "2026-12-02"], states: ["2026-12-01": "0", "2026-12-02": "0"], now: now, year: false, calendar: calendar)
+        let lines = [
+            CheckInGrowth.line(CheckInGrowth.Period(), label: "本月"),
+            CheckInGrowth.line(low, label: "本月"),
+            CheckInGrowth.line(CheckInGrowth.period(dates: ["2026-12-01", "2026-12-02"], states: ["2026-12-02": "2"], now: now, year: false, calendar: calendar), label: "本月")
+        ]
+        XCTAssertEqual(lines[2], "本月长养 2 天，其中精进 1 天，累乘 ×1.03")
+        XCTAssertFalse(lines[1].contains("0.9"), "低于 1 不报数字的跌幅")
+        for line in lines {
+            for word in ["还差", "断了", "中断", "失败", "倒数", "漏"] { XCTAssertFalse(line.contains(word)) }
+        }
+    }
+
+    func testLoadUsesRecordStatesWhenAvailable() async {
+        var library = LibraryClient()
+        library.checkInAllRecords = { _ in
+            [CheckInRecord(date: "2026-12-01", state: "2"), CheckInRecord(date: "2026-12-02", state: "0"), CheckInRecord(date: "bad", state: "1")]
+        }
+        library.checkInAllDates = { _ in
+            XCTFail("records succeeded, dates-only fallback should not run")
+            return []
+        }
+        let summary = await CheckInStats.load(unionid: "u1", library: library)
+        XCTAssertEqual(summary.totalDays, 2)
     }
 
     func testTurningOnCheckInLoadsItOnce() async {
@@ -79,6 +150,7 @@ final class CheckInTests: XCTestCase {
         } withDependencies: {
             $0.library.checkInStartMonth = { _ in nil }
             $0.library.checkInDates = { _, _ in [] }
+            $0.library.checkInAllRecords = { _ in nil }
             $0.library.checkInAllDates = { _ in [] }
         }
         store.exhaustivity = .off
