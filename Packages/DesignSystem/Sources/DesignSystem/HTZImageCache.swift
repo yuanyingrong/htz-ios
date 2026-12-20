@@ -27,6 +27,14 @@ public enum HTZImageCache {
         }
     }
 
+    public static func remove(for url: URL) {
+        Store.shared.remove(for: url)
+    }
+
+    public static func store(_ image: UIImage, for url: URL) {
+        Store.shared.store(image, for: url)
+    }
+
     public static func resetForTesting() {
         Store.shared.reset()
     }
@@ -71,6 +79,26 @@ private final class Store: @unchecked Sendable {
 
         let task = takeOrCreateTask(key: keys.last ?? keys[0], url: url, keys: keys)
         return await task.value
+    }
+
+    func remove(for url: URL) {
+        let keys = cacheKeys(for: url)
+        for key in keys {
+            memory.removeObject(forKey: key as NSString)
+            let file = directory.appendingPathComponent(filename(key))
+            try? fileManager.removeItem(at: file)
+        }
+    }
+
+    func store(_ image: UIImage, for url: URL) {
+        remove(for: url)
+        let keys = cacheKeys(for: url)
+        let stored = thumbnail(image)
+        let bytes = stored.jpegData(compressionQuality: 0.84) ?? Data()
+        remember(stored, keys: keys, cost: bytes.count)
+        if !bytes.isEmpty {
+            writeDisk(bytes, keys: keys)
+        }
     }
 
     func reset() {

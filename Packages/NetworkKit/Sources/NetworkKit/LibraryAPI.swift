@@ -586,6 +586,36 @@ public enum LibraryAPI {
             "province": profile.province,
             "city": profile.city
         ])))
+        WeChatProfileCache.save(nickname: profile.nickname, avatar: profile.avatar)
+    }
+
+    public static func uploadAvatar(_ jpegData: Data) async throws -> String {
+        guard let unionid = AuthManager.shared.unionid, !unionid.isEmpty else {
+            throw NetworkError.apiError("请先登录")
+        }
+        let url = try await AliyunOSS.uploadAvatar(jpegData, unionid: unionid, fetchKeys: fetchAliyunKeys)
+        let data = try await request(.userInfo(unionid: unionid))
+        let record = objectPayload(try jsonObject(data))
+        let parameters = try avatarParameters(record, unionid: unionid, url: url)
+        guard AuthManager.shared.unionid == unionid else { throw NetworkError.apiError("账号已切换") }
+        try ensureSuccess(await request(.updateUserInfo(parameters: parameters)))
+        if AuthManager.shared.unionid == unionid {
+            WeChatProfileCache.save(nickname: parameters["nickname"] ?? "", avatar: url)
+        }
+        return url
+    }
+
+    // Python UserInfoItem 全量更新，不能用页面上的部分资料覆盖服务端记录。
+    static func avatarParameters(_ record: [String: Any], unionid: String, url: String) throws -> [String: String] {
+        let fields = ["unionid", "nickname", "openid", "sex", "country", "province", "city",
+                      "language", "group_id", "telephone", "pwd", "sign", "note"]
+        guard !unionid.isEmpty, string(record, "unionid") == unionid,
+              fields.allSatisfy({ record[$0] is String || record[$0] is Int || record[$0] is NSNull }) else {
+            throw NetworkError.apiError("账号资料不完整，无法更新头像")
+        }
+        var result = ["headimgurl": url]
+        for field in fields { result[field] = string(record, field) }
+        return result
     }
 
     /// SMS codes go straight to Aliyun (same as Android); only the AK/SK comes from our server.

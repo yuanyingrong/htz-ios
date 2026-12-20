@@ -51,6 +51,7 @@ public struct LibraryClient: Sendable {
 
     public var profile: @Sendable () async throws -> UserProfile
     public var updateProfile: @Sendable (_ profile: UserProfile) async throws -> Void
+    public var uploadAvatar: @Sendable (_ jpegData: Data) async throws -> String = { _ in "" }
     public var sendSms: @Sendable (_ telephone: String) async throws -> Void
     public var bindTelephone: @Sendable (_ telephone: String, _ code: String) async throws -> Void
     public var loginWithPhone: @Sendable (_ telephone: String, _ code: String) async throws -> Void
@@ -117,6 +118,7 @@ extension LibraryClient: DependencyKey {
         markNotificationsRead: { await LibraryAPI.markNotificationsRead(ids: $0) },
         profile: { try await LibraryAPI.profile() },
         updateProfile: { try await LibraryAPI.updateProfile($0) },
+        uploadAvatar: { try await LibraryAPI.uploadAvatar($0) },
         sendSms: { try await LibraryAPI.sendSms(telephone: $0) },
         bindTelephone: { try await LibraryAPI.bindTelephone(telephone: $0, code: $1) },
         loginWithPhone: { try await LibraryAPI.loginWithPhone(telephone: $0, code: $1) },
