@@ -1,12 +1,12 @@
 import Foundation
 
 /// 长养 / 精进累乘：每天按「精气神」状态乘一个系数，和 H5 `checkinStats.js` 的 `growthSummary` 同一口径。
-/// 精进（`state = "2"`，养气功课 ≥80 分）×1.02，长养（≥50 分，或没有 state 的老记录 / 纯 H5 记录）×1.01，
-/// 打了卡但没长养（`"0"`）×0.99；**没打卡的日子不乘**（保持不变）。文案只往上说，累乘低于 1 不报跌幅。
+/// 精进（`state = "2"`，养气功课 ≥80 分）×1.02，长养（≥50 分，或没有 state 的老记录 / 纯 H5 记录）×1.01；
+/// **没打卡或低于 50 分（`"0"`）的日子不乘**（保持不变）。
 public enum CheckInGrowth {
     public static let advanceFactor = 1.02
     public static let growthFactor = 1.01
-    public static let lowFactor = 0.99
+    public static let lowFactor = 1.0
 
     public enum Tier: Equatable {
         case advance, growth, low

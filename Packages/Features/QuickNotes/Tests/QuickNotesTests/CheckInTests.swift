@@ -100,10 +100,10 @@ final class CheckInTests: XCTestCase {
         XCTAssertEqual(month.growthDays, 3)
         XCTAssertEqual(month.advanceDays, 1)
         XCTAssertEqual(month.lowDays, 1)
-        XCTAssertEqual(month.factor, 1.01 * 1.02 * 0.99 * 1.01, accuracy: 1e-12)
+        XCTAssertEqual(month.factor, 1.01 * 1.02 * 1.01, accuracy: 1e-12)
         let year = CheckInGrowth.period(dates: dates, states: states, now: now, year: true, calendar: calendar)
         XCTAssertEqual(year.checked, 5, "去年和未来的日子不算")
-        XCTAssertEqual(year.factor, 1.01 * 1.02 * 0.99 * 1.01 * 1.01, accuracy: 1e-12)
+        XCTAssertEqual(year.factor, 1.01 * 1.02 * 1.01 * 1.01, accuracy: 1e-12)
         XCTAssertEqual(CheckInGrowth.period(dates: [], states: [:], now: now, year: true, calendar: calendar), CheckInGrowth.Period())
     }
 
