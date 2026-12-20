@@ -20,6 +20,7 @@ public struct QuickNotesFeature {
         case alarms(AlarmListFeature)
         case practice(PracticeFeature)
         case customize(HubLayoutFeature)
+        case checkIn(CheckInFeature)
     }
 
     @ObservableState
@@ -58,6 +59,9 @@ public struct QuickNotesFeature {
         case observationTapped
         case alarmsTapped
         case practiceTapped
+        case checkInTapped
+        /// 首页快捷入口：回到日课根再打开对应页面。
+        case openShortcut(HomeDailyShortcut)
         /// A widget (or any `htznext://quicknotes/…` link) asked for a page.
         case open(QuickNotesLink)
         case path(StackActionOf<Path>)
@@ -161,6 +165,29 @@ public struct QuickNotesFeature {
 
             case .alarmsTapped:
                 state.path.append(.alarms(AlarmListFeature.State()))
+                return .none
+
+            case .checkInTapped:
+                guard state.showsCheckIn else { return .none }
+                state.path.append(.checkIn(CheckInFeature.State()))
+                return .none
+
+            case let .openShortcut(shortcut):
+                switch shortcut {
+                case .checkIn:
+                    guard state.showsCheckIn else { return .none }
+                    state.path.removeAll()
+                    state.path.append(.checkIn(CheckInFeature.State()))
+                case .wait:
+                    guard state.showsNotes else { return .none }
+                    return .send(.open(.wait))
+                case .practice:
+                    guard state.showsNotes else { return .none }
+                    return .send(.open(.practice))
+                case .deed:
+                    guard state.showsNotes else { return .none }
+                    return .send(.open(.deed))
+                }
                 return .none
 
             case let .open(link):
@@ -298,6 +325,7 @@ public struct QuickNotesView: View {
                 case let .alarms(store): AlarmListView(store: store)
                 case let .practice(store): PracticeView(store: store)
                 case let .customize(store): HubLayoutView(store: store)
+                case .checkIn: CheckInPage()
                 }
             }
         }
@@ -373,7 +401,7 @@ public struct QuickNotesView: View {
         case .deed:
             RecordCard(
                 icon: item.icon,
-                tint: HTZColor.trial,
+                tint: HTZColor.statsAccent,
                 title: item.title,
                 hint: "记下做过的一件好事",
                 stats: store.deedStats,
@@ -406,12 +434,10 @@ public struct QuickNotesView: View {
                 hint: store.alarmsTotal == 0 ? "按间隔响铃，最多 9 个" : "已开启 \(store.alarmsOn) 个，共 \(store.alarmsTotal) 个"
             ) { store.send(.alarmsTapped) }
         case .checkIn:
-            NavigationLink {
-                CheckInPage()
-            } label: {
+            Button { store.send(.checkInTapped) } label: {
                 CheckInCard(summary: store.checkIn)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(HTZPressButtonStyle())
         }
     }
 }

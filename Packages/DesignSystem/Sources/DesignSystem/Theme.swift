@@ -29,6 +29,8 @@ public enum HTZColor {
     public static let divider = Color(hex: 0xEEEEEE)
     public static let stroke = Color(hex: 0xE2E2E2)
     public static let field = Color(hex: 0xE8E8E8)
+    /// 搜索框填充，接近 iOS 搜索框在浅灰页面上的半透明灰。
+    public static let searchFill = Color(red: 118 / 255, green: 118 / 255, blue: 128 / 255, opacity: 0.12)
     public static let warm = Color(hex: 0xECE1D3)
     public static let statsAccent = Color(hex: 0xC08A4B)
     public static let statsTrack = Color(hex: 0xEDE4D8)
@@ -82,8 +84,6 @@ public enum HTZImage {
     public static var shareWeChat: Image { Image("htzShareWeChat", bundle: .module) }
     public static var shareMoments: Image { Image("htzShareMoments", bundle: .module) }
     public static var shareFavorite: Image { Image("htzShareFavorite", bundle: .module) }
-    /// `history_item.png` — the calendar button at the right of the search bar.
-    public static var historyButton: Image { Image("htzHistoryButton", bundle: .module) }
 }
 
 /// Android 同款四根音柱，列表用灰色，播放中的渐变按钮用白色。
@@ -145,7 +145,7 @@ public struct HTZCard<Content: View>: View {
     private let radius: CGFloat
     private let content: Content
 
-    public init(radius: CGFloat = 15, @ViewBuilder content: () -> Content) {
+    public init(radius: CGFloat = HTZRadius.card, @ViewBuilder content: () -> Content) {
         self.radius = radius
         self.content = content()
     }
@@ -171,19 +171,19 @@ public struct HTZSectionHeader: View {
     public var body: some View {
         HStack {
             Text(title)
-                .htzFont(17, weight: .semibold)
+                .htzFont(HTZType.pageTitle, weight: .semibold)
                 .foregroundColor(HTZColor.title)
             Spacer()
             if let actionTitle, let action {
                 Button(action: action) {
                     HStack(spacing: 2) {
                         Text(actionTitle)
-                        Image(systemName: "chevron.right").htzFont(11)
+                        HTZChevron()
                     }
-                    .htzFont(13)
+                    .htzFont(HTZType.secondary)
                     .foregroundColor(HTZColor.hint)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(HTZPressButtonStyle())
             }
         }
     }
@@ -224,15 +224,15 @@ public struct HTZMenuRow: View {
                     .resizable()
                     .scaledToFit()
                     .frame(width: 22, height: 22)
-                    .frame(width: 24)
+                    .frame(width: HTZSpacing.iconColumn)
             } else if let icon {
                 Image(systemName: icon)
-                    .htzFont(18)
-                    .foregroundColor(HTZColor.title)
-                    .frame(width: 24)
+                    .htzFont(18, weight: .medium)
+                    .foregroundColor(HTZColor.statsAccent)
+                    .frame(width: HTZSpacing.iconColumn)
             }
             Text(title)
-                .htzFont(15)
+                .htzFont(HTZType.body)
                 .foregroundColor(HTZColor.title)
             if showsDot {
                 Circle().fill(HTZColor.danger).frame(width: 7, height: 7)
@@ -245,12 +245,10 @@ public struct HTZMenuRow: View {
                     .lineLimit(1)
             }
             if showsChevron {
-                Image(systemName: "chevron.right")
-                    .htzFont(13)
-                    .foregroundColor(HTZColor.hint)
+                HTZChevron()
             }
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, HTZSpacing.cardInner)
         .frame(minHeight: 52)
         .background(HTZColor.card)
         .contentShape(Rectangle())
@@ -272,17 +270,17 @@ public struct HTZSwitchRow: View {
         Toggle(isOn: $isOn) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .htzFont(15)
+                    .htzFont(HTZType.body)
                     .foregroundColor(HTZColor.title)
                 if let subtitle {
                     Text(subtitle)
-                        .htzFont(12)
+                        .htzFont(HTZType.caption)
                         .foregroundColor(HTZColor.hint)
                 }
             }
         }
         .tint(HTZColor.switchOn)
-        .padding(.horizontal, 16)
+        .padding(.horizontal, HTZSpacing.cardInner)
         .frame(minHeight: 52)
         .background(HTZColor.card)
     }
@@ -300,6 +298,78 @@ public struct HTZDivider: View {
             .fill(HTZColor.divider)
             .frame(height: 0.5)
             .padding(.leading, leading)
+    }
+}
+
+/// 列表和卡片标题右侧统一的 ›：同一字号、半粗、hint 灰。
+public struct HTZChevron: View {
+    public init() {}
+
+    public var body: some View {
+        Image(systemName: "chevron.right")
+            .htzFont(HTZType.chevron, weight: .semibold)
+            .foregroundColor(HTZColor.hint)
+    }
+}
+
+/// 卡片标题行：24pt 图标列 + 16 semibold 标题 + 可选的「更多 ›」。
+public struct HTZCardHeader<Icon: View>: View {
+    private let title: String
+    private let icon: Icon
+    private let actionTitle: String?
+    private let action: (() -> Void)?
+
+    public init(
+        title: String,
+        icon: Icon,
+        actionTitle: String? = nil,
+        action: (() -> Void)? = nil
+    ) {
+        self.title = title
+        self.icon = icon
+        self.actionTitle = actionTitle
+        self.action = action
+    }
+
+    public var body: some View {
+        HStack(spacing: 8) {
+            icon
+                .frame(width: HTZSpacing.iconColumn, height: HTZSpacing.iconColumn)
+            Text(title)
+                .htzFont(HTZType.cardTitle, weight: .semibold)
+                .foregroundColor(HTZColor.title)
+            Spacer(minLength: 0)
+            if let actionTitle {
+                if let action {
+                    Button(action: action) { trailing(actionTitle) }
+                        .buttonStyle(HTZPressButtonStyle())
+                } else {
+                    trailing(actionTitle)
+                }
+            }
+        }
+        .frame(minHeight: HTZSpacing.minTap)
+    }
+
+    private func trailing(_ text: String) -> some View {
+        HStack(spacing: 4) {
+            Text(text).htzFont(HTZType.secondary)
+            HTZChevron()
+        }
+        .foregroundColor(HTZColor.hint)
+        .frame(minHeight: HTZSpacing.minTap)
+        .contentShape(Rectangle())
+    }
+}
+
+/// 按下时轻微变淡，卡片和列表行不再是「死」的。
+public struct HTZPressButtonStyle: ButtonStyle {
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.72 : 1)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
 
@@ -349,7 +419,7 @@ public struct HTZBadge: View {
 
     public var body: some View {
         Text(text)
-            .htzFont(9, weight: .medium)
+            .htzFont(10, weight: .medium)
             .foregroundColor(.white)
             .padding(.horizontal, 5)
             .padding(.vertical, 2)
@@ -367,9 +437,9 @@ public struct HTZBadge: View {
     @ViewBuilder
     private var background: some View {
         switch kind {
-        case .paid: RoundedRectangle(cornerRadius: 10).fill(HTZColor.cta)
-        case .purchased: RoundedRectangle(cornerRadius: 10).fill(HTZColor.statsAccent)
-        case .trial: RoundedRectangle(cornerRadius: 8).fill(HTZColor.trial)
+        case .paid: RoundedRectangle(cornerRadius: HTZRadius.thumbnail, style: .continuous).fill(HTZColor.cta)
+        case .purchased: RoundedRectangle(cornerRadius: HTZRadius.thumbnail, style: .continuous).fill(HTZColor.statsAccent)
+        case .trial: RoundedRectangle(cornerRadius: HTZRadius.thumbnail, style: .continuous).fill(HTZColor.trial)
         }
     }
 }

@@ -214,25 +214,29 @@ public struct ProfileView: View {
         WithPerceptionTracking {
             NavigationStack(path: $store.scope(state: \.path, action: \.path)) {
                 ScrollView {
-                    VStack(spacing: 10) {
+                    VStack(spacing: HTZSpacing.cardGap) {
                         header
                         studyStrip
                         VStack(spacing: 0) {
-                            menu(HTZImage.favorite, "我的收藏") { store.send(.favoritesTapped) }
+                            menu("star", "我的收藏") { store.send(.favoritesTapped) }
                             HTZDivider(leading: 52)
-                            menu(HTZImage.history, "播放历史") { store.send(.historyTapped) }
+                            menu("clock", "播放历史") { store.send(.historyTapped) }
                             HTZDivider(leading: 52)
-                            menu(HTZImage.download, "下载管理") { store.send(.downloadsTapped) }
+                            menu("arrow.down.circle", "下载管理") { store.send(.downloadsTapped) }
                         }
+                        .clipShape(RoundedRectangle(cornerRadius: HTZRadius.card, style: .continuous))
                         VStack(spacing: 0) {
-                            menu(HTZImage.notification, "系统通知", dot: store.unreadNotices > 0) { store.send(.notificationsTapped) }
+                            menu("bell", "系统通知", dot: store.unreadNotices > 0) { store.send(.notificationsTapped) }
                             HTZDivider(leading: 52)
                             menu("text.bubble", "意见反馈") { store.send(.feedbackTapped) }
                             HTZDivider(leading: 52)
-                            menu(HTZImage.settings, "系统设置") { store.send(.settingsTapped) }
+                            menu("gearshape", "系统设置") { store.send(.settingsTapped) }
                         }
+                        .clipShape(RoundedRectangle(cornerRadius: HTZRadius.card, style: .continuous))
                         footer
                     }
+                    .padding(.horizontal, HTZSpacing.pageHorizontal)
+                    .padding(.top, 8)
                     .padding(.bottom, 120)
                 }
                 .htzTabRoot()
@@ -274,16 +278,14 @@ public struct ProfileView: View {
                         .lineLimit(1)
                 }
                 Spacer()
-                Image(systemName: "chevron.right")
-                    .htzFont(13)
-                    .foregroundColor(HTZColor.hint)
+                HTZChevron()
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 24)
-            .padding(.bottom, 20)
+            .padding(.horizontal, HTZSpacing.cardInner)
+            .padding(.vertical, 16)
             .background(HTZColor.card)
+            .clipShape(RoundedRectangle(cornerRadius: HTZRadius.card, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(HTZPressButtonStyle())
     }
 
     /// 学习概览: the three numbers a student looks for first, taken from the same study record as the home page.
@@ -299,6 +301,7 @@ public struct ProfileView: View {
         }
         .padding(.vertical, 18)
         .background(HTZColor.card)
+        .clipShape(RoundedRectangle(cornerRadius: HTZRadius.card, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 
@@ -316,18 +319,10 @@ public struct ProfileView: View {
         .padding(.bottom, 8)
     }
 
-    /// 位图图标（与 Android 同款，见 `HTZImage`）。
-    private func menu(_ image: Image, _ title: String, dot: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HTZMenuRow(image: image, title: title, showsDot: dot)
-        }
-        .buttonStyle(.plain)
-    }
-
     private func menu(_ icon: String, _ title: String, dot: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HTZMenuRow(icon: icon, title: title, showsDot: dot)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(HTZPressButtonStyle())
     }
 }

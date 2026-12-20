@@ -224,7 +224,7 @@ struct SettingsView: View {
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(12)
+                .padding(HTZSpacing.pageHorizontal)
             }
             .htzPage("系统设置")
             .htzToast($store.toast)
@@ -297,7 +297,7 @@ struct SettingsView: View {
 
     private func group<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         VStack(spacing: 0, content: content)
-            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .clipShape(RoundedRectangle(cornerRadius: HTZRadius.card, style: .continuous))
     }
 }
 
@@ -315,14 +315,14 @@ private struct AccountSecurityView: View {
                         .buttonStyle(.plain)
                         .disabled(store.isDeletingAccount)
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .clipShape(RoundedRectangle(cornerRadius: HTZRadius.card, style: .continuous))
 
                     Text("申请注销后，账号将在 7 天后永久删除。期间重新登录即可撤销注销。")
                         .htzFont(13)
                         .foregroundColor(HTZColor.hint)
                         .padding(.horizontal, 4)
                 }
-                .padding(12)
+                .padding(HTZSpacing.pageHorizontal)
             }
             .htzPage("账号与安全")
             .htzToast($store.toast)

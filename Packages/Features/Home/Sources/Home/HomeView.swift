@@ -7,46 +7,44 @@ import PlayerFeature
 public struct HomeView: View {
     @Perception.Bindable var store: StoreOf<HomeFeature>
     var onShowAlbums: () -> Void
+    var onShortcut: (HomeShortcut) -> Void
     /// 与安卓一致：日课/打卡开关关掉时不展示「我的团队」。
     @Shared(.quickNotesEnabled) private var quickNotesEnabled
 
-    public init(store: StoreOf<HomeFeature>, onShowAlbums: @escaping () -> Void = {}) {
+    public init(
+        store: StoreOf<HomeFeature>,
+        onShowAlbums: @escaping () -> Void = {},
+        onShortcut: @escaping (HomeShortcut) -> Void = { _ in }
+    ) {
         self.store = store
         self.onShowAlbums = onShowAlbums
+        self.onShortcut = onShortcut
     }
 
     public var body: some View {
         WithPerceptionTracking {
             NavigationStack(path: $store.scope(state: \.path, action: \.path)) {
                 VStack(spacing: 0) {
-                    LibrarySearchBar(
-                        onSearch: { store.send(.searchTapped) },
-                        onHistory: { store.send(.historyMoreTapped) }
-                    )
+                    LibrarySearchBar(onSearch: { store.send(.searchTapped) })
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 10) {
-                            recommendations
-                            if !store.recentHistories.isEmpty {
-                                historyCard
+                        VStack(alignment: .leading, spacing: HTZSpacing.cardGap) {
+                            homeCards
+                            if !store.layout.visible(showsDailyCourse: quickNotesEnabled).isEmpty {
+                                editHomeButton
                             }
-                            if quickNotesEnabled {
-                                groupCard
-                            }
-                            shanbenCircleCard
-                            if quickNotesEnabled {
-                                checkInCircleCard
-                            }
-                            studyCard
                         }
-                        .padding(.horizontal, 20)
-                        .padding(.top, 4)
+                        .padding(.horizontal, HTZSpacing.pageHorizontal)
+                        .padding(.top, 8)
                         .padding(.bottom, 140)
                     }
                     .refreshable { store.send(.refresh) }
                 }
                 .htzTabRoot()
                 .toolbar(.hidden, for: .navigationBar)
-                .onAppear { store.send(.onAppear) }
+                .onAppear {
+                    store.send(.onAppear)
+                    store.send(.layoutReturned)
+                }
                 .htzToast($store.toast)
             } destination: { store in
                 LibraryDestination(store: store)
@@ -54,56 +52,168 @@ public struct HomeView: View {
         }
     }
 
-    private var recommendations: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HomeModuleHeader(
-                title: "推荐专辑",
-                icon: HTZImage.waveTitle.resizable().frame(width: 25, height: 20),
-                actionTitle: "更多",
-                actionColor: HTZColor.title,
-                action: onShowAlbums
-            )
-
-            if store.isLoading && store.albums.isEmpty && store.recommendations.isEmpty {
-                Text("正在加载推荐内容…")
-                    .htzFont(13)
-                    .foregroundColor(HTZColor.hint)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 28)
-            } else if let error = store.errorMessage, store.albums.isEmpty {
-                VStack(spacing: 12) {
-                    Text(error)
-                        .htzFont(14)
-                        .foregroundColor(HTZColor.hint)
-                    Button("重试") { store.send(.refresh) }
-                        .buttonStyle(HTZPillButtonStyle())
-                }
+    /// 放在卡片末尾，用灰色文字，不跟搜索框和卡片抢视线。
+    private var editHomeButton: some View {
+        Button {
+            store.send(.customizeTapped(showsDailyCourse: quickNotesEnabled))
+        } label: {
+            Text("编辑首页")
+                .htzFont(HTZType.secondary)
+                .foregroundColor(HTZColor.hint)
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 24)
-            } else if !store.recommendations.isEmpty {
-                ForEach(Array(store.recommendations.enumerated()), id: \.element.id) { index, item in
-                    Button {
-                        store.send(.recommendationTapped(item))
-                    } label: {
-                        RecommendationBanner(title: item.name, imageUrl: item.imageUrl, index: index)
-                    }
-                    .buttonStyle(.plain)
-                }
-            } else if !store.albums.isEmpty {
-                ForEach(Array(store.albums.prefix(3).enumerated()), id: \.element.id) { index, album in
-                    Button {
-                        store.send(.albumTapped(album))
-                    } label: {
-                        RecommendationBanner(title: album.name, imageUrl: nil, index: index)
-                    }
-                    .buttonStyle(.plain)
-                }
-            } else {
-                Text("暂无推荐内容，下拉可刷新")
-                    .htzFont(13)
+                .frame(minHeight: HTZSpacing.minTap)
+        }
+        .buttonStyle(HTZPressButtonStyle())
+        .accessibilityLabel("自定义首页")
+    }
+
+    @ViewBuilder
+    private var homeCards: some View {
+        let items = store.layout.visible(showsDailyCourse: quickNotesEnabled)
+        if items.isEmpty {
+            VStack(spacing: 10) {
+                Text("首页上的卡片都藏起来了")
+                    .htzFont(HTZType.body)
+                    .foregroundColor(HTZColor.secondary)
+                Button("去打开") { store.send(.customizeTapped(showsDailyCourse: quickNotesEnabled)) }
+                    .buttonStyle(HTZPressButtonStyle())
+                    .htzFont(HTZType.secondary)
                     .foregroundColor(HTZColor.hint)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 28)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 40)
+        } else {
+            ForEach(items, id: \.self) { item in
+                homeCard(item)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func homeCard(_ item: HomeItem) -> some View {
+        switch item {
+        case .shortcuts:
+            shortcutCard
+        case .recommendations:
+            recommendations
+        case .history:
+            if !store.recentHistories.isEmpty { historyCard }
+        case .group:
+            groupCard
+        case .shanbenCircle:
+            shanbenCircleCard
+        case .checkInCircle:
+            checkInCircleCard
+        case .study:
+            studyCard
+        }
+    }
+
+    private var shortcutCard: some View {
+        HTZCard {
+            VStack(alignment: .leading, spacing: 4) {
+                HTZCardHeader(
+                    title: "快捷入口",
+                    icon: Image(systemName: "square.grid.2x2")
+                        .htzFont(16, weight: .medium)
+                        .foregroundColor(HTZColor.statsAccent)
+                )
+                HStack(spacing: 0) {
+                    ForEach(HomeShortcut.allCases, id: \.self) { shortcut in
+                        Button {
+                            if AuthManager.shared.unionid == nil {
+                                store.send(.groupTapped)
+                            } else {
+                                onShortcut(shortcut)
+                            }
+                        } label: {
+                            VStack(spacing: 8) {
+                                Image(systemName: shortcut.icon)
+                                    .htzFont(18, weight: .medium)
+                                    .foregroundColor(HTZColor.statsAccent)
+                                    .frame(width: 44, height: 44)
+                                    .background(
+                                        HTZColor.statsAccent.opacity(0.12),
+                                        in: RoundedRectangle(cornerRadius: HTZRadius.md, style: .continuous)
+                                    )
+                                Text(shortcut.title)
+                                    .htzFont(HTZType.caption)
+                                    .foregroundColor(HTZColor.title)
+                                    .lineLimit(1)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .frame(minHeight: HTZSpacing.minTap)
+                        }
+                        .buttonStyle(HTZPressButtonStyle())
+                    }
+                }
+                .padding(.bottom, 8)
+            }
+            .padding(.horizontal, HTZSpacing.cardInner)
+            .padding(.vertical, 8)
+        }
+    }
+
+    private var recommendations: some View {
+        WithPerceptionTracking {
+            HTZCard {
+                VStack(alignment: .leading, spacing: 12) {
+                    HTZCardHeader(
+                        title: "推荐专辑",
+                        icon: HTZImage.waveTitle
+                            .renderingMode(.template)
+                            .resizable()
+                            .scaledToFit()
+                            .foregroundColor(HTZColor.statsAccent),
+                        actionTitle: "更多",
+                        action: onShowAlbums
+                    )
+
+                    if store.isLoading && store.albums.isEmpty && store.recommendations.isEmpty {
+                        Text("正在加载推荐内容…")
+                            .htzFont(HTZType.secondary)
+                            .foregroundColor(HTZColor.hint)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 28)
+                    } else if let error = store.errorMessage, store.albums.isEmpty {
+                        VStack(spacing: 12) {
+                            Text(error)
+                                .htzFont(HTZType.secondary)
+                                .foregroundColor(HTZColor.hint)
+                            Button("重试") { store.send(.refresh) }
+                                .buttonStyle(HTZPillButtonStyle())
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 24)
+                    } else if !store.recommendations.isEmpty {
+                        ForEach(Array(store.recommendations.enumerated()), id: \.element.id) { index, item in
+                            Button {
+                                store.send(.recommendationTapped(item))
+                            } label: {
+                                RecommendationBanner(title: item.name, imageUrl: item.imageUrl, index: index)
+                            }
+                            .buttonStyle(HTZPressButtonStyle())
+                        }
+                    } else if !store.albums.isEmpty {
+                        ForEach(Array(store.albums.prefix(3).enumerated()), id: \.element.id) { index, album in
+                            Button {
+                                store.send(.albumTapped(album))
+                            } label: {
+                                RecommendationBanner(title: album.name, imageUrl: nil, index: index)
+                            }
+                            .buttonStyle(HTZPressButtonStyle())
+                        }
+                    } else {
+                        Text("暂无推荐内容，下拉可刷新")
+                            .htzFont(HTZType.secondary)
+                            .foregroundColor(HTZColor.hint)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 28)
+                    }
+                }
+                .padding(.horizontal, HTZSpacing.cardInner)
+                .padding(.top, 8)
+                .padding(.bottom, HTZSpacing.cardInner)
             }
         }
     }
@@ -115,11 +225,10 @@ public struct HomeView: View {
             let durations = store.historyDurations
             HTZCard {
                 VStack(alignment: .leading, spacing: 4) {
-                    HomeModuleHeader(
+                    HTZCardHeader(
                         title: "收听历史",
-                        icon: Image(systemName: "clock").htzFont(16).foregroundColor(HTZColor.secondary),
-                        actionTitle: "更多",
-                        actionColor: HTZColor.title
+                        icon: Image(systemName: "clock").htzFont(16, weight: .medium).foregroundColor(HTZColor.statsAccent),
+                        actionTitle: "更多"
                     ) { store.send(.historyMoreTapped) }
                     ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                         Button {
@@ -130,12 +239,12 @@ public struct HomeView: View {
                                 cover: CoverLookup.url(covers[item.sutraId], fallback: item.cover)
                             )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(HTZPressButtonStyle())
                         if index < items.count - 1 { HTZDivider(leading: 56) }
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 7)
+                .padding(.horizontal, HTZSpacing.cardInner)
+                .padding(.vertical, 8)
             }
         }
     }
@@ -150,14 +259,14 @@ public struct HomeView: View {
                     } label: {
                         card
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(HTZPressButtonStyle())
                 } else {
                     Button {
                         store.send(.groupTapped)
                     } label: {
                         card
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(HTZPressButtonStyle())
                 }
             }
         }
@@ -168,12 +277,10 @@ public struct HomeView: View {
         let ready = store.groupsReady
         return HTZCard {
             VStack(alignment: .leading, spacing: 4) {
-                HomeModuleHeader(
+                HTZCardHeader(
                     title: "我的团队",
-                    icon: Image(systemName: "person.2.fill").htzFont(15).foregroundColor(HTZColor.secondary),
-                    actionTitle: "去查看",
-                    actionColor: HTZColor.statsAccent,
-                    actionSize: 13
+                    icon: Image(systemName: "person.2").htzFont(16, weight: .medium).foregroundColor(HTZColor.statsAccent),
+                    actionTitle: "去查看"
                 )
                 if ready, groups.isEmpty {
                     Text("还没有加入团队，点击去查看")
@@ -206,8 +313,8 @@ public struct HomeView: View {
                     }
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
+            .padding(.horizontal, HTZSpacing.cardInner)
+            .padding(.vertical, 8)
         }
     }
 
@@ -215,7 +322,7 @@ public struct HomeView: View {
         WithPerceptionTracking {
             circlePreviewCard(
                 title: "最新善本圈",
-                icon: Image(systemName: "leaf.fill").htzFont(15).foregroundColor(HTZColor.trial),
+                icon: Image(systemName: "leaf").htzFont(16, weight: .medium).foregroundColor(HTZColor.statsAccent),
                 posts: store.shanbenCircle,
                 ready: store.shanbenCircleReady,
                 failed: store.shanbenCircleFailed,
@@ -233,7 +340,7 @@ public struct HomeView: View {
             let firstDate = store.checkInCircle.first?.date
             circlePreviewCard(
                 title: "最新打卡圈",
-                icon: Image(systemName: "checkmark.seal.fill").htzFont(15).foregroundColor(HTZColor.statsAccent),
+                icon: Image(systemName: "checkmark.seal").htzFont(16, weight: .medium).foregroundColor(HTZColor.statsAccent),
                 posts: store.checkInCircle,
                 ready: store.checkInCircleReady,
                 failed: store.checkInCircleFailed,
@@ -265,26 +372,22 @@ public struct HomeView: View {
                     NavigationLink {
                         TenYearsGroupPage(interactionURL: headerURL, source: source)
                     } label: {
-                        HomeModuleHeader(
+                        HTZCardHeader(
                             title: title,
                             icon: icon,
-                            actionTitle: "去看看",
-                            actionColor: HTZColor.statsAccent,
-                            actionSize: 13
+                            actionTitle: "去看看"
                         )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(HTZPressButtonStyle())
                 } else {
                     Button { store.send(.groupTapped) } label: {
-                        HomeModuleHeader(
+                        HTZCardHeader(
                             title: title,
                             icon: icon,
-                            actionTitle: "去看看",
-                            actionColor: HTZColor.statsAccent,
-                            actionSize: 13
+                            actionTitle: "去看看"
                         )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(HTZPressButtonStyle())
                 }
 
                 if posts.isEmpty {
@@ -327,12 +430,12 @@ public struct HomeView: View {
                             } label: {
                                 row
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(HTZPressButtonStyle())
                         } else {
                             Button { store.send(.groupTapped) } label: {
                                 row
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(HTZPressButtonStyle())
                         }
 
                         if index < posts.count - 1 {
@@ -341,8 +444,8 @@ public struct HomeView: View {
                     }
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
+            .padding(.horizontal, HTZSpacing.cardInner)
+            .padding(.vertical, 8)
         }
     }
 
@@ -353,9 +456,9 @@ public struct HomeView: View {
             let study = store.study
             HTZCard {
                 VStack(alignment: .leading, spacing: 12) {
-                    HomeModuleHeader(
+                    HTZCardHeader(
                         title: "学习统计",
-                        icon: Image(systemName: "chart.bar.xaxis").htzFont(16).foregroundColor(HTZColor.secondary)
+                        icon: Image(systemName: "chart.bar").htzFont(16, weight: .medium).foregroundColor(HTZColor.statsAccent)
                     )
                     HStack {
                         let parts = study.totalParts
@@ -388,8 +491,8 @@ public struct HomeView: View {
                     }
                     .frame(height: 78, alignment: .bottom)
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 14)
+                .padding(.horizontal, HTZSpacing.cardInner)
+                .padding(.vertical, 8)
             }
         }
     }
@@ -414,82 +517,30 @@ public struct HomeView: View {
     }
 }
 
-/// Search entry shared by the Home and Album tabs: grey search field + the calendar button that opens the listening history.
+/// 首页和专辑页共用的搜索入口。胶囊搜索框，左右落在页面外沿线上。
 struct LibrarySearchBar: View {
     var onSearch: () -> Void
-    var onHistory: () -> Void
 
     var body: some View {
-        HStack(spacing: 20) {
-            Button(action: onSearch) {
-                HStack(spacing: 15) {
-                    Image(systemName: "magnifyingglass")
-                        .htzFont(14, weight: .semibold)
-                        .frame(width: 16)
-                    Text("搜索专辑、原文、讲解")
-                        .htzFont(14)
-                    Spacer()
-                }
-                .foregroundColor(HTZColor.secondary)
-                .padding(.leading, 20)
-                .frame(height: 33)
-                .background(HTZColor.field, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .contentShape(Rectangle())
+        Button(action: onSearch) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .htzFont(15, weight: .medium)
+                Text("搜索专辑、原文、讲解")
+                    .htzFont(HTZType.body)
+                Spacer(minLength: 0)
             }
-            .buttonStyle(.plain)
-
-            Button(action: onHistory) {
-                HTZImage.historyButton
-                    .resizable()
-                    .frame(width: 25, height: 25)
-                    .frame(width: 33, height: 33)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("收听历史")
+            .foregroundColor(HTZColor.secondary)
+            .padding(.horizontal, 14)
+            .frame(height: 40)
+            .background(HTZColor.searchFill, in: Capsule())
+            .contentShape(Capsule())
         }
-        .padding(.leading, 16)
-        .padding(.trailing, 14)
+        .buttonStyle(HTZPressButtonStyle())
+        .padding(.horizontal, HTZSpacing.pageHorizontal)
         .padding(.top, 8)
         .padding(.bottom, 8)
-    }
-}
-
-/// Module title row used on the Home cards: 18 pt icon, 16 pt bold title, optional trailing action with a small chevron.
-private struct HomeModuleHeader<Icon: View>: View {
-    let title: String
-    let icon: Icon
-    var actionTitle: String?
-    var actionColor: Color = HTZColor.title
-    var actionSize: CGFloat = 14
-    var action: (() -> Void)?
-
-    var body: some View {
-        HStack(spacing: 6) {
-            icon
-            Text(title)
-                .htzFont(16, weight: .bold)
-                .foregroundColor(HTZColor.title)
-            Spacer(minLength: 0)
-            if let actionTitle {
-                if let action {
-                    Button(action: action) { trailing(actionTitle) }
-                        .buttonStyle(.plain)
-                } else {
-                    trailing(actionTitle)
-                }
-            }
-        }
-        .frame(minHeight: 28)
-    }
-
-    private func trailing(_ text: String) -> some View {
-        HStack(spacing: 4) {
-            Text(text).htzFont(actionSize)
-            Image(systemName: "chevron.right").htzFont(10, weight: .semibold)
-        }
-        .foregroundColor(actionColor)
-        .contentShape(Rectangle())
+        .accessibilityLabel("搜索")
     }
 }
 
@@ -504,6 +555,8 @@ struct LibraryDestination: View {
             HistoryView(store: store)
         case let .search(store):
             SearchView(store: store)
+        case let .homeLayout(store):
+            HomeLayoutView(store: store)
         }
     }
 }
@@ -539,21 +592,21 @@ private struct RecommendationBanner: View {
                 .clipped()
 
             Text(title)
-                .htzFont(15, weight: .bold)
+                .htzFont(HTZType.body, weight: .semibold)
                 .foregroundColor(HTZColor.title)
                 .lineLimit(1)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 7)
                 .background(
-                    RoundedRectangle(cornerRadius: 10)
+                    RoundedRectangle(cornerRadius: HTZRadius.md, style: .continuous)
                         .fill(Color.white.opacity(0.55))
-                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.7), lineWidth: 1))
+                        .overlay(RoundedRectangle(cornerRadius: HTZRadius.md, style: .continuous).stroke(Color.white.opacity(0.7), lineWidth: 1))
                 )
                 .padding(.leading, 13)
                 .padding(.trailing, 48)
         }
         .frame(height: 70)
-        .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: HTZRadius.md, style: .continuous))
         .contentShape(Rectangle())
     }
 }

@@ -18,7 +18,7 @@ private struct MiniPlayerAccessory: View {
         WithPerceptionTracking {
             if store.currentItem != nil, !hidesChrome {
                 NowPlayingBarView(store: store)
-                    .padding(.horizontal, 10)
+                    .padding(.horizontal, HTZSpacing.pageHorizontal)
                     .padding(.bottom, 6)
                     .transaction { $0.animation = nil }
             }
@@ -79,6 +79,21 @@ struct RootView: View {
         quickNotesStore.send(.open(link))
     }
 
+    /// 首页快捷入口：切到日课，再打开对应页面。日课没开时什么都不做。
+    private func openHomeShortcut(_ shortcut: HomeShortcut) {
+        guard showsQuickNotesTab else { return }
+        syncQuickNotesFlags()
+        selectedTab = Self.quickNotesTab
+        let mapped: HomeDailyShortcut
+        switch shortcut {
+        case .checkIn: mapped = .checkIn
+        case .wait: mapped = .wait
+        case .practice: mapped = .practice
+        case .deed: mapped = .deed
+        }
+        quickNotesStore.send(.openShortcut(mapped))
+    }
+
     private func syncQuickNotesFlags() {
         quickNotesStore.send(.flagsChanged(notes: quickNotesEnabled, checkIn: checkInEnabled))
         if !showsQuickNotesTab, selectedTab == Self.quickNotesTab { selectedTab = 0 }
@@ -103,7 +118,11 @@ struct RootView: View {
                         WithPerceptionTracking {
                             switch id {
                             case 0:
-                                HomeView(store: homeStore, onShowAlbums: { selectedTab = 1 })
+                                HomeView(
+                                    store: homeStore,
+                                    onShowAlbums: { selectedTab = 1 },
+                                    onShortcut: openHomeShortcut
+                                )
                                     .environment(\.htzMiniPlayerAccessory, miniPlayer)
                             case 1:
                                 AlbumTabView(store: albumStore)

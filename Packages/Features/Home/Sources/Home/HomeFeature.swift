@@ -9,6 +9,7 @@ public enum LibraryPath {
     case albumDetail(AlbumDetailFeature)
     case history(HistoryFeature)
     case search(SearchFeature)
+    case homeLayout(HomeLayoutFeature)
 }
 
 @Reducer
@@ -42,6 +43,7 @@ public struct HomeFeature {
         /// One silent retry after cold-start / post-login network blips.
         public var didAutoRetryAlbumLoad = false
         public var toast: String?
+        public var layout = HomeLayout.default
         public var path = StackState<LibraryPath.State>()
 
         public init() {}
@@ -68,11 +70,15 @@ public struct HomeFeature {
         case historyMoreTapped
         case searchTapped
         case groupTapped
+        case customizeTapped(showsDailyCourse: Bool)
+        case layoutLoaded(HomeLayout)
+        case layoutReturned
         case path(StackActionOf<LibraryPath>)
     }
 
     @Dependency(\.library) var library
     @Dependency(\.playback) var playback
+    @Dependency(\.homeLayout) var homeLayout
 
     public init() {}
 
@@ -85,6 +91,7 @@ public struct HomeFeature {
 
             case .onAppear:
                 state.study = Self.withLocalTotals(state.study)
+                state.layout = homeLayout.load()
                 return .merge(
                     state.albums.isEmpty ? loadLibrary(state: &state) : .none,
                     loadDashboard(),
@@ -214,6 +221,18 @@ public struct HomeFeature {
 
             case .groupTapped:
                 state.toast = "请先登录"
+                return .none
+
+            case let .customizeTapped(showsDailyCourse):
+                state.path.append(.homeLayout(HomeLayoutFeature.State(showsDailyCourse: showsDailyCourse)))
+                return .none
+
+            case let .layoutLoaded(layout):
+                state.layout = layout
+                return .none
+
+            case .layoutReturned:
+                state.layout = homeLayout.load()
                 return .none
 
             case .path:
