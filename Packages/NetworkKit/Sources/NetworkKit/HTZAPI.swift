@@ -174,12 +174,12 @@ public enum WebPage {
     /// Debug 可用 `HTZ_H5_BASE`（如 `http://10.255.160.19:8080/`）把善本指到本机 TenYeas-Vue。
     public static var shanben: URL {
         h5Override(path: "#/shanben/calendar")
-            ?? URL(string: "https://app.htzchina.org/shanben/#/shanben/calendar")!
+            ?? URL(string: "https://htzclass.com/shanben/#/shanben/calendar")!
     }
     /// 善本圈 H5。
     public static var shanbenCircle: URL {
         h5Override(path: "#/shanben/circle")
-            ?? URL(string: "https://app.htzchina.org/shanben/#/shanben/circle")!
+            ?? URL(string: "https://htzclass.com/shanben/#/shanben/circle")!
     }
     /// 打卡圈 H5（可带 date / reportId 定位）。
     public static func checkInCircle(date: String? = nil, reportId: String? = nil) -> URL {
