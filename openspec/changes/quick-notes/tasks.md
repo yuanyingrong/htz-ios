@@ -92,6 +92,13 @@
 - [x] 4g.3 Each send saves the whole day, so it reads today's existing report first and changes only the fields it can compute. It stops, and does not guess, if today's report or the student's own template cannot be read.
 - [ ] 4g.4 Check on a real device against 十年持志 (8081): one report per day, existing template fields kept, 精气神长养 at 1 once 50 points are reached and 0 when a past day ends without them.
 
+## 4h. 累乘等级 (每日打卡)
+
+- [x] 4h.1 Levels from a year's 长养 / 精进 multiplier: 1–4 at ×2 / ×10 / ×100 / ×1000; 5 = three years in a row at ×1000, 6 = ten in a row. Highest level ever reached, computed from all records, never goes down; no level below ×2 and no "0 级" (`CheckInLevel`, same cases as H5 `levelFor`).
+- [x] 4h.2 Shown only on the student's own 每日打卡 card (a row at the bottom plus an explanation sheet), not in the circle, teams, rankings or widgets. Copy only says what has been reached.
+- [x] 4h.3 Read-only distribution script for the real data: `htz-api-server/scripts/level-distribution.js`.
+- [x] 4h.4 Thresholds fixed at ×2 / ×10 / ×100 / ×1000 by decision (not re-tuned from data). `level-distribution.js` stays available if the numbers ever need a look.
+
 ## 5. Later (need backend / decisions)
 
 - [ ] 5.1 Community: publish, discussion, favourites (needs server API, report / block).

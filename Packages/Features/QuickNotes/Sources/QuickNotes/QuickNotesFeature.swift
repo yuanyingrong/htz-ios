@@ -274,6 +274,7 @@ public struct QuickNotesFeature {
 
 public struct QuickNotesView: View {
     @Perception.Bindable var store: StoreOf<QuickNotesFeature>
+    @State private var showsLevelInfo = false
 
     private let interactionCount: Int
     private let openInteractions: () -> Void
@@ -312,6 +313,11 @@ public struct QuickNotesView: View {
                     .htzReadableWidth(720)
                 }
                 .refreshable { await store.send(.onAppear).finish() }
+                .sheet(isPresented: $showsLevelInfo) {
+                    WithPerceptionTracking {
+                        CheckInLevelSheet(info: store.checkIn.level)
+                    }
+                }
                 .htzTabRoot()
                 .toolbar(.hidden, for: .navigationBar)
                 .onAppear { store.send(.onAppear) }
@@ -434,10 +440,11 @@ public struct QuickNotesView: View {
                 hint: store.alarmsTotal == 0 ? "按间隔响铃，最多 9 个" : "已开启 \(store.alarmsOn) 个，共 \(store.alarmsTotal) 个"
             ) { store.send(.alarmsTapped) }
         case .checkIn:
-            Button { store.send(.checkInTapped) } label: {
-                CheckInCard(summary: store.checkIn)
-            }
-            .buttonStyle(HTZPressButtonStyle())
+            CheckInCard(
+                summary: store.checkIn,
+                onOpen: { store.send(.checkInTapped) },
+                onLevel: { showsLevelInfo = true }
+            )
         }
     }
 }
@@ -565,8 +572,50 @@ private struct RecordCard: View {
 /// 每日打卡: the 十年持志 numbers and the last seven days, with the way in to the circle.
 private struct CheckInCard: View {
     let summary: CheckInStats.Summary
+    let onOpen: () -> Void
+    let onLevel: () -> Void
 
     var body: some View {
+        VStack(spacing: 10) {
+            Button(action: onOpen) { content }
+                .buttonStyle(HTZPressButtonStyle())
+            if summary.totalDays > 0 { levelRow }
+        }
+        .padding(16)
+        .background(HTZColor.card)
+        .clipShape(RoundedRectangle(cornerRadius: HTZRadius.lg, style: .continuous))
+    }
+
+    /// 累乘等级：历史最高、只升不降，只在自己的打卡页显示。没到 1 级只放一个说明入口，不写「0 级」。
+    private var levelRow: some View {
+        Button(action: onLevel) {
+            HStack(spacing: 8) {
+                if summary.level.level >= 1 {
+                    Text(CheckInLevel.name(for: summary.level.level))
+                        .htzFont(12, weight: .medium)
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 8)
+                        .frame(height: 20)
+                        .background(Capsule().fill(HTZColor.statsAccent))
+                } else {
+                    Text("累乘等级说明")
+                        .htzFont(12)
+                        .foregroundColor(HTZColor.hint)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .htzFont(10)
+                    .foregroundColor(HTZColor.hint)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(summary.level.level >= 1
+            ? "累乘等级，\(CheckInLevel.name(for: summary.level.level))"
+            : "累乘等级说明")
+    }
+
+    private var content: some View {
         VStack(spacing: 14) {
             HStack {
                 Image(systemName: "calendar")
@@ -628,9 +677,6 @@ private struct CheckInCard: View {
             .padding(.vertical, 10)
             .background(HTZColor.page.opacity(0.6), in: RoundedRectangle(cornerRadius: HTZRadius.md, style: .continuous))
         }
-        .padding(16)
-        .background(HTZColor.card)
-        .clipShape(RoundedRectangle(cornerRadius: HTZRadius.lg, style: .continuous))
     }
 
     private func number(_ value: Int, _ caption: String, highlight: Bool = false) -> some View {
@@ -653,5 +699,66 @@ private struct CheckInCard: View {
                 .lineLimit(1)
         }
         .frame(maxWidth: .infinity, alignment: .center)
+    }
+}
+
+/// 累乘等级说明：六级各自的条件，点亮的往上说；等级取历史最高、只升不降。
+private struct CheckInLevelSheet: View {
+    let info: CheckInLevel.Info
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("累乘等级")
+                    .htzFont(17, weight: .semibold)
+                    .foregroundColor(HTZColor.navTitle)
+                    .padding(.top, 24)
+                Text("按一年的长养累乘点亮等级。等级取历史上达到过的最高一级，新的一年累乘重新开始，已点亮的等级会一直保留。")
+                    .htzFont(13)
+                    .foregroundColor(HTZColor.hint)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 6)
+                    .padding(.bottom, 8)
+                ForEach(CheckInLevel.rules()) { rule in
+                    let on = rule.level <= info.level
+                    HStack(alignment: .center, spacing: 12) {
+                        Text("\(rule.level)")
+                            .htzFont(13, weight: .medium)
+                            .foregroundColor(on ? .white : HTZColor.hint)
+                            .frame(width: 26, height: 26)
+                            .background(Circle().fill(on ? HTZColor.statsAccent : HTZColor.statsTrack))
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(rule.name)
+                                .htzFont(15, weight: .medium)
+                                .foregroundColor(on ? HTZColor.title : HTZColor.hint)
+                            Text(rule.rule)
+                                .htzFont(12)
+                                .foregroundColor(HTZColor.hint)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 0)
+                        if on {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundColor(HTZColor.statsAccent)
+                        }
+                    }
+                    .padding(.vertical, 10)
+                    .accessibilityElement(children: .combine)
+                    HTZDivider(leading: 0)
+                }
+                if info.thisYearFactor > 1 {
+                    Text("今年的累乘 ×\(CheckInGrowth.factorText(info.thisYearFactor))")
+                        .htzFont(13)
+                        .foregroundColor(HTZColor.statsAccent)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 14)
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 24)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(HTZColor.card.ignoresSafeArea())
+        .presentationDetents([.medium, .large])
     }
 }

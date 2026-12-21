@@ -20,6 +20,8 @@ public enum CheckInStats {
         /// 本月 / 本年的长养、精进累乘（没打卡的日子不乘）。
         public var monthGrowth = CheckInGrowth.Period()
         public var yearGrowth = CheckInGrowth.Period()
+        /// 累乘等级（历史最高，只升不降）。只在自己的打卡页显示。
+        public var level = CheckInLevel.Info()
 
         public init() {}
     }
@@ -60,6 +62,7 @@ public enum CheckInStats {
         stats.monthDays = dates.filter { $0.hasPrefix(monthPrefix) }.count
         stats.monthGrowth = CheckInGrowth.period(dates: dates, states: states, now: now, year: false, calendar: calendar)
         stats.yearGrowth = CheckInGrowth.period(dates: dates, states: states, now: now, year: true, calendar: calendar)
+        stats.level = CheckInLevel.info(dates: dates, states: states, now: now, calendar: calendar)
         return stats
     }
 
