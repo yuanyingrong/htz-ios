@@ -27,7 +27,7 @@ final class HomeLayoutTests: XCTestCase {
         let listed = layout.available(showsDailyCourse: false)
         layout.move(within: listed, from: IndexSet(integer: 3), to: 0)
         XCTAssertEqual(layout.visible(showsDailyCourse: false).first, .study)
-        XCTAssertEqual(layout.order.firstIndex(of: .shortcuts), 0, "没出现在编辑列表里的卡片留在原位")
+        XCTAssertEqual(layout.order.firstIndex(of: .shortcuts), 2, "没出现在编辑列表里的卡片留在原位")
     }
 
     func testUnknownSavedNamesAreDroppedAndNewCardsGoLast() throws {

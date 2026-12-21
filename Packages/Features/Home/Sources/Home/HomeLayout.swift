@@ -5,9 +5,9 @@ import SwiftUI
 
 /// 首页上的卡片。
 public enum HomeItem: String, Codable, CaseIterable, Equatable, Hashable, Sendable {
-    case shortcuts
     case recommendations
     case history
+    case shortcuts
     case group
     case shanbenCircle
     case checkInCircle
