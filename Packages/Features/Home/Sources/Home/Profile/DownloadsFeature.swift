@@ -432,7 +432,7 @@ struct DownloadsView: View {
     @ViewBuilder
     private func finishedList(playingId: String?, isPlaying: Bool) -> some View {
         if store.finished.isEmpty {
-            HTZEmptyView("还没有下载内容", icon: "arrow.down.circle")
+            HTZEmptyView("还没有下载内容", image: HTZImage.download)
             Spacer()
         } else {
             let albums = store.albums
@@ -653,7 +653,7 @@ struct DownloadsView: View {
             .background(HTZColor.card)
             HTZDivider(leading: 0)
             if store.active.isEmpty {
-                HTZEmptyView("没有正在下载的任务", icon: "arrow.down.circle")
+                HTZEmptyView("没有正在下载的任务", image: HTZImage.download)
                 Spacer()
             } else {
                 List {

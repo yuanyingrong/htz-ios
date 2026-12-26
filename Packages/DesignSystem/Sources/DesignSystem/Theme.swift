@@ -29,6 +29,8 @@ public enum HTZColor {
     public static let divider = Color(hex: 0xEEEEEE)
     public static let stroke = Color(hex: 0xE2E2E2)
     public static let field = Color(hex: 0xE8E8E8)
+    /// 搜索框填充，接近 iOS 搜索框在浅灰页面上的半透明灰。
+    public static let searchFill = Color(red: 118 / 255, green: 118 / 255, blue: 128 / 255, opacity: 0.12)
     public static let warm = Color(hex: 0xECE1D3)
     public static let statsAccent = Color(hex: 0xC08A4B)
     public static let statsTrack = Color(hex: 0xEDE4D8)
@@ -65,13 +67,23 @@ public enum HTZImage {
     public static var menu: Image { Image("htzMenu", bundle: .module) }
     public static var download: Image { Image("htzDownload", bundle: .module) }
     public static var downloaded: Image { Image("htzDownloaded", bundle: .module) }
+    // 功能图标：与 Android 同一套（favorite / play_icn_loved / history / notification / setting），
+    // 「我的」菜单、空状态、播放页、专辑页都用这些，不再混用 SF Symbols。
+    /// 收藏（空心星）。
+    public static var favorite: Image { Image("htzFavorite", bundle: .module) }
+    /// 已收藏（实心星）。
+    public static var favorited: Image { Image("htzFavorited", bundle: .module) }
+    /// 播放历史（时钟）。
+    public static var history: Image { Image("htzHistory", bundle: .module) }
+    /// 系统通知（铃铛）。
+    public static var notification: Image { Image("htzNotification", bundle: .module) }
+    /// 系统设置（齿轮）。
+    public static var settings: Image { Image("htzSettings", bundle: .module) }
     public static var playCount: Image { Image("htzPlayCount", bundle: .module) }
     public static var time: Image { Image("htzTime", bundle: .module) }
     public static var shareWeChat: Image { Image("htzShareWeChat", bundle: .module) }
     public static var shareMoments: Image { Image("htzShareMoments", bundle: .module) }
     public static var shareFavorite: Image { Image("htzShareFavorite", bundle: .module) }
-    /// `history_item.png` — the calendar button at the right of the search bar.
-    public static var historyButton: Image { Image("htzHistoryButton", bundle: .module) }
 }
 
 /// Android 同款四根音柱，列表用灰色，播放中的渐变按钮用白色。
@@ -133,7 +145,7 @@ public struct HTZCard<Content: View>: View {
     private let radius: CGFloat
     private let content: Content
 
-    public init(radius: CGFloat = 15, @ViewBuilder content: () -> Content) {
+    public init(radius: CGFloat = HTZRadius.card, @ViewBuilder content: () -> Content) {
         self.radius = radius
         self.content = content()
     }
@@ -159,19 +171,19 @@ public struct HTZSectionHeader: View {
     public var body: some View {
         HStack {
             Text(title)
-                .htzFont(17, weight: .semibold)
+                .htzFont(HTZType.pageTitle, weight: .semibold)
                 .foregroundColor(HTZColor.title)
             Spacer()
             if let actionTitle, let action {
                 Button(action: action) {
                     HStack(spacing: 2) {
                         Text(actionTitle)
-                        Image(systemName: "chevron.right").htzFont(11)
+                        HTZChevron()
                     }
-                    .htzFont(13)
+                    .htzFont(HTZType.secondary)
                     .foregroundColor(HTZColor.hint)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(HTZPressButtonStyle())
             }
         }
     }
@@ -180,6 +192,7 @@ public struct HTZSectionHeader: View {
 /// A white settings/menu row: optional icon, title, trailing value, red dot and chevron.
 public struct HTZMenuRow: View {
     private let icon: String?
+    private let iconImage: Image?
     private let title: String
     private let value: String?
     private let showsDot: Bool
@@ -187,6 +200,17 @@ public struct HTZMenuRow: View {
 
     public init(icon: String? = nil, title: String, value: String? = nil, showsDot: Bool = false, showsChevron: Bool = true) {
         self.icon = icon
+        self.iconImage = nil
+        self.title = title
+        self.value = value
+        self.showsDot = showsDot
+        self.showsChevron = showsChevron
+    }
+
+    /// 用 `HTZImage` 里的位图图标（与 Android 同款）。
+    public init(image: Image, title: String, value: String? = nil, showsDot: Bool = false, showsChevron: Bool = true) {
+        self.icon = nil
+        self.iconImage = image
         self.title = title
         self.value = value
         self.showsDot = showsDot
@@ -195,14 +219,20 @@ public struct HTZMenuRow: View {
 
     public var body: some View {
         HStack(spacing: 12) {
-            if let icon {
+            if let iconImage {
+                iconImage
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 22, height: 22)
+                    .frame(width: HTZSpacing.iconColumn)
+            } else if let icon {
                 Image(systemName: icon)
-                    .htzFont(18)
-                    .foregroundColor(HTZColor.title)
-                    .frame(width: 24)
+                    .htzFont(18, weight: .medium)
+                    .foregroundColor(HTZColor.statsAccent)
+                    .frame(width: HTZSpacing.iconColumn)
             }
             Text(title)
-                .htzFont(15)
+                .htzFont(HTZType.body)
                 .foregroundColor(HTZColor.title)
             if showsDot {
                 Circle().fill(HTZColor.danger).frame(width: 7, height: 7)
@@ -215,12 +245,10 @@ public struct HTZMenuRow: View {
                     .lineLimit(1)
             }
             if showsChevron {
-                Image(systemName: "chevron.right")
-                    .htzFont(13)
-                    .foregroundColor(HTZColor.hint)
+                HTZChevron()
             }
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, HTZSpacing.cardInner)
         .frame(minHeight: 52)
         .background(HTZColor.card)
         .contentShape(Rectangle())
@@ -242,17 +270,17 @@ public struct HTZSwitchRow: View {
         Toggle(isOn: $isOn) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .htzFont(15)
+                    .htzFont(HTZType.body)
                     .foregroundColor(HTZColor.title)
                 if let subtitle {
                     Text(subtitle)
-                        .htzFont(12)
+                        .htzFont(HTZType.caption)
                         .foregroundColor(HTZColor.hint)
                 }
             }
         }
         .tint(HTZColor.switchOn)
-        .padding(.horizontal, 16)
+        .padding(.horizontal, HTZSpacing.cardInner)
         .frame(minHeight: 52)
         .background(HTZColor.card)
     }
@@ -270,6 +298,78 @@ public struct HTZDivider: View {
             .fill(HTZColor.divider)
             .frame(height: 0.5)
             .padding(.leading, leading)
+    }
+}
+
+/// 列表和卡片标题右侧统一的 ›：同一字号、半粗、hint 灰。
+public struct HTZChevron: View {
+    public init() {}
+
+    public var body: some View {
+        Image(systemName: "chevron.right")
+            .htzFont(HTZType.chevron, weight: .semibold)
+            .foregroundColor(HTZColor.hint)
+    }
+}
+
+/// 卡片标题行：24pt 图标列 + 16 semibold 标题 + 可选的「更多 ›」。
+public struct HTZCardHeader<Icon: View>: View {
+    private let title: String
+    private let icon: Icon
+    private let actionTitle: String?
+    private let action: (() -> Void)?
+
+    public init(
+        title: String,
+        icon: Icon,
+        actionTitle: String? = nil,
+        action: (() -> Void)? = nil
+    ) {
+        self.title = title
+        self.icon = icon
+        self.actionTitle = actionTitle
+        self.action = action
+    }
+
+    public var body: some View {
+        HStack(spacing: 8) {
+            icon
+                .frame(width: HTZSpacing.iconColumn, height: HTZSpacing.iconColumn)
+            Text(title)
+                .htzFont(HTZType.cardTitle, weight: .semibold)
+                .foregroundColor(HTZColor.title)
+            Spacer(minLength: 0)
+            if let actionTitle {
+                if let action {
+                    Button(action: action) { trailing(actionTitle) }
+                        .buttonStyle(HTZPressButtonStyle())
+                } else {
+                    trailing(actionTitle)
+                }
+            }
+        }
+        .frame(minHeight: HTZSpacing.minTap)
+    }
+
+    private func trailing(_ text: String) -> some View {
+        HStack(spacing: 4) {
+            Text(text).htzFont(HTZType.secondary)
+            HTZChevron()
+        }
+        .foregroundColor(HTZColor.hint)
+        .frame(minHeight: HTZSpacing.minTap)
+        .contentShape(Rectangle())
+    }
+}
+
+/// 按下时轻微变淡，卡片和列表行不再是「死」的。
+public struct HTZPressButtonStyle: ButtonStyle {
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.72 : 1)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
 
@@ -319,7 +419,7 @@ public struct HTZBadge: View {
 
     public var body: some View {
         Text(text)
-            .htzFont(9, weight: .medium)
+            .htzFont(10, weight: .medium)
             .foregroundColor(.white)
             .padding(.horizontal, 5)
             .padding(.vertical, 2)
@@ -337,9 +437,9 @@ public struct HTZBadge: View {
     @ViewBuilder
     private var background: some View {
         switch kind {
-        case .paid: RoundedRectangle(cornerRadius: 10).fill(HTZColor.cta)
-        case .purchased: RoundedRectangle(cornerRadius: 10).fill(HTZColor.statsAccent)
-        case .trial: RoundedRectangle(cornerRadius: 8).fill(HTZColor.trial)
+        case .paid: RoundedRectangle(cornerRadius: HTZRadius.thumbnail, style: .continuous).fill(HTZColor.cta)
+        case .purchased: RoundedRectangle(cornerRadius: HTZRadius.thumbnail, style: .continuous).fill(HTZColor.statsAccent)
+        case .trial: RoundedRectangle(cornerRadius: HTZRadius.thumbnail, style: .continuous).fill(HTZColor.trial)
         }
     }
 }
@@ -397,17 +497,34 @@ public struct HTZRemoteImage: View {
 public struct HTZEmptyView: View {
     private let text: String
     private let icon: String
+    private let image: Image?
 
     public init(_ text: String = "暂无数据", icon: String = "tray") {
         self.text = text
         self.icon = icon
+        self.image = nil
+    }
+
+    /// 用 `HTZImage` 里的位图图标（与 Android 同款）。
+    public init(_ text: String, image: Image) {
+        self.text = text
+        self.icon = ""
+        self.image = image
     }
 
     public var body: some View {
         VStack(spacing: 10) {
-            Image(systemName: icon)
-                .htzFont(36)
-                .foregroundColor(HTZColor.hint.opacity(0.6))
+            if let image {
+                image
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 40, height: 40)
+                    .opacity(0.4)
+            } else {
+                Image(systemName: icon)
+                    .htzFont(36)
+                    .foregroundColor(HTZColor.hint.opacity(0.6))
+            }
             Text(text)
                 .htzFont(14)
                 .foregroundColor(HTZColor.hint)
@@ -439,12 +556,17 @@ public struct HTZToast: ViewModifier {
                     .transition(.opacity)
                     .allowsHitTesting(false)
                     .task(id: message) {
-                        try? await Task.sleep(nanoseconds: 1_800_000_000)
-                        withAnimation { self.message = nil }
+                        do {
+                            try await Task.sleep(nanoseconds: 1_200_000_000)
+                        } catch {
+                            return
+                        }
+                        guard !Task.isCancelled else { return }
+                        withAnimation(.easeOut(duration: 0.15)) { self.message = nil }
                     }
             }
         }
-        .animation(.easeInOut(duration: 0.2), value: message)
+        .animation(.easeOut(duration: 0.12), value: message != nil)
     }
 }
 
@@ -620,16 +742,28 @@ private struct HTZTabBarAccessoryKey: EnvironmentKey {
     static let defaultValue: AnyView? = nil
 }
 
+private struct HTZMiniPlayerAccessoryKey: EnvironmentKey {
+    static let defaultValue: AnyView? = nil
+}
+
 extension EnvironmentValues {
     /// The custom tab bar, drawn on each tab's NavigationStack root so destinations cover it.
     public var htzTabBarAccessory: AnyView? {
         get { self[HTZTabBarAccessoryKey.self] }
         set { self[HTZTabBarAccessoryKey.self] = newValue }
     }
+
+    /// The floating mini player bar, drawn on each eligible tab's NavigationStack root
+    /// right above the tab bar so pushed pages cover it and popping reveals it immediately.
+    public var htzMiniPlayerAccessory: AnyView? {
+        get { self[HTZMiniPlayerAccessoryKey.self] }
+        set { self[HTZMiniPlayerAccessoryKey.self] = newValue }
+    }
 }
 
 private struct HTZTabRootModifier: ViewModifier {
     @Environment(\.htzTabBarAccessory) private var accessory
+    @Environment(\.htzMiniPlayerAccessory) private var miniPlayer
     @Environment(\.scenePhase) private var scenePhase
     /// Pushed `htzPage` / H5 count. Dropping back to 0 is when the suspended bar usually appears.
     @ObservedObject private var chrome = HTZChrome.shared
@@ -644,6 +778,11 @@ private struct HTZTabRootModifier: ViewModifier {
         let root = VStack(spacing: 0) {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay(alignment: .bottom) {
+                    if let miniPlayer {
+                        miniPlayer
+                    }
+                }
             if let accessory {
                 // Paint the home-indicator band in layout height so white reaches the
                 // screen edge without depending on a background that NavigationStack

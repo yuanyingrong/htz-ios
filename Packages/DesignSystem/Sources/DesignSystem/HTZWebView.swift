@@ -16,7 +16,7 @@ public final class HTZWebBackBridge {
     /// Returns `true` when the H5 page (or WebView history) handled the back action.
     public func handleBack() async -> Bool {
         guard let webView else { return false }
-        // 十年持志等 SPA 会挂 window.__htzHandleBack；优先走它，不依赖 hash 是否进了 WK 历史栈。
+        // SPA 会挂 window.__htzHandleBack；优先走它，不依赖 hash 是否进了 WK 历史栈。
         let script = """
         return await (async function () {
           try {
@@ -43,7 +43,7 @@ public final class HTZWebBackBridge {
     }
 }
 
-/// In-app browser page used for agreements, purchase, check-in and help pages.
+/// 应用内网页：协议、帮助等。内部包还用来打开需要登录态的页面。
 public struct HTZWebPage: View {
     private let title: String
     private let content: HTZWebContent
@@ -52,7 +52,7 @@ public struct HTZWebPage: View {
     private let includesPageChrome: Bool
     private let backBridge: HTZWebBackBridge?
     /// 静态协议页等不认 `htz_font_scale` 的页面，用 WebView `pageZoom` 跟应用内字号。
-    /// 善本 / 十年持志等已自行读 localStorage 的不要开，否则会放大两次。
+    /// 页面自己已经按 `htz_font_scale` 放大的，不要再开，否则会放大两次。
     private let scalesWithAppFont: Bool
     private let allowsExcelExport: Bool
     @Environment(\.htzFontScale) private var fontScale
@@ -61,7 +61,7 @@ public struct HTZWebPage: View {
     /// `localStorage` is written before any page script runs; `resetsSiteData` wipes the site's
     /// cookies and storage first (used when the logged-in account changed).
     /// `includesPageChrome` is false when the caller already applies `htzPage` around a view that
-    /// swaps its contents (the check-in page), so the subpage marker is not registered twice.
+    /// swaps its contents, so the subpage marker is not registered twice.
     public init(
         title: String,
         url: URL,
@@ -128,9 +128,14 @@ private struct HTZOptionalPageChrome: ViewModifier {
     }
 }
 
+/// 内部包在启动时挂上的网页附加能力。上架包保持空。
+@MainActor
+public protocol HTZWebSession: AnyObject {
+    func uninstall()
+}
+
 public struct HTZWebView: UIViewRepresentable {
-    public static var onShanbenChanged: (@MainActor (String, [String]) -> Void)?
-    private static let shanbenMessage = "htzShanbenChanged"
+    nonisolated(unsafe) public static var makeAcademySession: (@MainActor (WKWebView, URL?, [String: String], Bool) -> HTZWebSession?)?
     private let content: HTZWebContent
     private let localStorage: [String: String]
     private let resetsSiteData: Bool
@@ -159,12 +164,6 @@ public struct HTZWebView: UIViewRepresentable {
 
     public func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
-        configuration.userContentController.add(context.coordinator, name: HTZWebMediaPicker.messageName)
-        configuration.userContentController.addUserScript(HTZWebMediaPicker.bridgeScript)
-        if let token = localStorage["htz_token"], !token.isEmpty {
-            context.coordinator.shanbenToken = token
-            configuration.userContentController.add(context.coordinator, name: Self.shanbenMessage)
-        }
         context.coordinator.localStorage = localStorage
         if let script = Self.storageScript(localStorage) {
             configuration.userContentController.addUserScript(
@@ -173,11 +172,9 @@ public struct HTZWebView: UIViewRepresentable {
         }
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator
-        if allowsExcelExport, case let .url(entry) = content {
-            let export = HTZWebExcelExport(entryURL: entry)
-            context.coordinator.excelExport = export
-            export.install(in: webView)
-        }
+        let entry: URL?
+        if case let .url(url) = content { entry = url } else { entry = nil }
+        context.coordinator.academySession = Self.makeAcademySession?(webView, entry, localStorage, allowsExcelExport)
         // 关掉长按链接的系统预览（Open Link / Copy Link），App 内 H5 导航不需要这个。
         webView.allowsLinkPreview = false
         // SPA 里前进后退靠 hash / history；打开后顶栏返回才能先退 H5 再关页。
@@ -218,13 +215,10 @@ public struct HTZWebView: UIViewRepresentable {
     }
 
     public static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
-        coordinator.excelExport?.uninstall()
-        coordinator.excelExport = nil
-        uiView.configuration.userContentController.removeScriptMessageHandler(forName: Self.shanbenMessage)
-        uiView.configuration.userContentController.removeScriptMessageHandler(forName: HTZWebMediaPicker.messageName)
+        coordinator.academySession?.uninstall()
+        coordinator.academySession = nil
         coordinator.backBridge?.webView = nil
         coordinator.webView = nil
-        coordinator.mediaSession = nil
     }
 
     public func makeCoordinator() -> Coordinator {
@@ -247,16 +241,14 @@ public struct HTZWebView: UIViewRepresentable {
         return String(array.dropFirst().dropLast())
     }
 
-    public final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+    public final class Coordinator: NSObject, WKNavigationDelegate {
         let progress: Binding<Double>
         var backBridge: HTZWebBackBridge?
         var observation: NSKeyValueObservation?
         var loaded: HTZWebContent?
-        var shanbenToken: String?
         var localStorage: [String: String] = [:]
         weak var webView: WKWebView?
-        var mediaSession: HTZWebMediaPicker.Session?
-        var excelExport: HTZWebExcelExport?
+        var academySession: HTZWebSession?
 
         init(progress: Binding<Double>, backBridge: HTZWebBackBridge?) {
             self.progress = progress
@@ -267,6 +259,11 @@ public struct HTZWebView: UIViewRepresentable {
             loaded = content
             switch content {
             case let .url(url):
+                // 包内协议 / 隐私是 file URL。WKWebView 要用 loadFileURL，且导航策略必须放行 file。
+                if url.isFileURL {
+                    webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+                    return
+                }
                 // 先读站点上的 version.json（很小、不走缓存）。版本没变 → 正常用本地缓存；
                 // 版本变了 → index 带 ?v=… 并忽略本地文档缓存，从而拉到新的 hash 资源。
                 Task { @MainActor in
@@ -289,47 +286,6 @@ public struct HTZWebView: UIViewRepresentable {
             webView.evaluateJavaScript(script, completionHandler: nil)
         }
 
-        public func userContentController(
-            _ userContentController: WKUserContentController,
-            didReceive message: WKScriptMessage
-        ) {
-            if message.name == HTZWebView.shanbenMessage {
-                guard message.frameInfo.isMainFrame, case let .url(entry)? = loaded,
-                      let source = message.frameInfo.request.url, source.host != nil,
-                      source.scheme == entry.scheme, source.host == entry.host, source.port == entry.port,
-                      let token = shanbenToken, let dates = message.body as? [String],
-                      (1...2).contains(dates.count) else { return }
-                HTZWebView.onShanbenChanged?(token, dates)
-                return
-            }
-            guard message.name == HTZWebMediaPicker.messageName else { return }
-            guard let webView = webView ?? (message.webView) else { return }
-            let body = message.body as? [String: Any] ?? [:]
-            let source = (body["source"] as? String) ?? "album"
-            let requestId = (body["requestId"] as? String) ?? UUID().uuidString
-            let maxCount = (body["maxCount"] as? Int)
-                ?? (body["maxCount"] as? NSNumber)?.intValue
-                ?? 1
-            guard let host = HTZWebMediaPicker.topViewController(from: webView) else {
-                let payload: [String: Any] = [
-                    "requestId": requestId,
-                    "items": [],
-                    "error": "打不开相册",
-                ]
-                if let data = try? JSONSerialization.data(withJSONObject: payload),
-                   let json = String(data: data, encoding: .utf8) {
-                    webView.evaluateJavaScript(
-                        "window.__htzPickMediaResult && window.__htzPickMediaResult(\(json));",
-                        completionHandler: nil
-                    )
-                }
-                return
-            }
-            let session = HTZWebMediaPicker.Session(webView: webView, requestId: requestId, maxCount: maxCount)
-            mediaSession = session
-            session.present(source: source, from: host)
-        }
-
         public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             reapplyLocalStorage(in: webView)
         }
@@ -344,7 +300,7 @@ public struct HTZWebView: UIViewRepresentable {
             if scheme == "weixin" || scheme == "wechat" || url.host?.contains("open.weixin.qq.com") == true {
                 return decisionHandler(.cancel)
             }
-            if scheme == "http" || scheme == "https" || scheme == "about" || scheme == "data" {
+            if scheme == "http" || scheme == "https" || scheme == "about" || scheme == "data" || scheme == "file" {
                 return decisionHandler(.allow)
             }
             UIApplication.shared.open(url)

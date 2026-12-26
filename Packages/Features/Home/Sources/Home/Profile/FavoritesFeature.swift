@@ -200,7 +200,7 @@ struct FavoritesView: View {
                 if store.isLoading {
                     ProgressView()
                 } else if store.items.isEmpty {
-                    HTZEmptyView("还没有收藏", icon: "heart")
+                    HTZEmptyView("还没有收藏", image: HTZImage.favorite)
                 }
             }
             .refreshable { store.send(.onAppear) }

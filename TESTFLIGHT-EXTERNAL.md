@@ -1,11 +1,12 @@
 # TestFlight 外部测试清单
 
-目标：`cn.org.htz.next.HTZNext`（2.1.0）开外测。外测需过 **Beta App Review**。
+目标：内部包 `cn.org.htz.next.HTZNext`（`2.1.03`）开外测。外测需过 **Beta App Review**。  
+App Store 上架走另一套包 `HTZStore` / `com.htzclass.htz`，清单见 [`docs/AppStore上架准备清单.md`](docs/AppStore上架准备清单.md)。
 
 ## 0. 版本（仓库现状）
 
-- [x] Marketing：`2.1.0`
-- [ ] Build（`CURRENT_PROJECT_VERSION`）：现为 `1`；**每次上传前 +1**
+- [x] Marketing：`2.1.03`
+- [ ] Build（`CURRENT_PROJECT_VERSION`）：现为 `4`；**每次上传前 +1**
 - [x] 主 App / 小组件 Bundle：`cn.org.htz.next.HTZNext` / `.widgets`
 - [x] Team：`QCGC77U855`
 - [x] `PrivacyInfo.xcprivacy`、`ITSAppUsesNonExemptEncryption=false`
@@ -13,7 +14,7 @@
 
 ## 1. 生产后端与 H5（外测用户打生产）
 
-> 2026-12-06 外网探测：`POST http://app.htzchina.org:9100/post/login/apple` 与善本若干路由已回 `20100 token invalid`（路由在）；`http://android.neixinchan.com/tenyears/` 回 200。本机无 `39.105.174.143` SSH 密钥，**不能代发生产**。
+> 现役 iOS 生产主机是 `https://htzclass.com/main-api/` 与 `https://htzclass.com/htz-api-pyservice/api/v1/`。2026-12-06 曾用旧主机 `http://app.htzchina.org:9100` 探测 Apple 登录路由。本机不能代发生产。
 
 - [x] 现网已能打到 Apple 登录路由（坏 token → `20100`）；完整 `HTZ_APPLE_*` / 真机登录仍待确认
 - [ ] 确认生产已加载 `HTZ_APPLE_*`（见 `~/Desktop/htz-apple-deploy/`），并用真机走一遍 Apple 登录 / 注销
@@ -67,7 +68,7 @@
 
 1. **我的 App → + → 新建 App**
    - 平台：iOS
-   - 名称：按上架文案（可先用「黄庭禅」或公司约定名）
+   - 名称：内部包显示名是「黄庭书院」。这是 TestFlight 记录，不是上架包
    - 语言：简体中文
    - Bundle ID：选 **`cn.org.htz.next.HTZNext`**
    - SKU：自定义唯一字符串（如 `htz-next-ios`）
@@ -75,7 +76,7 @@
 2. **App 隐私 → 编辑**
    - 按实际勾选收集类型（至少会涉及：联系信息/手机号、用户 ID、姓名/头像若上传、产品交互等）
    - 用途写「App 功能」「账号管理」等，与登录 / 善本 / 反馈一致
-   - 工程里 `PrivacyInfo.xcprivacy` 目前「收集数据类型」为空；问卷不要填「不收集」这类与登录矛盾的说法
+   - `PrivacyInfo.xcprivacy` 已申报登录、反馈和收听相关收集类型；内部包还有善本等内容，问卷按内部包实际收集填写，不要填「不收集」
 3. **App 信息 / 价格**先填到能存即可；外测不要求完整商店页。
 4. 上传构建后会出现出口合规问题：选 **否**（与 `ITSAppUsesNonExemptEncryption=false` 一致），或按 ASC 提示用 plist 自动回答。
 
@@ -88,14 +89,14 @@
 
 ### 4A. Xcode Archive（本机工程已核对）
 
-工程现状：`CODE_SIGN_STYLE=Automatic`，主 App / Widgets Team 均为 **`QCGC77U855`**，版本 **`2.1.0 (1)`**。
+工程现状：`CODE_SIGN_STYLE=Automatic`，主 App / Widgets Team 均为 **`QCGC77U855`**，主 App 版本 **`2.1.03 (4)`**，小组件 **`2.1.0 (7)`**。主 App 与小组件 Marketing 目前不一致，上传前先对齐。
 
 1. `open HTZNext/HTZNext.xcodeproj`，左上 Scheme 选 **HTZNext**，目的地选 **Any iOS Device (arm64)**（不要选模拟器）。
 2. Target **HTZNext** / **HTZNextWidgets** → Signing & Capabilities：
    - Team = 公司团队（`QCGC77U855`）
    - 应自动出现：Sign in with Apple、App Groups、Associated Domains（主 App）；Widgets 有 App Groups
    - 若能力缺失：点 + Capability 补上，并与后台 Identifier 对齐
-3. 第一次上传可用 build `1`；之后 Product 不必改 Marketing，只把 **Current Project Version** +1。
+3. 之后 Product 不必改 Marketing，只把 **Current Project Version** +1，且要比上次上传更大。
 4. **Product → Archive**，等 Organizer 出现档案。
 5. **Distribute App → App Store Connect → Upload**  
    - 勾选 Automatically manage signing  
@@ -129,4 +130,4 @@
 
 ## 可后置（不挡开外测）
 
-- Siri 短语、善本微信卡片文案、安卓打卡入口、社区/导出、ATS 从 `NSAllowsArbitraryLoads` 收成域名例外（正式上架再收紧）
+- Siri 短语、善本微信卡片文案、安卓打卡入口、社区/导出。内部包仍放开 ATS；App Store 上架走 `HTZStore`，该包已用系统默认 ATS。

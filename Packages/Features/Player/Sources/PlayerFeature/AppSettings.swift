@@ -2,20 +2,6 @@ import ComposableArchitecture
 import DesignSystem
 import Foundation
 
-public extension SharedKey where Self == AppStorageKey<Bool>.Default {
-    /// 每日打卡 (十年持志) entry inside 日课; same default as the 日课 tab (one settings switch).
-    static var checkInEnabled: Self {
-        Self[.appStorage("ten_year_checkin_enabled"), default: true]
-    }
-}
-
-public extension SharedKey where Self == AppStorageKey<Bool>.Default {
-    /// 日课 tab (养气功课 / 善本 / 宽两秒 / 观察表 / 打卡); on by default so the hub is visible.
-    static var quickNotesEnabled: Self {
-        Self[.appStorage("quick_notes_enabled"), default: true]
-    }
-}
-
 public extension SharedKey where Self == AppStorageKey<Double>.Default {
     static var lyricFontSize: Self {
         Self[.appStorage("lyric_font_size"), default: 17]
@@ -49,13 +35,9 @@ public enum AppSettings {
 
     /// Clears every user preference back to the shipped defaults (恢复默认设置).
     public static func restoreDefaults() {
-        @Shared(.checkInEnabled) var checkIn
-        @Shared(.quickNotesEnabled) var quickNotes
         @Shared(.lyricFontSize) var fontSize
         @Shared(.htzFontScale) var textScale
         @Shared(.skipLyricEdge) var skipEdge
-        $checkIn.withLock { $0 = true }
-        $quickNotes.withLock { $0 = true }
         $fontSize.withLock { $0 = 17 }
         $textScale.withLock { $0 = HTZFontScale.standard.rawValue }
         $skipEdge.withLock { $0 = false }

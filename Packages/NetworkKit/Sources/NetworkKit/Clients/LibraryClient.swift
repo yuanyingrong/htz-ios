@@ -40,6 +40,7 @@ public struct LibraryClient: Sendable {
 
     public var profile: @Sendable () async throws -> UserProfile
     public var updateProfile: @Sendable (_ profile: UserProfile) async throws -> Void
+    public var uploadAvatar: @Sendable (_ jpegData: Data) async throws -> String = { _ in "" }
     public var sendSms: @Sendable (_ telephone: String) async throws -> Void
     public var bindTelephone: @Sendable (_ telephone: String, _ code: String) async throws -> Void
     public var loginWithPhone: @Sendable (_ telephone: String, _ code: String) async throws -> Void
@@ -55,16 +56,6 @@ public struct LibraryClient: Sendable {
         _ filename: String
     ) async throws -> String
 
-    public var checkInStartMonth: @Sendable (_ userId: String) async -> String? = { _ in nil }
-    public var checkInDates: @Sendable (_ userId: String, _ month: String) async -> [String] = { _, _ in [] }
-    /// 全量打卡日期；`nil` = 接口失败，调用方按月回退。
-    public var checkInAllDates: @Sendable (_ userId: String) async -> [String]? = { _ in nil }
-    /// 首页「我的团队」；`nil` = 请求失败，调用方保留上次结果。
-    public var groupsDailyStatus: @Sendable (_ userId: String) async -> [GroupDailyStatus]? = { _ in nil }
-    /// 首页「最新善本圈」；`nil` = 请求失败。
-    public var shanbenCirclePreviews: @Sendable (_ force: Bool) async -> [CirclePreview]? = { _ in nil }
-    /// 首页「最新打卡圈」；`nil` = 请求失败。
-    public var checkInCirclePreviews: @Sendable (_ force: Bool) async -> [CirclePreview]? = { _ in nil }
     public var studyRecord: @Sendable (_ userId: String) async throws -> StudyRecord
     public var reportStudyDuration: @Sendable (_ durations: [String: Int]) async -> Bool = { _ in false }
     public var reportStudyCompleted: @Sendable (_ itemIds: [String]) async -> Bool = { _ in false }
@@ -104,6 +95,7 @@ extension LibraryClient: DependencyKey {
         markNotificationsRead: { await LibraryAPI.markNotificationsRead(ids: $0) },
         profile: { try await LibraryAPI.profile() },
         updateProfile: { try await LibraryAPI.updateProfile($0) },
+        uploadAvatar: { try await LibraryAPI.uploadAvatar($0) },
         sendSms: { try await LibraryAPI.sendSms(telephone: $0) },
         bindTelephone: { try await LibraryAPI.bindTelephone(telephone: $0, code: $1) },
         loginWithPhone: { try await LibraryAPI.loginWithPhone(telephone: $0, code: $1) },
@@ -111,12 +103,6 @@ extension LibraryClient: DependencyKey {
             try await LibraryAPI.submitFeedback(content: $0, contact: $1, category: $2, imageURLs: $3, videoURL: $4)
         },
         uploadFeedbackAttachment: { try await LibraryAPI.uploadFeedbackAttachment($0, filename: $1) },
-        checkInStartMonth: { await LibraryAPI.checkInStartMonth(userId: $0) },
-        checkInDates: { await LibraryAPI.checkInDates(userId: $0, month: $1) },
-        checkInAllDates: { await LibraryAPI.checkInAllDates(userId: $0) },
-        groupsDailyStatus: { await LibraryAPI.groupsDailyStatus(userId: $0) },
-        shanbenCirclePreviews: { await LibraryAPI.shanbenCirclePreviews(force: $0) },
-        checkInCirclePreviews: { await LibraryAPI.checkInCirclePreviews(force: $0) },
         studyRecord: { try await LibraryAPI.studyRecord(userId: $0) },
         reportStudyDuration: { await LibraryAPI.reportStudyDuration($0) },
         reportStudyCompleted: { await LibraryAPI.reportStudyCompleted(itemIds: $0) },

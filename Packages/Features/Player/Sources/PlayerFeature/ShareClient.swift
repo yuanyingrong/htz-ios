@@ -25,7 +25,7 @@ public struct ShareContent: Equatable, Sendable {
         ShareContent(
             title: title,
             description: album.flatMap { $0.isEmpty ? nil : "黄庭禅《\($0)》" } ?? "黄庭禅",
-            url: URL(string: "http://android.neixinchan.com/resources/apk/redirect.html?id=\(id)")!,
+            url: URL(string: "https://htzclass.com/resources/apk/redirect.html?id=\(id)")!,
             imageURL: imageURL
         )
     }
@@ -36,7 +36,7 @@ public struct ShareContent: Equatable, Sendable {
         return ShareContent(
             title: title,
             description: detail.isEmpty ? "黄庭禅" : detail,
-            url: URL(string: "http://android.neixinchan.com/resources/apk/redirect.html?id=album\(id)")!,
+            url: URL(string: "https://htzclass.com/resources/apk/redirect.html?id=album\(id)")!,
             imageURL: imageURL
         )
     }

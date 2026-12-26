@@ -1,7 +1,9 @@
 import ComposableArchitecture
 import DesignSystem
 import NetworkKit
+import PhotosUI
 import SwiftUI
+import UIKit
 
 @Reducer
 public struct UserInfoFeature {
@@ -13,6 +15,7 @@ public struct UserInfoFeature {
         public var isSexPickerPresented = false
         public var isRegionPickerPresented = false
         public var isUnbindConfirmPresented = false
+        public var isUploadingAvatar = false
         public var toast: String?
 
         public init(profile: UserProfile) {
@@ -33,6 +36,9 @@ public struct UserInfoFeature {
         case setRegion(province: String, city: String)
         case phoneTapped
         case unbindConfirmed
+        case avatarPicked(Data)
+        case avatarUploaded(UserProfile)
+        case avatarUploadFailed(String)
         case saved(UserProfile)
         case saveFailed(UserProfile)
         case delegate(Delegate)
@@ -102,6 +108,35 @@ public struct UserInfoFeature {
                 var profile = state.profile
                 profile.mobile = ""
                 return save(&state, profile)
+
+            case let .avatarPicked(jpegData):
+                guard !state.isUploadingAvatar else { return .none }
+                state.isUploadingAvatar = true
+                let current = state.profile
+                return .run { send in
+                    do {
+                        let newURL = try await library.uploadAvatar(jpegData)
+                        var updated = current
+                        updated.avatar = newURL
+                        if let url = URL(string: newURL), let image = UIImage(data: jpegData) {
+                            HTZImageCache.store(image, for: url)
+                        }
+                        await send(.avatarUploaded(updated))
+                    } catch {
+                        await send(.avatarUploadFailed(error.localizedDescription))
+                    }
+                }
+
+            case let .avatarUploaded(profile):
+                state.isUploadingAvatar = false
+                state.profile = profile
+                state.toast = "头像已更新"
+                return .send(.delegate(.profileChanged(profile)))
+
+            case let .avatarUploadFailed(message):
+                state.isUploadingAvatar = false
+                state.toast = message.isEmpty ? "头像上传失败" : message
+                return .none
 
             case let .saved(profile):
                 state.toast = "已修改"
@@ -201,7 +236,13 @@ struct UserInfoView: View {
                 .presentationDetents([.height(320)])
             }
             .fullScreenCover(isPresented: $showAvatarPreview) {
-                AvatarPreviewView(url: store.profile.avatar)
+                AvatarPreviewView(
+                    url: store.profile.avatar,
+                    isUploading: store.isUploadingAvatar,
+                    toast: $store.toast
+                ) { jpegData in
+                    store.send(.avatarPicked(jpegData))
+                }
             }
         }
     }
@@ -235,28 +276,56 @@ struct Avatar: View {
 
 private struct AvatarPreviewView: View {
     let url: String
+    let isUploading: Bool
+    @Binding var toast: String?
+    let onPick: (Data) -> Void
+
     @Environment(\.dismiss) private var dismiss
+    @State private var pickedItem: PhotosPickerItem?
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
             Color.black.ignoresSafeArea()
-            VStack {
+            VStack(spacing: 24) {
                 Spacer()
-                if let imageURL = URL(string: url), !url.isEmpty {
-                    HTZRemoteImage(imageURL, radius: 0)
-                        .scaledToFit()
-                        .frame(maxWidth: .infinity, maxHeight: 420)
-                } else {
-                    Image(systemName: "person.crop.circle.fill")
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 180, height: 180)
-                        .foregroundColor(.white.opacity(0.6))
+                ZStack {
+                    if let imageURL = URL(string: url), !url.isEmpty {
+                        HTZRemoteImage(imageURL, radius: 0)
+                            .scaledToFit()
+                            .frame(maxWidth: .infinity, maxHeight: 420)
+                    } else {
+                        Image(systemName: "person.crop.circle.fill")
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 180, height: 180)
+                            .foregroundColor(.white.opacity(0.6))
+                    }
+                    if isUploading {
+                        Color.black.opacity(0.45)
+                            .frame(maxWidth: .infinity, maxHeight: 420)
+                        ProgressView()
+                            .tint(.white)
+                            .scaleEffect(1.3)
+                    }
                 }
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    if !isUploading { dismiss() }
+                }
+
                 Spacer()
+
+                PhotosPicker(selection: $pickedItem, matching: .images) {
+                    Text(isUploading ? "上传中…" : "更换头像")
+                        .htzFont(15, weight: .medium)
+                        .foregroundColor(.white)
+                        .frame(maxWidth: 200)
+                        .frame(height: 44)
+                        .background(Color.white.opacity(0.18), in: Capsule())
+                }
+                .disabled(isUploading)
+                .padding(.bottom, 32)
             }
-            .contentShape(Rectangle())
-            .onTapGesture { dismiss() }
 
             Button {
                 dismiss()
@@ -268,10 +337,40 @@ private struct AvatarPreviewView: View {
                     .background(Color.white.opacity(0.16), in: Circle())
             }
             .buttonStyle(.plain)
+            .disabled(isUploading)
             .padding(.top, 16)
             .padding(.trailing, 16)
             .accessibilityLabel("关闭")
         }
+        .htzToast($toast)
+        .onChange(of: pickedItem) { item in
+            guard let item else { return }
+            pickedItem = nil
+            Task {
+                guard let raw = try? await item.loadTransferable(type: Data.self),
+                      let jpeg = Self.prepareAvatarJPEG(from: raw) else {
+                    await MainActor.run { toast = "图片读取失败" }
+                    return
+                }
+                await MainActor.run { onPick(jpeg) }
+            }
+        }
+    }
+
+    private static func prepareAvatarJPEG(from data: Data, maxSide: CGFloat = 800) -> Data? {
+        guard let image = UIImage(data: data) else { return nil }
+        let side = min(image.size.width, image.size.height)
+        guard side > 0 else { return nil }
+        let targetSide = min(side, maxSide)
+        let scale = targetSide / side
+        let drawSize = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+        let origin = CGPoint(x: (targetSide - drawSize.width) / 2, y: (targetSide - drawSize.height) / 2)
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        let rendered = UIGraphicsImageRenderer(size: CGSize(width: targetSide, height: targetSide), format: format).image { _ in
+            image.draw(in: CGRect(origin: origin, size: drawSize))
+        }
+        return rendered.jpegData(compressionQuality: 0.85)
     }
 }
 

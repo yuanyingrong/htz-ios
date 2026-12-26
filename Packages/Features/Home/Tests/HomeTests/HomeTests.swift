@@ -405,39 +405,6 @@ final class HomeTests: XCTestCase {
         XCTAssertEqual(SearchHit(id: "x", sutraTitle: "", title: "", time: "1:02:03.9", content: "", lrcType: "").displayTime, "01:02:03")
     }
 
-    @MainActor
-    func testGroupsLoadedKeepsPreviousOnFailure() async {
-        var state = HomeFeature.State()
-        state.groups = [
-            GroupDailyStatus(groupId: "g1", groupName: "晨课组", isOwner: true, total: 3, checkedIn: 1)
-        ]
-        state.groupsReady = true
-        let store = TestStore(initialState: state) {
-            HomeFeature()
-        }
-        store.exhaustivity = .off
-
-        await store.send(.groupsLoaded(nil))
-        XCTAssertEqual(store.state.groups.count, 1)
-        XCTAssertTrue(store.state.groupsReady)
-
-        await store.send(.groupsLoaded([])) {
-            $0.groups = []
-            $0.groupsReady = true
-        }
-
-        await store.send(.groupsLoaded([
-            GroupDailyStatus(groupId: "g2", groupName: "晚课组", total: 5, checkedIn: 2)
-        ])) {
-            $0.groups = [GroupDailyStatus(groupId: "g2", groupName: "晚课组", total: 5, checkedIn: 2)]
-            $0.groupsReady = true
-        }
-
-        await store.send(.groupTapped) {
-            $0.toast = "请先登录"
-        }
-    }
-
     private func date(_ text: String, calendar: Calendar) -> Date {
         let formatter = DateFormatter()
         formatter.calendar = calendar

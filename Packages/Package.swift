@@ -10,6 +10,7 @@ let package = Package(
         .library(name: "HTZAudio", targets: ["HTZAudio"]),
         .library(name: "DesignSystem", targets: ["DesignSystem"]),
         .library(name: "NetworkKit", targets: ["NetworkKit"]),
+        .library(name: "AcademyNetwork", targets: ["AcademyNetwork"]),
         .library(name: "Home", targets: ["Home"]),
         .library(name: "PlayerFeature", targets: ["PlayerFeature"]),
         .library(name: "AuthFeature", targets: ["AuthFeature"]),
@@ -54,13 +55,23 @@ let package = Package(
             swiftSettings: [.define("DEBUG", .when(configuration: .debug))]
         ),
         .target(
+            name: "AcademyNetwork",
+            dependencies: [
+                "NetworkKit",
+                .product(name: "Moya", package: "Moya"),
+                .product(name: "CombineMoya", package: "Moya"),
+                .product(name: "ComposableArchitecture", package: "swift-composable-architecture"),
+            ],
+            path: "AcademyNetwork/Sources/AcademyNetwork",
+            swiftSettings: [.define("DEBUG", .when(configuration: .debug))]
+        ),
+        .target(
             name: "Home",
             dependencies: [
                 "NetworkKit",
                 "DesignSystem",
                 "HTZAudio",
                 "PlayerFeature", // Add PlayerFeature dependency
-                "QuickNotesCore", // 系统设置里的「同步到十年持志」开关存在 App Group（小组件也读）
                 .product(name: "ComposableArchitecture", package: "swift-composable-architecture"),
             ],
             path: "Features/Home/Sources/Home"
@@ -104,7 +115,9 @@ let package = Package(
             dependencies: [
                 "QuickNotesCore",
                 "NetworkKit",
+                "AcademyNetwork",
                 "DesignSystem",
+                "Home",
                 .product(name: "ComposableArchitecture", package: "swift-composable-architecture"),
             ],
             path: "Features/QuickNotes/Sources/QuickNotes",

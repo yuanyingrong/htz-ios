@@ -23,7 +23,9 @@ public struct ProfileFeature {
         public var profile = UserProfile()
         public var noticeCounts: [NoticeSource: Int] = [:]
         public var unreadNotices: Int { noticeCounts.values.reduce(0, +) }
-        public var interactionCount: Int { (noticeCounts[.checkIn] ?? 0) + (noticeCounts[.shanben] ?? 0) }
+        public var interactionCount: Int {
+            NoticeCatalog.interactionSources.reduce(0) { $0 + (noticeCounts[$1] ?? 0) }
+        }
         var noticeOwner: NoticeAccount?
         var lastCheck: Date?
         public var study = HomeStats.study(durations: [:], completed: 0)
@@ -183,7 +185,7 @@ public struct ProfileFeature {
                 let owner = state.noticeOwner
                 return .run { @MainActor _ in
                     guard owner == NoticeAccount.current else { return }
-                    for source in [NoticeSource.checkIn, .shanben] where count[source] == 0 {
+                    for source in NoticeCatalog.interactionSources where count[source] == 0 {
                         InteractionAlerts.shared.clear(source)
                     }
                 }
@@ -214,16 +216,17 @@ public struct ProfileView: View {
         WithPerceptionTracking {
             NavigationStack(path: $store.scope(state: \.path, action: \.path)) {
                 ScrollView {
-                    VStack(spacing: 10) {
+                    VStack(spacing: HTZSpacing.cardGap) {
                         header
                         studyStrip
                         VStack(spacing: 0) {
-                            menu("heart", "我的收藏") { store.send(.favoritesTapped) }
+                            menu("star", "我的收藏") { store.send(.favoritesTapped) }
                             HTZDivider(leading: 52)
                             menu("clock", "播放历史") { store.send(.historyTapped) }
                             HTZDivider(leading: 52)
                             menu("arrow.down.circle", "下载管理") { store.send(.downloadsTapped) }
                         }
+                        .clipShape(RoundedRectangle(cornerRadius: HTZRadius.card, style: .continuous))
                         VStack(spacing: 0) {
                             menu("bell", "系统通知", dot: store.unreadNotices > 0) { store.send(.notificationsTapped) }
                             HTZDivider(leading: 52)
@@ -231,8 +234,11 @@ public struct ProfileView: View {
                             HTZDivider(leading: 52)
                             menu("gearshape", "系统设置") { store.send(.settingsTapped) }
                         }
+                        .clipShape(RoundedRectangle(cornerRadius: HTZRadius.card, style: .continuous))
                         footer
                     }
+                    .padding(.horizontal, HTZSpacing.pageHorizontal)
+                    .padding(.top, 8)
                     .padding(.bottom, 120)
                 }
                 .htzTabRoot()
@@ -274,16 +280,14 @@ public struct ProfileView: View {
                         .lineLimit(1)
                 }
                 Spacer()
-                Image(systemName: "chevron.right")
-                    .htzFont(13)
-                    .foregroundColor(HTZColor.hint)
+                HTZChevron()
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 24)
-            .padding(.bottom, 20)
+            .padding(.horizontal, HTZSpacing.cardInner)
+            .padding(.vertical, 16)
             .background(HTZColor.card)
+            .clipShape(RoundedRectangle(cornerRadius: HTZRadius.card, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(HTZPressButtonStyle())
     }
 
     /// 学习概览: the three numbers a student looks for first, taken from the same study record as the home page.
@@ -299,6 +303,7 @@ public struct ProfileView: View {
         }
         .padding(.vertical, 18)
         .background(HTZColor.card)
+        .clipShape(RoundedRectangle(cornerRadius: HTZRadius.card, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 
@@ -320,6 +325,6 @@ public struct ProfileView: View {
         Button(action: action) {
             HTZMenuRow(icon: icon, title: title, showsDot: dot)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(HTZPressButtonStyle())
     }
 }

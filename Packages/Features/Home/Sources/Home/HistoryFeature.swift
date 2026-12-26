@@ -267,7 +267,7 @@ public struct HistoryView: View {
                 if store.isLoading {
                     ProgressView()
                 } else if store.items.isEmpty {
-                    HTZEmptyView("还没有播放记录", icon: "clock")
+                    HTZEmptyView("还没有播放记录", image: HTZImage.history)
                 }
             }
             .refreshable { store.send(.onAppear) }

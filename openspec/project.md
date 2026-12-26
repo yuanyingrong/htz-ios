@@ -14,7 +14,7 @@ This project aims to refactor the "黄庭禅" (HTZ) iOS application from a legac
 - **Architecture**: Transition to TCA for state management and SPM for modularity.
 - **UI Framework**: Complete migration from UIKit/SnapKit to SwiftUI.
 - **Data Layer**: Replace HandyJSON/SwiftyJSON with Swift `Codable`.
-- **Media Core**: HTZNext plays through `HTZAudio.AudioEngine` (`AVPlayer`, `@MainActor`). Legacy FreeStreamer stays only in the UIKit app until retired.
+- **Media Core**: HTZNext plays through `HTZAudio.AudioEngine` (`AVPlayer`, `@MainActor`).
 - **User Experience**: Implement Dark Mode, Dynamic Type, and high-fidelity animations.
 
 ## 3. Technical Constraints & Targets
@@ -22,14 +22,15 @@ This project aims to refactor the "黄庭禅" (HTZ) iOS application from a legac
 - **Primary Language**: Swift 5.9+
 - **State Management**: The Composable Architecture (TCA) v1.10+
 - **Reactive Framework**: Combine (Native)
-- **Dependency Management**: HTZNext uses SPM (`Packages/`). The legacy `htz/` app uses CocoaPods. HTZNext does not link `htz/Pods`.
+- **Dependency Management**: HTZNext uses SPM (`Packages/`).
 - **Networking**: Moya + Codable
-- **Persistence**: The legacy app uses Core Data. HTZNext has no Core Data stack. 日课 records are per-account JSON in App Group `group.cn.org.htz.next.HTZNext` (see the open `quick-notes` change).
+- **Editions**: Internal scheme `HTZNext` (`cn.org.htz.next.HTZNext`) includes 日课. Store scheme `HTZStore` (`com.htzclass.htz`) links only the shared listening modules; 日课, 善本, 打卡, and widgets stay out of that binary.
+- **Persistence**: HTZNext has no Core Data stack. 日课 records are per-account JSON in App Group `group.cn.org.htz.next.HTZNext` (see the open `quick-notes` change). The store app does not use that App Group.
 
 ## 4. Non-Negotiable Capabilities (Preservation)
 - **Audio Integrity**: Background playback, queue advance, seek/rate, and signed-URL streaming must stay reliable; do not regress offline local-file play.
-- **Social Integration**: The legacy app keeps WeChat, QQ, and Weibo login and sharing. HTZNext sharing uses the vendored WeChat SDK at `HTZNext/Vendor/WechatOpenSDK`. QQ and Weibo are not in the HTZNext target.
-- **Push Notifications**: JPush stays in the legacy app. HTZNext does not link JPush. 日课 reminders are local notifications.
+- **Social Integration**: HTZNext sharing uses the vendored WeChat SDK at `HTZNext/Vendor/WechatOpenSDK`. QQ and Weibo are not in the HTZNext target.
+- **Push Notifications**: HTZNext does not link JPush. 日课 reminders are local notifications.
 - **Offline Access**: Download and cache management must not be broken during migration.
 
 ## 5. Definition of Done (DoD)

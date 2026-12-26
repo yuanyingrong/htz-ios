@@ -1,3 +1,4 @@
+import AcademyNetwork
 import Foundation
 import NetworkKit
 
@@ -17,11 +18,21 @@ public enum CheckInStats {
         public var totalDays = 0
         public var checkedInToday = false
         public var recent: [Day] = []
+        /// 本月 / 本年的长养、精进累乘（没打卡的日子不乘）。
+        public var monthGrowth = CheckInGrowth.Period()
+        public var yearGrowth = CheckInGrowth.Period()
+        /// 累乘等级（历史最高，只升不降）。只在自己的打卡页显示。
+        public var level = CheckInLevel.Info()
 
         public init() {}
     }
 
-    public static func summary(dates: Set<String>, now: Date = Date(), calendar: Calendar = .current) -> Summary {
+    public static func summary(
+        dates: Set<String>,
+        states: [String: String] = [:],
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> Summary {
         var stats = Summary()
         stats.totalDays = dates.count
         let today = dayKey(now, calendar: calendar)
@@ -50,21 +61,40 @@ public enum CheckInStats {
 
         let monthPrefix = String(today.prefix(7))
         stats.monthDays = dates.filter { $0.hasPrefix(monthPrefix) }.count
+        stats.monthGrowth = CheckInGrowth.period(dates: dates, states: states, now: now, year: false, calendar: calendar)
+        stats.yearGrowth = CheckInGrowth.period(dates: dates, states: states, now: now, year: true, calendar: calendar)
+        stats.level = CheckInLevel.info(dates: dates, states: states, now: now, calendar: calendar)
         return stats
     }
 
-    public static func load(unionid: String, library: LibraryClient) async -> Summary {
+    public static func load(unionid: String, academy: AcademyLibraryClient) async -> Summary {
         guard !unionid.isEmpty else { return summary(dates: []) }
-        return summary(dates: await checkInDates(userId: unionid, library: library))
+        let result = await checkIn(userId: unionid, academy: academy)
+        return summary(dates: result.dates, states: result.states)
     }
 
-    private static func checkInDates(userId: String, library: LibraryClient) async -> Set<String> {
+    private static func checkIn(userId: String, academy: AcademyLibraryClient) async -> (dates: Set<String>, states: [String: String]) {
+        // 优先全量记录（带精气神状态，算长养 / 精进累乘）；失败退回只有日期的接口，状态按长养算。
+        if let records = await academy.checkInAllRecords(userId) {
+            var states: [String: String] = [:]
+            var dates = Set<String>()
+            for record in records {
+                guard let day = normalize(record.date) else { continue }
+                dates.insert(day)
+                states[day] = record.state
+            }
+            return (dates, states)
+        }
+        return (await checkInDates(userId: userId, academy: academy), [:])
+    }
+
+    private static func checkInDates(userId: String, academy: AcademyLibraryClient) async -> Set<String> {
         // 与 H5 打卡首页 / 统计页对齐：优先全量 getReportInfoListById；失败再按注册月逐月拉。
-        if let all = await library.checkInAllDates(userId) {
+        if let all = await academy.checkInAllDates(userId) {
             return Set(all.compactMap(normalize))
         }
         let calendar = Calendar.current
-        let start = await registerMonth(userId: userId, library: library)
+        let start = await registerMonth(userId: userId, academy: academy)
             ?? calendar.date(byAdding: .month, value: -11, to: Date())
             ?? Date()
         let months = monthKeys(from: start, calendar: calendar)
@@ -76,7 +106,7 @@ public enum CheckInStats {
             index += chunk
             await withTaskGroup(of: [String].self) { group in
                 for month in slice {
-                    group.addTask { await library.checkInDates(userId, month).compactMap(normalize) }
+                    group.addTask { await academy.checkInDates(userId, month).compactMap(normalize) }
                 }
                 for await monthDates in group {
                     dates.formUnion(monthDates)
@@ -98,8 +128,8 @@ public enum CheckInStats {
         return keys
     }
 
-    private static func registerMonth(userId: String, library: LibraryClient) async -> Date? {
-        guard let month = await library.checkInStartMonth(userId) else { return nil }
+    private static func registerMonth(userId: String, academy: AcademyLibraryClient) async -> Date? {
+        guard let month = await academy.checkInStartMonth(userId) else { return nil }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM"

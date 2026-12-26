@@ -18,10 +18,20 @@ public enum LibraryAPI {
             .eraseToAnyPublisher()
             .async()
         if let owner, owner == NoticeAccount.current, let albums = response.data {
-            let permissions = albums.libraryVisible.map {
-                Album(id: $0.id, name: "", imageUrl: nil, isPaid: $0.isPaid, isPurchased: $0.isPurchased, hasTrial: $0.hasTrial)
+            let persisted = albums.libraryVisible.map {
+                Album(
+                    id: $0.id,
+                    name: $0.name,
+                    imageUrl: MediaTime.ossURL($0.imageUrl)?.absoluteString,
+                    description: $0.description,
+                    isPaid: $0.isPaid,
+                    price: $0.price,
+                    isPurchased: $0.isPurchased,
+                    paidUrl: $0.paidUrl,
+                    hasTrial: $0.hasTrial
+                )
             }
-            if let data = try? JSONEncoder().encode(permissions) {
+            if let data = try? JSONEncoder().encode(persisted) {
                 UserDefaults.standard.set(data, forKey: "htz.offlineAlbums." + owner.key)
             }
         }
@@ -37,10 +47,19 @@ public enum LibraryAPI {
         return result
     }
 
-    /// 最近一次成功拉到的书架（同一登录态、30 分钟内）。搜索页等先拿它出结果，再后台刷新；
-    /// 换账号 / 退出登录后 token 变了，不会返回上一个账号的购买状态。
+    /// 最近一次成功拉到的书架：优先内存缓存（同一登录态、30 分钟内），未命中时回退本机磁盘缓存
+    /// （供离线浏览；跳过老版本只存了权限、没有名字的旧缓存）。
     public static func cachedAlbums() -> [Album]? {
-        AlbumsCache.shared.get(token: AuthManager.shared.token)
+        if let mem = AlbumsCache.shared.get(token: AuthManager.shared.token), !mem.isEmpty {
+            return mem
+        }
+        guard let owner = NoticeAccount.current,
+              let disk = offlineAlbums(for: owner),
+              !disk.isEmpty,
+              disk.contains(where: { !$0.name.isEmpty }) else {
+            return nil
+        }
+        return disk
     }
 
     private static func signedCovers(_ albums: [Album]) async -> [Album] {
@@ -90,7 +109,7 @@ public enum LibraryAPI {
             .request(.sutraCoverURL(sutraId: sutraId, expireSeconds: 3600))
             .eraseToAnyPublisher()
             .async()
-        guard let signed = response?.data?.signedUrl, !signed.isEmpty else { return nil }
+        guard let signed = MediaTime.ossURL(response?.data?.signedUrl)?.absoluteString, !signed.isEmpty else { return nil }
         CoverCache.shared.set(signed, for: sutraId, expireSeconds: response?.data?.expireSeconds ?? 3600)
         return signed
     }
@@ -129,16 +148,26 @@ public enum LibraryAPI {
         )
     }
 
+    static let mediaSignatureLifetime = 4 * 60 * 60
+
     public static func fileURL(sutraId: String, itemId: String) async throws -> MediaFileURLs {
+        let requestedAt = Date()
         let response: APIResponse<SutraItemFileURLResponse> = try await NetworkManager<HTZAPI>()
-            .request(.sutraItemFileURL(sutraId: sutraId, sutraItemId: itemId, expireSeconds: 3600))
+            .request(.sutraItemFileURL(sutraId: sutraId, sutraItemId: itemId, expireSeconds: mediaSignatureLifetime))
             .eraseToAnyPublisher()
             .async()
-        let signed = response.data?.signedUrls
+        return mediaURLs(response.data, requestedAt: requestedAt)
+    }
+
+    static func mediaURLs(_ data: SutraItemFileURLResponse?, requestedAt: Date) -> MediaFileURLs {
+        let signed = data?.signedUrls
+        // 从发请求开始算，避免把网络耗时计入剩余有效期。兼容旧服务未返回时长的情况。
+        let lifetime = data?.expireSeconds ?? 3600
         return MediaFileURLs(
-            audioURL: url(signed?.audio),
-            originalLyricURL: url(signed?.originalLyric),
-            explanationLyricURL: url(signed?.explanationLyric)
+            audioURL: MediaTime.ossURL(signed?.audio),
+            originalLyricURL: MediaTime.ossURL(signed?.originalLyric),
+            explanationLyricURL: MediaTime.ossURL(signed?.explanationLyric),
+            expiresAt: requestedAt.addingTimeInterval(TimeInterval(lifetime))
         )
     }
 
@@ -453,73 +482,7 @@ public enum LibraryAPI {
             _ = try? await request(.addUserInfo(parameters: userInfoParameters(wx)))
         }
 
-        // 十年持志档：Apple / 微信 / 手机登录都要有，否则同步取不到 templateId 会失败。
-        await ensureCheckInProfile(unionid: unionid, nickname: wx.nickname ?? "")
-    }
-
-    /// 十年持志补登记：没有用户档时建一条；已有档不动。
-    /// 只补人（昵称/公开等），**不写 `templateId`**——同步选模板只认打卡记录和默认 `872`。
-    /// `/save` 是整档覆盖，已有档绝不能再丢「黄庭禅用户」进去。
-    public static func ensureCheckInProfile(unionid: String, nickname: String) async {
-        let id = unionid.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !id.isEmpty else { return }
-        var existing: [String: Any]?
-        if let data = try? await request(.checkInUser(id: id)),
-           !data.isEmpty,
-           let raw = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            let wrapped = objectPayload(raw)
-            let user = wrapped.isEmpty ? raw : wrapped
-            if !string(user, "id", "unionid").isEmpty {
-                existing = user
-            }
-        }
-        guard let parameters = checkInEnsureParameters(
-            unionid: id,
-            nickname: nickname,
-            existing: existing
-        ) else { return }
-        _ = try? await request(.ensureCheckInUser(parameters: parameters))
-    }
-
-    /// 拼十年持志 `POST /save` 补档参数。`nil` = 已有用户档，不必写。
-    static func checkInEnsureParameters(
-        unionid: String,
-        nickname: String,
-        existing: [String: Any]?,
-        cachedNickname: String = WeChatProfileCache.load().nickname
-    ) -> [String: String]? {
-        let uid = unionid.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !uid.isEmpty else { return nil }
-
-        if let existing {
-            let existingId = string(existing, "id", "unionid")
-            // 已有档：不补模板、不改昵称，整档覆盖太危险。
-            if !existingId.isEmpty { return nil }
-        }
-
-        let display = preferredCheckInNickname(nickname, cached: cachedNickname)
-        return [
-            "id": uid,
-            "unionid": uid,
-            "nickname": display,
-            "name": display,
-            "open": "1",
-            "planInfoFlag": "1",
-            "gender": "1"
-        ]
-    }
-
-    static func preferredCheckInNickname(_ nickname: String, cached: String) -> String {
-        let trimmed = nickname.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmed.isEmpty { return trimmed }
-        let cachedTrimmed = cached.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !cachedTrimmed.isEmpty { return cachedTrimmed }
-        return "黄庭禅用户"
-    }
-
-    private static func copyCheckInField(_ source: [String: Any], _ key: String, into params: inout [String: String]) {
-        let value = string(source, key)
-        if !value.isEmpty { params[key] = value }
+        await AcademyHooks.afterLogin(unionid, wx.nickname ?? "")
     }
 
     static func shouldWriteWeChatAvatar(serverAvatar: String, wechatAvatar: String) -> Bool {
@@ -557,6 +520,36 @@ public enum LibraryAPI {
             "province": profile.province,
             "city": profile.city
         ])))
+        WeChatProfileCache.save(nickname: profile.nickname, avatar: profile.avatar)
+    }
+
+    public static func uploadAvatar(_ jpegData: Data) async throws -> String {
+        guard let unionid = AuthManager.shared.unionid, !unionid.isEmpty else {
+            throw NetworkError.apiError("请先登录")
+        }
+        let url = try await AliyunOSS.uploadAvatar(jpegData, unionid: unionid, fetchKeys: fetchAliyunKeys)
+        let data = try await request(.userInfo(unionid: unionid))
+        let record = objectPayload(try jsonObject(data))
+        let parameters = try avatarParameters(record, unionid: unionid, url: url)
+        guard AuthManager.shared.unionid == unionid else { throw NetworkError.apiError("账号已切换") }
+        try ensureSuccess(await request(.updateUserInfo(parameters: parameters)))
+        if AuthManager.shared.unionid == unionid {
+            WeChatProfileCache.save(nickname: parameters["nickname"] ?? "", avatar: url)
+        }
+        return url
+    }
+
+    // Python UserInfoItem 全量更新，不能用页面上的部分资料覆盖服务端记录。
+    static func avatarParameters(_ record: [String: Any], unionid: String, url: String) throws -> [String: String] {
+        let fields = ["unionid", "nickname", "openid", "sex", "country", "province", "city",
+                      "language", "group_id", "telephone", "pwd", "sign", "note"]
+        guard !unionid.isEmpty, string(record, "unionid") == unionid,
+              fields.allSatisfy({ record[$0] is String || record[$0] is Int || record[$0] is NSNull }) else {
+            throw NetworkError.apiError("账号资料不完整，无法更新头像")
+        }
+        var result = ["headimgurl": url]
+        for field in fields { result[field] = string(record, field) }
+        return result
     }
 
     /// SMS codes go straight to Aliyun (same as Android); only the AK/SK comes from our server.
@@ -634,7 +627,7 @@ public enum LibraryAPI {
         AuthManager.shared.unionid = pending.unionid
         AuthManager.shared.token = pending.token
         WeChatProfileCache.save(nickname: pending.nickname, avatar: pending.avatar)
-        Task { await ensureCheckInProfile(unionid: pending.unionid, nickname: pending.nickname) }
+        Task { await AcademyHooks.afterLogin(pending.unionid, pending.nickname) }
     }
 
     /// 撤销注销申请（7 天等待期内）。调用前 `AuthManager.shared.token` 需为该账号的 token。
@@ -686,7 +679,7 @@ public enum LibraryAPI {
         AuthManager.shared.token = token
         let nickname = string(user, "nickname")
         WeChatProfileCache.save(nickname: nickname, avatar: string(user, "headimgurl"))
-        await ensureCheckInProfile(unionid: unionid, nickname: nickname)
+        await AcademyHooks.afterLogin(unionid, nickname)
     }
 
     #if DEBUG
@@ -717,7 +710,7 @@ public enum LibraryAPI {
         AuthManager.shared.unionid = unionid
         let nickname = model.name ?? "同学\(telephone.suffix(4))"
         WeChatProfileCache.save(nickname: nickname, avatar: model.avatar ?? "")
-        await ensureCheckInProfile(unionid: unionid, nickname: nickname)
+        await AcademyHooks.afterLogin(unionid, nickname)
     }
     #endif
 
@@ -765,161 +758,6 @@ public enum LibraryAPI {
     }
 
     // MARK: Stats
-
-    /// `yyyy-MM` of the check-in account's creation, used as the first month to fetch.
-    public static func checkInStartMonth(userId: String) async -> String? {
-        guard let data = try? await request(.checkInUser(id: userId)),
-              let json = try? jsonObject(data) else { return nil }
-        let raw = string(objectPayload(json), "createDate")
-        return raw.count >= 7 ? String(raw.prefix(7)) : nil
-    }
-
-    /// Raw `date` strings of check-ins in `month` (`yyyy-MM`).
-    public static func checkInDates(userId: String, month: String) async -> [String] {
-        guard let data = try? await request(.checkInMonth(userId: userId, monthDate: month + "-")),
-              let json = try? JSONSerialization.jsonObject(with: data) else { return [] }
-        let rows = (json as? [[String: Any]]) ?? arrayPayload(json as? [String: Any] ?? [:])
-        return rows.compactMap { $0["date"] as? String }
-    }
-
-    /// 全部打卡日期（与 H5 统计页 / 打卡首页同一接口）。失败返回 `nil`，由调用方退回按月拉取。
-    public static func checkInAllDates(userId: String) async -> [String]? {
-        guard let data = try? await request(.checkInAll(userId: userId)),
-              let json = try? JSONSerialization.jsonObject(with: data) else { return nil }
-        let rows = (json as? [[String: Any]]) ?? arrayPayload(json as? [String: Any] ?? [:])
-        return rows.compactMap { $0["date"] as? String }
-    }
-
-    /// 首页「我的团队」当日概况。成功返回列表（可空）；失败返回 `nil`（调用方保留上次结果）。
-    /// 5 分钟内复用内存缓存，对齐安卓 `GroupStatusManager`。
-    public static func groupsDailyStatus(userId: String, now: Date = Date()) async -> [GroupDailyStatus]? {
-        guard !userId.isEmpty else { return [] }
-        let date = dayKey(now)
-        if let cached = GroupsDailyStatusCache.load(userId: userId, date: date, now: now) {
-            return cached
-        }
-        guard let data = try? await request(.groupsDailyStatus(unionId: userId, date: date)),
-              let json = try? JSONSerialization.jsonObject(with: data) else { return nil }
-        let rows = (json as? [[String: Any]]) ?? arrayPayload(json as? [String: Any] ?? [:])
-        let groups = rows.compactMap { row -> GroupDailyStatus? in
-            let groupId = string(row, "groupId")
-            guard !groupId.isEmpty else { return nil }
-            return GroupDailyStatus(
-                groupId: groupId,
-                groupName: string(row, "groupName"),
-                isOwner: boolValue(row, "isOwner"),
-                total: intValue(row, "total"),
-                checkedIn: intValue(row, "checkedIn")
-            )
-        }
-        GroupsDailyStatusCache.store(groups, userId: userId, date: date, now: now)
-        return groups
-    }
-
-    /// 首页「最新善本圈」：取最新 3 条，5 分钟内存缓存（下拉刷新传 `force: true` 跳过缓存）。
-    public static func shanbenCirclePreviews(force: Bool = false, now: Date = Date()) async -> [CirclePreview]? {
-        let userId = AuthManager.shared.unionid ?? ""
-        guard !userId.isEmpty else { return [] }
-        if !force, let cached = CirclePreviewCache.load(kind: "shanben", userId: userId, now: now) {
-            return cached
-        }
-        guard let data = try? await request(.shanben(
-            path: "get/shanben/circle",
-            parameters: ["limit": 3, "before_created_at": 0, "before_id": ""]
-        )),
-              let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-              intValue(root, "code") == 200,
-              let rows = root["data"] as? [[String: Any]] else {
-            return nil
-        }
-        let posts = rows.prefix(3).compactMap { row -> CirclePreview? in
-            let id = string(row, "id")
-            guard !id.isEmpty else { return nil }
-            let author = row["author"] as? [String: Any]
-            let rawName = author.map { string($0, "name") }?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let name = rawName.isEmpty ? "善友" : rawName
-            let photos = row["photos"] as? [Any] ?? []
-            let rawContent = string(row, "content").trimmingCharacters(in: .whitespacesAndNewlines)
-            let content = rawContent.isEmpty
-                ? (photos.isEmpty ? "分享了一条善行" : "分享了 \(photos.count) 张照片")
-                : rawContent
-            let createdAt = doubleValue(row, "created_at")
-            return CirclePreview(
-                id: id,
-                name: name,
-                timeLabel: relativeTimeLabel(createdAt, now: now),
-                content: content
-            )
-        }
-        CirclePreviewCache.store(posts, kind: "shanben", userId: userId, now: now)
-        return posts
-    }
-
-    /// 首页「最新打卡圈」：从今天起往前最多 7 天凑满 3 条公开打卡，5 分钟内存缓存。
-    public static func checkInCirclePreviews(force: Bool = false, now: Date = Date()) async -> [CirclePreview]? {
-        let userId = AuthManager.shared.unionid ?? ""
-        guard !userId.isEmpty else { return [] }
-        if !force, let cached = CirclePreviewCache.load(kind: "checkin", userId: userId, now: now) {
-            return cached
-        }
-        let cal = Calendar(identifier: .gregorian)
-        let today = dayKey(now)
-        var collected: [CirclePreview] = []
-        var people: [String: (name: String, open: Bool)] = [:]
-        var lookups = 0
-
-        for dayOffset in 0..<7 {
-            if collected.count >= 3 { break }
-            guard let targetDate = cal.date(byAdding: .day, value: -dayOffset, to: now) else { break }
-            let dateStr = dayKey(targetDate)
-            guard let data = try? await request(.checkInReportsByDate(date: dateStr)),
-                  let rows = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else {
-                return collected.isEmpty ? nil : collected
-            }
-            var scanned = 0
-            var budgetSpent = false
-            for row in rows {
-                if collected.count >= 3 || scanned >= 20 { break }
-                let id = string(row, "id")
-                let uid = string(row, "userId")
-                guard !id.isEmpty, !uid.isEmpty else { continue }
-                scanned += 1
-                if people[uid] == nil {
-                    if lookups >= 20 {
-                        budgetSpent = true
-                        break
-                    }
-                    lookups += 1
-                    if let userData = try? await request(.checkInUser(id: uid)),
-                       let user = (try? JSONSerialization.jsonObject(with: userData)) as? [String: Any] {
-                        let nick = string(user, "nickname").trimmingCharacters(in: .whitespacesAndNewlines)
-                        let fallback = string(user, "name").trimmingCharacters(in: .whitespacesAndNewlines)
-                        let display = !nick.isEmpty ? nick : (!fallback.isEmpty ? fallback : "道友")
-                        let isOpen = string(user, "open") == "1" || intValue(user, "open") == 1
-                        people[uid] = (display, isOpen)
-                    } else {
-                        people[uid] = ("道友", false)
-                    }
-                }
-                guard let person = people[uid], person.open else { continue }
-                let share = string(row, "share").trimmingCharacters(in: .whitespacesAndNewlines)
-                let note = string(row, "note").trimmingCharacters(in: .whitespacesAndNewlines)
-                let content = !share.isEmpty ? share : (!note.isEmpty ? note : "完成了今日打卡")
-                let reportDate = String(string(row, "date").prefix(10))
-                let effectiveDate = reportDate.count == 10 ? reportDate : dateStr
-                collected.append(CirclePreview(
-                    id: id,
-                    name: person.name,
-                    timeLabel: checkInDateLabel(effectiveDate, today: today, now: now),
-                    content: content,
-                    date: effectiveDate
-                ))
-            }
-            if budgetSpent { break }
-        }
-        CirclePreviewCache.store(collected, kind: "checkin", userId: userId, now: now)
-        return collected
-    }
 
     public static func studyRecord(userId: String) async throws -> StudyRecord {
         async let durationData = Result { try await request(.studyDuration(userId: userId)) }
@@ -981,7 +819,16 @@ public enum LibraryAPI {
         return (try? ensureSuccess(data)) != nil
     }
 
+    /// 功能帮助：上架包若带了本机文档就用它；否则先后台 Markdown，再退回静态 `help.md`。
     public static func helpDocument() async throws -> String {
+        if let bundled = Bundle.main.url(forResource: "StoreHelp", withExtension: "md"),
+           let markdown = try? String(contentsOf: bundled, encoding: .utf8),
+           !markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return markdown
+        }
+        if let markdown = try? await featureHelpMarkdown(), !markdown.isEmpty {
+            return markdown
+        }
         var request = URLRequest(url: WebPage.help)
         request.timeoutInterval = 15
         let (data, response) = try await URLSession.shared.data(for: request)
@@ -989,6 +836,21 @@ public enum LibraryAPI {
             throw NetworkError.apiError("帮助文档加载失败")
         }
         return String(decoding: data, as: UTF8.self)
+    }
+
+    private static func featureHelpMarkdown() async throws -> String {
+        var request = URLRequest(url: WebPage.featureHelpAPI)
+        request.timeoutInterval = 15
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? false else {
+            throw NetworkError.apiError("功能帮助加载失败")
+        }
+        let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        // 服务端 code 是字符串 "0"；这里宽松比较，避免类型差异误判成失败。
+        let code = object?["code"].map { "\($0)" } ?? ""
+        guard code == "0" else { throw NetworkError.apiError("功能帮助加载失败") }
+        let payload = object?["data"] as? [String: Any]
+        return (payload?["markdown"] as? String) ?? ""
     }
 
     // MARK: Helpers
@@ -1269,99 +1131,8 @@ private extension String {
     var nilIfEmpty: String? { isEmpty ? nil : self }
 }
 
-/// 内存缓存：对齐安卓 `GroupStatusManager`（不落库，失败保留上次成功结果）。
-private enum GroupsDailyStatusCache {
-    private static let interval: TimeInterval = 5 * 60
-    private static let lock = NSLock()
-    private static var userId = ""
-    private static var date = ""
-    private static var fetchedAt: Date?
-    private static var groups: [GroupDailyStatus]?
-
-    static func load(userId: String, date: String, now: Date) -> [GroupDailyStatus]? {
-        lock.lock()
-        defer { lock.unlock() }
-        guard self.userId == userId, self.date == date, let groups, let fetchedAt,
-              now.timeIntervalSince(fetchedAt) < interval else { return nil }
-        return groups
-    }
-
-    static func store(_ groups: [GroupDailyStatus], userId: String, date: String, now: Date) {
-        lock.lock()
-        defer { lock.unlock() }
-        self.userId = userId
-        self.date = date
-        self.fetchedAt = now
-        self.groups = groups
-    }
-}
-
-private enum CirclePreviewCache {
-    private static let interval: TimeInterval = 5 * 60
-    private static let lock = NSLock()
-    private static var entries: [String: (userId: String, fetchedAt: Date, posts: [CirclePreview])] = [:]
-
-    static func load(kind: String, userId: String, now: Date) -> [CirclePreview]? {
-        lock.lock()
-        defer { lock.unlock() }
-        guard let entry = entries[kind], entry.userId == userId,
-              now.timeIntervalSince(entry.fetchedAt) < interval else { return nil }
-        return entry.posts
-    }
-
-    static func store(_ posts: [CirclePreview], kind: String, userId: String, now: Date) {
-        lock.lock()
-        defer { lock.unlock() }
-        entries[kind] = (userId, now, posts)
-    }
-}
-
-private func doubleValue(_ dict: [String: Any], _ key: String) -> Double {
-    if let n = dict[key] as? Double { return n }
-    if let n = dict[key] as? Int { return Double(n) }
-    if let s = dict[key] as? String, let n = Double(s) { return n }
-    return 0
-}
-
-private func relativeTimeLabel(_ timestamp: Double, now: Date) -> String {
-    guard timestamp > 0 else { return "" }
-    let seconds = timestamp > 10_000_000_000 ? timestamp / 1000 : timestamp
-    let date = Date(timeIntervalSince1970: seconds)
-    let diff = Int(now.timeIntervalSince(date))
-    if diff < 60 { return "刚刚" }
-    if diff < 3600 { return "\(diff / 60) 分钟前" }
-    if diff < 86400 { return "\(diff / 3600) 小时前" }
-    let f = DateFormatter()
-    f.locale = Locale(identifier: "zh_CN")
-    f.dateFormat = "M月d日"
-    return f.string(from: date)
-}
-
-private func checkInDateLabel(_ dateStr: String, today: String, now: Date) -> String {
-    if dateStr == today { return "今天" }
-    if let yesterday = Calendar(identifier: .gregorian).date(byAdding: .day, value: -1, to: now),
-       dateStr == dayKey(yesterday) {
-        return "昨天"
-    }
-    let parts = dateStr.split(separator: "-")
-    if parts.count == 3, let m = Int(parts[1]), let d = Int(parts[2]) {
-        return "\(m)月\(d)日"
-    }
-    return dateStr
-}
-
-private func dayKey(_ date: Date) -> String {
-    let formatter = DateFormatter()
-    formatter.calendar = Calendar(identifier: .gregorian)
-    formatter.locale = Locale(identifier: "en_US_POSIX")
-    formatter.timeZone = .current
-    formatter.dateFormat = "yyyy-MM-dd"
-    return formatter.string(from: date)
-}
-
-
 /// WeChat nickname/avatar from the last login, used until the server has a profile record.
-enum WeChatProfileCache {
+public enum WeChatProfileCache {
     private static let nicknameKey = "auth_wx_nickname"
     private static let avatarKey = "auth_wx_avatar"
 
@@ -1370,7 +1141,7 @@ enum WeChatProfileCache {
         UserDefaults.standard.set(avatar, forKey: avatarKey)
     }
 
-    static func load() -> (nickname: String, avatar: String) {
+    public static func load() -> (nickname: String, avatar: String) {
         (UserDefaults.standard.string(forKey: nicknameKey) ?? "", UserDefaults.standard.string(forKey: avatarKey) ?? "")
     }
 
@@ -1401,6 +1172,8 @@ public extension Notification.Name {
     /// Posted after login / logout / bind-mobile so Home and Album tabs re-fetch `get/sutras`
     /// (purchase flags are per account).
     static let htzLibraryShouldRefresh = Notification.Name("htz.library.shouldRefresh")
+    static let htzHomeAcademyRefresh = Notification.Name("htz.home.academy.refresh")
+    static let htzHomeShortcut = Notification.Name("htz.home.shortcut")
     /// Posted when the main API rejects the session token (`401` + token invalid).
     /// Auth should flip to the login screen; album blank states are a bad-token symptom.
     static let htzSessionCleared = Notification.Name("htz.session.cleared")

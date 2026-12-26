@@ -23,12 +23,9 @@ public struct AlbumTabView: View {
         WithPerceptionTracking {
             NavigationStack(path: $store.scope(state: \.path, action: \.path)) {
                 VStack(spacing: 0) {
-                    LibrarySearchBar(
-                        onSearch: { store.send(.searchTapped) },
-                        onHistory: { store.send(.historyTapped) }
-                    )
+                    LibrarySearchBar(onSearch: { store.send(.searchTapped) })
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 12) {
+                        VStack(alignment: .leading, spacing: HTZSpacing.cardGap) {
                             HTZSectionHeader("所有专辑")
 
                             if let recent = store.recent, let album = store.recentAlbum {
@@ -58,7 +55,7 @@ public struct AlbumTabView: View {
                                     Text("暂无可用专辑")
                                         .htzFont(15)
                                         .foregroundColor(HTZColor.title)
-                                    Text("免费与已购内容会显示在这里。若其他平台已购买，请绑定同一手机号后下拉刷新。")
+                                    Text("当前账号可见的内容会显示在这里。如已在其他平台获得收听权限，请绑定同一手机号后下拉刷新。")
                                         .htzFont(13)
                                         .foregroundColor(HTZColor.hint)
                                         .multilineTextAlignment(.center)
@@ -74,12 +71,12 @@ public struct AlbumTabView: View {
                                         } label: {
                                             AlbumGridCell(album: album)
                                         }
-                                        .buttonStyle(.plain)
+                                        .buttonStyle(HTZPressButtonStyle())
                                     }
                                 }
                             }
                         }
-                        .padding(.horizontal, 16)
+                        .padding(.horizontal, HTZSpacing.pageHorizontal)
                         .padding(.top, 4)
                         .padding(.bottom, 120)
                     }
@@ -123,7 +120,7 @@ private struct RecentListenCard: View {
                         .padding(.vertical, 12)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(HTZPressButtonStyle())
 
                 Button {
                     // 播放或加载同一专辑时直接打开播放器，不用历史进度覆盖当前播放位置。
@@ -147,7 +144,7 @@ private struct RecentListenCard: View {
                 .buttonStyle(HTZPillButtonStyle())
                 .padding(.trailing, 12)
             }
-            .background(HTZColor.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(HTZColor.card, in: RoundedRectangle(cornerRadius: HTZRadius.card, style: .continuous))
         }
     }
 
@@ -160,7 +157,7 @@ private struct RecentListenCard: View {
                     .htzFont(12)
                     .foregroundColor(HTZColor.hint)
                 Text(album.name)
-                    .htzFont(15, weight: .semibold)
+                    .htzFont(HTZType.body, weight: .semibold)
                     .foregroundColor(HTZColor.title)
                     .lineLimit(1)
                 Text(title)
@@ -179,9 +176,9 @@ private struct AlbumGridCell: View {
         VStack(alignment: .leading, spacing: 6) {
             Color.clear
                 .aspectRatio(1, contentMode: .fit)
-                .overlay(HTZRemoteImage(album.imageUrl, radius: 8))
+                .overlay(HTZRemoteImage(album.imageUrl, radius: HTZRadius.thumbnail))
             Text(album.name)
-                .htzFont(13)
+                .htzFont(HTZType.secondary)
                 .foregroundColor(HTZColor.title)
                 .lineLimit(2)
                 .frame(maxWidth: .infinity, alignment: .leading)

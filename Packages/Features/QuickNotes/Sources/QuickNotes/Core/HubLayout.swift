@@ -4,12 +4,12 @@ import NetworkKit
 
 /// The cards on the 日课 page.
 public enum HubItem: String, Codable, CaseIterable, Equatable, Hashable, Sendable {
+    case checkIn
+    case wait
     case practice
     case deed
-    case wait
     case observation
     case alarms
-    case checkIn
 
     public var title: String {
         switch self {

@@ -7,13 +7,14 @@ import HTZAudio
 /// 与 Android ic_loading_arc 相同的 3/4 圆弧。只替换图标，按钮仍可暂停。
 private struct PlaybackLoadingRing: View {
     let diameter: CGFloat
+    var color: Color = Color(white: 166 / 255)
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var spinning = false
 
     var body: some View {
         Circle()
             .trim(from: 0, to: 0.75)
-            .stroke(Color(white: 166 / 255), style: StrokeStyle(lineWidth: diameter / 12, lineCap: .round))
+            .stroke(color, style: StrokeStyle(lineWidth: diameter / 12, lineCap: .round))
             .frame(width: diameter, height: diameter)
             .rotationEffect(.degrees(spinning ? 360 : 0))
             .onAppear {
@@ -44,12 +45,12 @@ public struct NowPlayingBarView: View {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(item.title)
                                 .htzFont(14)
-                                .foregroundColor(PlayerPalette.title)
+                                .foregroundColor(PlayerPalette.ink)
                                 .lineLimit(1)
                             if let artist = item.artist, !artist.isEmpty {
                                 Text(artist)
                                     .htzFont(11)
-                                    .foregroundColor(PlayerPalette.label)
+                                    .foregroundColor(PlayerPalette.sub)
                                     .lineLimit(1)
                             }
                         }
@@ -62,10 +63,10 @@ public struct NowPlayingBarView: View {
                     } label: {
                         ZStack {
                             Circle()
-                                .stroke(Color(white: 0.88), lineWidth: 2)
+                                .stroke(PlayerPalette.ringTrack, lineWidth: 2.5)
                             Circle()
                                 .trim(from: 0, to: store.progress)
-                                .stroke(PlayerPalette.orange, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                                .stroke(PlayerPalette.gold, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
                                 .rotationEffect(.degrees(-90))
                             if store.isLoading {
                                 PlaybackLoadingRing(diameter: 19)
@@ -87,7 +88,7 @@ public struct NowPlayingBarView: View {
                     } label: {
                         Image(systemName: "xmark")
                             .htzFont(14, weight: .medium)
-                            .foregroundColor(PlayerPalette.label)
+                            .foregroundColor(PlayerPalette.lyric)
                             .frame(width: 40, height: 44)
                             .contentShape(Rectangle())
                     }
@@ -97,9 +98,9 @@ public struct NowPlayingBarView: View {
                 .padding(.leading, 8)
                 .padding(.trailing, 6)
                 .frame(height: 55)
-                .background(Color.white, in: RoundedRectangle(cornerRadius: 10))
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(red: 226 / 255, green: 226 / 255, blue: 226 / 255), lineWidth: 1))
-                .shadow(color: .black.opacity(0.06), radius: 6, y: 2)
+                .background(Color.white, in: RoundedRectangle(cornerRadius: 16))
+                .overlay(RoundedRectangle(cornerRadius: 16).stroke(PlayerPalette.barLine, lineWidth: 1))
+                .shadow(color: PlayerPalette.shadow.opacity(0.14), radius: 10, y: 3)
                 .accessibilityIdentifier("now-playing-bar")
                 .accessibilityValue(playbackStatus)
             }
@@ -118,7 +119,7 @@ public struct NowPlayingBarView: View {
         // Not `AsyncImage`: it keeps no bitmap across view re-creation, so every return to a tab
         // that shows the bar started from the placeholder. `HTZRemoteImage` paints from the shared
         // cover cache on its first frame.
-        HTZRemoteImage(url, radius: 6)
+        HTZRemoteImage(url, radius: 10)
         .frame(width: 40, height: 40)
         .contentShape(Rectangle())
         .onTapGesture { store.send(.openFullPlayer) }
@@ -132,6 +133,7 @@ public struct FullPlayerView: View {
     @State private var showTimer = false
     @State private var showSpeed = false
     @State private var showShare = false
+    @StateObject private var scrubPreview = ScrubPreview()
 
     public init(store: StoreOf<PlayerFeature>) {
         self.store = store
@@ -145,38 +147,57 @@ public struct FullPlayerView: View {
             VStack(spacing: 0) {
                 topBar
                 VStack(spacing: 0) {
-                    HStack(spacing: 10) {
-                        chip("原文", selected: store.lyricKind == .original) {
-                            showFont = false
-                            store.send(.setLyricKind(store.lyricKind == .original ? .explanation : .original))
+                    HStack(spacing: 8) {
+                        if store.hasOriginalLyric {
+                            chip("原文", selected: store.lyricKind == .original) {
+                                showFont = false
+                                store.send(.setLyricKind(store.lyricKind == .original ? .explanation : .original))
+                            }
                         }
                         chip("字号", selected: showFont) { showFont.toggle() }
                         Spacer()
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 8)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 12)
+                    .padding(.bottom, 10)
 
                     if showFont {
-                        HStack {
+                        HStack(spacing: 10) {
                             Text("字号")
+                                .htzFont(13)
+                                .foregroundColor(PlayerPalette.ink)
                             Slider(
                                 value: Binding(get: { store.lyricFontSize }, set: { store.send(.setLyricFontSize($0)) }),
                                 in: 14...28,
                                 step: 1
                             )
+                            .tint(PlayerPalette.gold)
                             Text("\(Int(store.lyricFontSize))")
-                                .frame(width: 28)
+                                .htzFont(11)
+                                .foregroundColor(PlayerPalette.gold)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 1)
+                                .background(PlayerPalette.goldSoft, in: Capsule())
                         }
-                        .htzFont(14)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 8)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(Color.white, in: RoundedRectangle(cornerRadius: 16))
+                        .overlay(RoundedRectangle(cornerRadius: 16).stroke(PlayerPalette.line, lineWidth: 1))
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 8)
                     }
 
-                    PlayerLyricSection(store: store)
+                    PlayerLyricSection(store: store, scrubPreview: scrubPreview)
+                        .clipShape(RoundedRectangle(cornerRadius: 22))
+                        .overlay(RoundedRectangle(cornerRadius: 22).stroke(PlayerPalette.line, lineWidth: 1))
+                        .padding(.horizontal, 20)
 
                     controlPanel
+                        .padding(.horizontal, 12)
+                        .padding(.top, 12)
+                        .padding(.bottom, 8)
                 }
-                .background(Color(white: 0.96))
+                .background(PlayerPalette.bg.ignoresSafeArea(edges: .bottom))
                 .sheet(isPresented: $showList) {
                     PlaylistSheet(store: store)
                         .presentationDetents([.fraction(0.75), .large])
@@ -213,12 +234,12 @@ public struct FullPlayerView: View {
         }
     }
 
-    /// White bar with the episode title and a back button whose touch area is a full 56×44 block.
+    /// Title bar on the same warm paper colour as the page; the back button's touch area is a full 56×44 block.
     private var topBar: some View {
         ZStack {
             Text(store.currentItem?.title ?? "正在播放")
                 .htzFont(17, weight: .semibold)
-                .foregroundColor(Color(red: 34 / 255, green: 34 / 255, blue: 34 / 255))
+                .foregroundColor(PlayerPalette.ink)
                 .lineLimit(1)
                 .padding(.horizontal, 64)
             HStack {
@@ -227,7 +248,7 @@ public struct FullPlayerView: View {
                 } label: {
                     Image(systemName: "chevron.left")
                         .htzFont(18, weight: .semibold)
-                        .foregroundColor(PlayerPalette.title)
+                        .foregroundColor(PlayerPalette.icon)
                         .frame(width: 56, height: 44, alignment: .leading)
                         .padding(.leading, 16)
                         .contentShape(Rectangle())
@@ -240,87 +261,104 @@ public struct FullPlayerView: View {
         }
         .frame(height: 44)
         .frame(maxWidth: .infinity)
-        .background(Color.white.ignoresSafeArea(edges: .top))
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(Color(white: 0.93)).frame(height: 1)
-        }
+        .background(PlayerPalette.bg.ignoresSafeArea(edges: .top))
     }
 
     private var controlPanel: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 4) {
             HStack {
                 Button { store.send(.downloadCurrent) } label: {
-                    (store.isCurrentDownloaded ? HTZImage.downloaded : HTZImage.download)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 22, height: 22)
-                        .frame(width: 40, height: 40)
+                    Image(systemName: store.isCurrentDownloaded ? "checkmark.circle.fill" : "arrow.down.to.line")
+                        .htzFont(store.isCurrentDownloaded ? 22 : 20, weight: .regular)
+                        .foregroundColor(store.isCurrentDownloaded ? PlayerPalette.gold : PlayerPalette.icon)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(store.isCurrentDownloaded ? "已下载" : "下载")
+                Spacer()
+                Button { showSpeed = true } label: {
+                    let normal = store.rate == 1
+                    Text(Self.rateText(store.rate))
+                        .htzFont(12, weight: .bold)
+                        .foregroundColor(normal ? PlayerPalette.icon : PlayerPalette.goldDeep)
+                        .frame(width: 52, height: 26)
+                        .background(normal ? Color.clear : PlayerPalette.goldSoft, in: Capsule())
+                        .overlay(Capsule().stroke(normal ? PlayerPalette.label : PlayerPalette.gold, lineWidth: 1.3))
+                        .frame(height: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 Spacer()
-                Button { showSpeed = true } label: {
-                    Text(Self.rateText(store.rate))
-                        .htzFont(13, weight: .semibold)
-                        .frame(width: 48, height: 28)
-                        .background(Color.white, in: RoundedRectangle(cornerRadius: 4))
+                Button { store.send(.toggleFavorite) } label: {
+                    Image(systemName: store.isFavorite ? "star.fill" : "star")
+                        .htzFont(21, weight: .regular)
+                        .foregroundColor(store.isFavorite ? PlayerPalette.gold : PlayerPalette.icon)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                Spacer()
-                panelButton(store.isFavorite ? "star.fill" : "star") {
-                    store.send(.toggleFavorite)
-                }
+                .accessibilityLabel(store.isFavorite ? "取消收藏" : "收藏")
                 Spacer()
                 Button {
                     store.send(.cyclePlayMode)
                 } label: {
-                    VStack(spacing: 2) {
-                        Image(systemName: store.playMode.systemImage)
-                        Text(store.playMode.shortTitle)
-                            .htzFont(10)
-                            .lineLimit(1)
-                    }
-                    .frame(minWidth: 44, minHeight: 40)
-                    .contentShape(Rectangle())
+                    Image(systemName: store.playMode.systemImage)
+                        .htzFont(19, weight: .regular)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(store.playMode.title)
                 Spacer()
                 panelButton("square.and.arrow.up") { showShare = true }
             }
-            .foregroundColor(PlayerPalette.title)
-            .padding(.horizontal, 8)
+            .foregroundColor(PlayerPalette.icon)
+            .padding(.horizontal, 12)
 
-            PlayerProgressRow(store: store)
+            PlayerProgressRow(store: store, scrubPreview: scrubPreview)
 
             HStack {
                 Button { showList = true } label: {
-                    Image(systemName: "list.bullet")
-                        .frame(width: 44, height: 44)
-                }
-                .buttonStyle(.plain)
-                Spacer()
-                Button { store.send(.previousTrack) } label: {
-                    Image(systemName: "backward.end.fill")
-                        .font(.title3)
+                    Image(systemName: "text.line.first.and.arrowtriangle.forward")
+                        .htzFont(19, weight: .regular)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("播放列表")
+                Spacer()
+                Button { store.send(.previousTrack) } label: {
+                    Image(systemName: "backward.end.fill")
+                        .htzFont(22, weight: .regular)
+                        .frame(width: 48, height: 48)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("上一集")
                 Spacer()
                 Button {
                     store.send(store.isPlaying ? .pauseButtonTapped : .playButtonTapped)
                 } label: {
-                    Group {
+                    ZStack {
+                        Circle()
+                            .fill(LinearGradient(
+                                colors: [Color(red: 221 / 255, green: 170 / 255, blue: 102 / 255), Color(red: 188 / 255, green: 130 / 255, blue: 68 / 255)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ))
+                            .shadow(color: PlayerPalette.goldDeep.opacity(0.35), radius: 8, y: 4)
                         if store.isLoading {
-                            PlaybackLoadingRing(diameter: 34)
+                            PlaybackLoadingRing(diameter: 34, color: .white)
                         } else {
                             Image(systemName: store.isPlaying ? "pause.fill" : "play.fill")
-                                .htzFont(28)
+                                .htzFont(26, weight: .regular)
+                                .foregroundColor(.white)
+                                .offset(x: store.isPlaying ? 0 : 2)
                         }
                     }
-                    .frame(width: 56, height: 56)
-                    .contentShape(Rectangle())
+                    .frame(width: 64, height: 64)
+                    .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(store.isPlaying ? "暂停" : "播放")
@@ -328,42 +366,51 @@ public struct FullPlayerView: View {
                 Spacer()
                 Button { store.send(.nextTrack) } label: {
                     Image(systemName: "forward.end.fill")
-                        .font(.title3)
+                        .htzFont(22, weight: .regular)
+                        .frame(width: 48, height: 48)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("下一集")
+                Spacer()
+                Button { showTimer = true } label: {
+                    Image(systemName: store.sleepTimer == nil ? "alarm" : "alarm.fill")
+                        .htzFont(20, weight: .regular)
+                        .foregroundColor(store.sleepTimer == nil ? PlayerPalette.icon : PlayerPalette.gold)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                Spacer()
-                Button { showTimer = true } label: {
-                    Image(systemName: store.sleepTimer == nil ? "timer" : "timer.circle.fill")
-                        .foregroundColor(store.sleepTimer == nil ? PlayerPalette.title : PlayerPalette.orange)
-                        .frame(width: 44, height: 44)
-                }
-                .buttonStyle(.plain)
+                .accessibilityLabel("定时关闭")
             }
-            .foregroundColor(PlayerPalette.title)
+            .foregroundColor(PlayerPalette.icon)
             .padding(.horizontal, 12)
-            .padding(.bottom, 8)
+            .padding(.bottom, 6)
         }
         .padding(.top, 6)
-        .background(Color(white: 0.94))
+        .background(Color.white, in: RoundedRectangle(cornerRadius: 28))
+        .shadow(color: PlayerPalette.goldDeep.opacity(0.14), radius: 14, y: 4)
     }
 
     private func chip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .htzFont(14)
-                .foregroundColor(selected ? .white : PlayerPalette.title)
+                .htzFont(13)
+                .foregroundColor(selected ? PlayerPalette.goldDeep : PlayerPalette.chipText)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 6)
-                .background(selected ? Color(white: 0.75) : Color(white: 0.93), in: RoundedRectangle(cornerRadius: 6))
+                .background(selected ? PlayerPalette.goldSoft : Color.white, in: Capsule())
+                .overlay(Capsule().stroke(selected ? PlayerPalette.gold : PlayerPalette.chipLine, lineWidth: 1))
         }
         .buttonStyle(.plain)
     }
 
     private func panelButton(_ system: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: system).frame(width: 40, height: 40)
+            Image(systemName: system)
+                .htzFont(20, weight: .regular)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -385,15 +432,27 @@ public struct FullPlayerView: View {
 
 /// Lyrics follow the playback position (`activeLyricIndex` reads `currentTime`), so they are isolated
 /// from the page body for the same reason as `PlayerProgressRow`.
+/// 进度条拖动时的预览时间，只在进度条与歌词区之间共享，不触发整个播放页重绘。
+private final class ScrubPreview: ObservableObject {
+    @Published var time: Double?
+}
+
 private struct PlayerLyricSection: View {
     let store: StoreOf<PlayerFeature>
+    @ObservedObject var scrubPreview: ScrubPreview
 
     var body: some View {
         WithPerceptionTracking {
+            let previewIndex: Int? = scrubPreview.time.flatMap { t in
+                guard !store.lyricLines.isEmpty else { return nil }
+                let ms = Int(t * 1000)
+                return store.lyricLines.lastIndex { $0.millisecond <= ms }
+            }
             LyricPage(
                 lines: store.lyricLines,
-                activeIndex: store.activeLyricIndex,
+                activeIndex: scrubPreview.time != nil ? previewIndex : store.activeLyricIndex,
                 fontSize: store.lyricFontSize,
+                isScrubbing: scrubPreview.time != nil,
                 onSelect: { store.send(.seek($0)) }
             )
             .equatable()
@@ -407,43 +466,53 @@ private struct PlayerLyricSection: View {
 /// that often rebuilt the navigation bar items and swallowed taps on the back button.
 private struct PlayerProgressRow: View {
     let store: StoreOf<PlayerFeature>
-    @State private var previewTime: Double?
+    @ObservedObject var scrubPreview: ScrubPreview
 
     var body: some View {
         WithPerceptionTracking {
-            HStack(spacing: 8) {
-                Button {
-                    store.send(.seek(max(0, store.currentTime - 15)))
-                } label: {
-                    Image(systemName: "gobackward.15")
-                        .htzFont(22)
-                        .foregroundColor(PlayerPalette.title)
+            VStack(spacing: 0) {
+                HStack(spacing: 4) {
+                    Button {
+                        store.send(.seek(max(0, store.currentTime - 15)))
+                    } label: {
+                        Image(systemName: "gobackward.15")
+                            .htzFont(21, weight: .regular)
+                            .foregroundColor(PlayerPalette.icon)
+                            .frame(width: 40, height: 40)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("快退15秒")
+                    PlaybackSlider(
+                        time: store.currentTime,
+                        duration: store.duration,
+                        onPreview: { scrubPreview.time = $0 },
+                        onSeek: { store.send(.seek($0)) }
+                    )
+                    Button {
+                        store.send(.seek(min(store.duration, store.currentTime + 15)))
+                    } label: {
+                        Image(systemName: "goforward.15")
+                            .htzFont(21, weight: .regular)
+                            .foregroundColor(PlayerPalette.icon)
+                            .frame(width: 40, height: 40)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("快进15秒")
                 }
-                .buttonStyle(.plain)
-                Text(FullPlayerView.clock(previewTime ?? store.currentTime))
-                    .htzFont(12)
-                    .frame(width: 44)
-                PlaybackSlider(
-                    time: store.currentTime,
-                    duration: store.duration,
-                    onPreview: { previewTime = $0 },
-                    onSeek: { store.send(.seek($0)) }
-                )
-                Text(FullPlayerView.clock(store.duration))
-                    .htzFont(12)
-                    .frame(width: 44)
-                Button {
-                    store.send(.seek(min(store.duration, store.currentTime + 15)))
-                } label: {
-                    Image(systemName: "goforward.15")
-                        .htzFont(22)
-                        .foregroundColor(PlayerPalette.title)
+                HStack {
+                    Text(FullPlayerView.clock(scrubPreview.time ?? store.currentTime))
+                    Spacer()
+                    Text(FullPlayerView.clock(store.duration))
                 }
-                .buttonStyle(.plain)
+                .htzFont(11)
+                .foregroundColor(PlayerPalette.label)
+                .padding(.horizontal, 48)
+                .offset(y: -6)
             }
-            .foregroundColor(PlayerPalette.label)
-            .padding(.horizontal, 8)
-            .onChange(of: store.currentItem?.id) { _ in previewTime = nil }
+            .padding(.horizontal, 12)
+            .onChange(of: store.currentItem?.id) { _ in scrubPreview.time = nil }
         }
     }
 }
@@ -460,11 +529,26 @@ private struct PlaybackSlider: UIViewRepresentable {
 
     func makeUIView(context: Context) -> UISlider {
         let slider = UISlider()
-        slider.minimumTrackTintColor = UIColor(red: 77 / 255, green: 77 / 255, blue: 77 / 255, alpha: 1)
-        slider.maximumTrackTintColor = UIColor(white: 0.85, alpha: 1)
+        slider.minimumTrackTintColor = UIColor(red: 192 / 255, green: 138 / 255, blue: 75 / 255, alpha: 1)
+        slider.maximumTrackTintColor = UIColor(red: 233 / 255, green: 225 / 255, blue: 213 / 255, alpha: 1)
+        slider.setThumbImage(Self.thumbImage(), for: .normal)
+        slider.setThumbImage(Self.thumbImage(), for: .highlighted)
         slider.addTarget(context.coordinator, action: #selector(Coordinator.changed(_:)), for: .valueChanged)
         slider.addTarget(context.coordinator, action: #selector(Coordinator.ended(_:)), for: [.touchUpInside, .touchUpOutside, .touchCancel])
         return slider
+    }
+
+    /// 白底金边的圆点，与安卓进度条滑块一致。
+    private static func thumbImage() -> UIImage {
+        let size = CGSize(width: 18, height: 18)
+        return UIGraphicsImageRenderer(size: size).image { ctx in
+            let rect = CGRect(origin: .zero, size: size).insetBy(dx: 1.5, dy: 1.5)
+            UIColor.white.setFill()
+            ctx.cgContext.fillEllipse(in: rect)
+            UIColor(red: 192 / 255, green: 138 / 255, blue: 75 / 255, alpha: 1).setStroke()
+            ctx.cgContext.setLineWidth(3)
+            ctx.cgContext.strokeEllipse(in: rect.insetBy(dx: 0.5, dy: 0.5))
+        }
     }
 
     func updateUIView(_ slider: UISlider, context: Context) {
@@ -518,8 +602,8 @@ private struct PlaybackSlider: UIViewRepresentable {
         func finish(_ slider: UISlider) {
             guard isScrubbing else { return }
             isScrubbing = false
-            onPreview(nil)
             onSeek(Double(slider.value))
+            onPreview(nil)
         }
     }
 }
@@ -528,6 +612,7 @@ private struct LyricPage: View, Equatable {
     let lines: [LyricLine]
     let activeIndex: Int?
     let fontSize: Double
+    let isScrubbing: Bool
     let onSelect: (Double) -> Void
     @State private var follow = true
     @State private var followToken = 0
@@ -538,6 +623,10 @@ private struct LyricPage: View, Equatable {
             && lhs.lines.count == rhs.lines.count
             && lhs.lines.first?.millisecond == rhs.lines.first?.millisecond
             && lhs.lines.last?.millisecond == rhs.lines.last?.millisecond
+    }
+
+    private var linesIdentity: String {
+        "\(lines.count)-\(lines.first?.millisecond ?? -1)-\(lines.last?.millisecond ?? -1)"
     }
 
     var body: some View {
@@ -555,7 +644,7 @@ private struct LyricPage: View, Equatable {
                                 ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
                                     Text(line.text)
                                         .font(.system(size: fontSize, weight: index == activeIndex ? .semibold : .regular))
-                                        .foregroundColor(index == activeIndex ? .black : Color(white: 0.62))
+                                        .foregroundColor(index == activeIndex ? PlayerPalette.lyricActive : PlayerPalette.lyric)
                                         .multilineTextAlignment(.center)
                                         .frame(maxWidth: .infinity)
                                         .contentShape(Rectangle())
@@ -575,9 +664,16 @@ private struct LyricPage: View, Equatable {
                         proxy.scrollTo(activeIndex, anchor: .center)
                     }
                     .onChange(of: activeIndex) { index in
-                        guard follow, let index else { return }
-                        withAnimation(.easeInOut(duration: 0.55)) {
-                            proxy.scrollTo(index, anchor: .center)
+                        guard let index else { return }
+                        if isScrubbing {
+                            follow = true
+                            withAnimation(.easeOut(duration: 0.12)) {
+                                proxy.scrollTo(index, anchor: .center)
+                            }
+                        } else if follow {
+                            withAnimation(.easeInOut(duration: 0.55)) {
+                                proxy.scrollTo(index, anchor: .center)
+                            }
                         }
                     }
                     .simultaneousGesture(
@@ -592,6 +688,7 @@ private struct LyricPage: View, Equatable {
                             }
                     )
                 }
+                .id(linesIdentity)
             }
         }
     }
@@ -607,7 +704,7 @@ private struct PlaylistSheet: View {
         WithPerceptionTracking {
             VStack(spacing: 0) {
                 header
-                Rectangle().fill(PlaylistStyle.line).frame(height: 1)
+                Rectangle().fill(PlayerPalette.line).frame(height: 1)
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(spacing: 0) {
@@ -633,16 +730,19 @@ private struct PlaylistSheet: View {
                         }
                     }
                 }
-                Rectangle().fill(PlaylistStyle.line).frame(height: 1)
                 Button { dismiss() } label: {
                     Text("取消")
                         .htzFont(15)
-                        .foregroundColor(PlayerPalette.title)
+                        .foregroundColor(PlayerPalette.ink)
                         .frame(maxWidth: .infinity)
-                        .frame(height: 50)
-                        .contentShape(Rectangle())
+                        .frame(height: 44)
+                        .background(PlayerPalette.sheetFill, in: Capsule())
+                        .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
+                .padding(.horizontal, 16)
+                .padding(.top, 10)
+                .padding(.bottom, 12)
             }
             .background(Color.white)
             .htzToast(Binding(get: { store.toast }, set: { store.send(.toastChanged($0)) }))
@@ -655,37 +755,40 @@ private struct PlaylistSheet: View {
         HStack(spacing: 8) {
             Text("播放列表")
                 .htzFont(18, weight: .bold)
-                .foregroundColor(PlayerPalette.title)
+                .foregroundColor(PlayerPalette.ink)
             Text("\(store.queue.count)")
                 .htzFont(14)
-                .foregroundColor(PlaylistStyle.hint)
+                .foregroundColor(PlayerPalette.sub)
             Spacer()
-            Button { store.send(.reverseQueue) } label: {
-                HTZImage.sort(ascending: !store.isQueueDescending)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 20, height: 20)
-                    .frame(width: 32, height: 32)
-                    .contentShape(Rectangle())
+            headerChip(
+                system: store.isQueueDescending ? "arrow.down" : "arrow.up",
+                title: store.isQueueDescending ? "倒序" : "正序"
+            ) { store.send(.reverseQueue) }
+            headerChip(system: store.playMode.systemImage, title: store.playMode.shortTitle) {
+                store.send(.cyclePlayMode)
             }
-            .buttonStyle(.plain)
-            .padding(.trailing, 8)
-            Button { store.send(.cyclePlayMode) } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: store.playMode.systemImage)
-                        .htzFont(16)
-                    Text(store.playMode.shortTitle)
-                        .htzFont(13)
-                }
-                .frame(height: 32)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
         }
-        .foregroundColor(PlayerPalette.title)
         .padding(.horizontal, 20)
         .padding(.top, 20)
         .padding(.bottom, 12)
+    }
+
+    private func headerChip(system: String, title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: system)
+                    .htzFont(12, weight: .semibold)
+                Text(title)
+                    .htzFont(12)
+            }
+            .foregroundColor(PlayerPalette.chipText)
+            .padding(.horizontal, 10)
+            .frame(height: 30)
+            .background(PlayerPalette.bg, in: Capsule())
+            .overlay(Capsule().stroke(PlayerPalette.chipLine, lineWidth: 1))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
     }
 
     private func tap(_ index: Int) {
@@ -697,18 +800,12 @@ private struct PlaylistSheet: View {
     }
 }
 
-private enum PlaylistStyle {
-    static let line = Color(red: 238 / 255, green: 238 / 255, blue: 238 / 255)
-    static let hint = Color(red: 153 / 255, green: 153 / 255, blue: 153 / 255)
-    static let normalTitle = Color(red: 107 / 255, green: 107 / 255, blue: 107 / 255)
-}
-
 public struct PlaylistCorners: ViewModifier {
     public init() {}
 
     public func body(content: Content) -> some View {
         if #available(iOS 16.4, *) {
-            content.presentationCornerRadius(24).presentationBackground(Color.white)
+            content.presentationCornerRadius(28).presentationBackground(Color.white)
         } else {
             content
         }
@@ -728,18 +825,18 @@ private struct PlaylistRow: View {
     var body: some View {
         HStack(spacing: 8) {
             Button(action: onTap) {
-                HStack(spacing: 8) {
+                HStack(spacing: 10) {
                     cover
                     VStack(alignment: .leading, spacing: 3) {
                         Text(track.title)
                             .htzFont(14, weight: isCurrent ? .bold : .regular)
-                            .foregroundColor(isCurrent ? PlayerPalette.title : PlaylistStyle.normalTitle)
+                            .foregroundColor(isCurrent ? PlayerPalette.goldDeep : PlayerPalette.ink)
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)
                         if let duration = track.duration {
                             Text(FullPlayerView.clock(Double(duration)))
                                 .htzFont(11)
-                                .foregroundColor(PlaylistStyle.hint)
+                                .foregroundColor(PlayerPalette.sub)
                         }
                     }
                     Spacer(minLength: 0)
@@ -749,10 +846,9 @@ private struct PlaylistRow: View {
             .buttonStyle(.plain)
 
             Button(action: onDownload) {
-                (isDownloaded ? HTZImage.downloaded : HTZImage.download)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 20, height: 20)
+                Image(systemName: isDownloaded ? "checkmark.circle.fill" : "arrow.down.to.line")
+                    .htzFont(16)
+                    .foregroundColor(isDownloaded ? PlayerPalette.gold : PlayerPalette.icon)
                     .frame(width: 34, height: 44)
                     .contentShape(Rectangle())
             }
@@ -761,32 +857,35 @@ private struct PlaylistRow: View {
             Button(action: onFavorite) {
                 Image(systemName: isFavorite ? "star.fill" : "star")
                     .htzFont(17)
-                    .foregroundColor(isFavorite ? PlayerPalette.title : PlaylistStyle.normalTitle)
+                    .foregroundColor(isFavorite ? PlayerPalette.gold : PlayerPalette.icon)
                     .frame(width: 34, height: 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 10)
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(PlaylistStyle.line).frame(height: 1).padding(.leading, 68)
-        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 14)
+                .fill(isCurrent ? PlayerPalette.rowSelected : Color.clear)
+        )
+        .padding(.horizontal, 10)
+        .padding(.vertical, 1)
     }
 
     private var cover: some View {
         ZStack {
-            HTZRemoteImage(track.imageUrl, radius: 5)
-                .frame(width: 40, height: 40)
-            Color.black.opacity(0.2)
+            HTZRemoteImage(track.imageUrl, radius: 9)
+                .frame(width: 44, height: 44)
             if isCurrent {
-                Image(systemName: "waveform")
+                Color.black.opacity(0.28)
+                Image(systemName: isPlaying ? "waveform" : "play.fill")
                     .htzFont(15, weight: .bold)
                     .foregroundColor(.white)
             }
         }
-        .frame(width: 40, height: 40)
-        .clipShape(RoundedRectangle(cornerRadius: 5))
+        .frame(width: 44, height: 44)
+        .clipShape(RoundedRectangle(cornerRadius: 9))
     }
 }
 
@@ -794,10 +893,36 @@ private extension Array {
     subscript(safe index: Int) -> Element? { indices.contains(index) ? self[index] : nil }
 }
 
-private enum PlayerPalette {
+enum PlayerPalette {
     static let title = Color(red: 77 / 255, green: 77 / 255, blue: 77 / 255)
     static let label = Color(red: 154 / 255, green: 154 / 255, blue: 154 / 255)
     static let orange = Color(red: 1, green: 0.48, blue: 0.18)
+
+    // 播放页：暖纸色底 + 金色强调（与安卓 player_* 色值一致）
+    static let bg = Color(red: 247 / 255, green: 243 / 255, blue: 236 / 255)
+    static let icon = Color(red: 92 / 255, green: 83 / 255, blue: 75 / 255)
+    static let ink = Color(red: 58 / 255, green: 51 / 255, blue: 45 / 255)
+    static let gold = Color(red: 192 / 255, green: 138 / 255, blue: 75 / 255)
+    static let goldDeep = Color(red: 176 / 255, green: 120 / 255, blue: 48 / 255)
+    static let goldSoft = Color(red: 244 / 255, green: 231 / 255, blue: 211 / 255)
+    static let line = Color(red: 238 / 255, green: 231 / 255, blue: 219 / 255)
+    static let chipText = Color(red: 122 / 255, green: 106 / 255, blue: 88 / 255)
+    static let chipLine = Color(red: 230 / 255, green: 221 / 255, blue: 208 / 255)
+    static let lyric = Color(red: 163 / 255, green: 154 / 255, blue: 143 / 255)
+    static let lyricActive = Color(red: 46 / 255, green: 38 / 255, blue: 32 / 255)
+
+    // 弹窗 / 迷你条
+    static let sub = Color(red: 140 / 255, green: 131 / 255, blue: 121 / 255)
+    static let sheetFill = Color(red: 246 / 255, green: 241 / 255, blue: 232 / 255)
+    static let rowSelected = Color(red: 249 / 255, green: 242 / 255, blue: 230 / 255)
+    static let ringTrack = Color(red: 239 / 255, green: 229 / 255, blue: 213 / 255)
+    static let barLine = Color(red: 237 / 255, green: 229 / 255, blue: 217 / 255)
+    static let shadow = Color(red: 144 / 255, green: 96 / 255, blue: 40 / 255)
+    static let goldGradient = LinearGradient(
+        colors: [Color(red: 221 / 255, green: 170 / 255, blue: 102 / 255), Color(red: 188 / 255, green: 130 / 255, blue: 68 / 255)],
+        startPoint: .topLeading,
+        endPoint: .bottomTrailing
+    )
 }
 
 
@@ -818,9 +943,9 @@ private struct SleepTimerSheet: View {
     @State private var minutes = 45
     @State private var height: CGFloat = 360
 
-    private static let ink = Color(red: 77 / 255, green: 77 / 255, blue: 77 / 255)
-    private static let hint = Color(red: 153 / 255, green: 153 / 255, blue: 153 / 255)
-    private static let grey = Color(red: 240 / 255, green: 240 / 255, blue: 240 / 255)
+    private static let ink = PlayerPalette.ink
+    private static let hint = PlayerPalette.sub
+    private static let grey = PlayerPalette.sheetFill
 
     var body: some View {
         Group {
@@ -892,12 +1017,13 @@ private struct SleepTimerSheet: View {
                 .htzFont(13)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
-                .foregroundColor(selected ? .white : Self.ink)
+                .fontWeight(selected ? .bold : .regular)
+                .foregroundColor(selected ? .white : PlayerPalette.icon)
                 .padding(.horizontal, 2)
                 .frame(maxWidth: .infinity)
-                .frame(height: 38)
-                .background(selected ? Self.ink : Color(white: 0.957), in: Capsule())
-                .overlay(Capsule().stroke(selected ? Self.ink : Color(white: 0.878), lineWidth: 1))
+                .frame(height: 40)
+                .background(selected ? PlayerPalette.gold : PlayerPalette.bg, in: Capsule())
+                .overlay(Capsule().stroke(selected ? PlayerPalette.gold : PlayerPalette.chipLine, lineWidth: 1))
         }
         .buttonStyle(.plain)
     }
@@ -939,7 +1065,7 @@ private struct SleepTimerSheet: View {
                 .padding(.top, 8)
             HStack(spacing: 0) {
                 wheel("小时", selection: $hours, range: 0...12, padded: false)
-                Rectangle().fill(Color(white: 0.933)).frame(width: 1, height: 120)
+                Rectangle().fill(PlayerPalette.line).frame(width: 1, height: 120)
                 wheel("分钟", selection: $minutes, range: 0...59, padded: true)
             }
             .padding(.top, 18)
@@ -952,14 +1078,7 @@ private struct SleepTimerSheet: View {
                         .foregroundColor(.white)
                         .frame(maxWidth: .infinity)
                         .frame(height: 44)
-                        .background(
-                            LinearGradient(
-                                colors: [Color(red: 1, green: 107 / 255, blue: 53 / 255), Color(red: 247 / 255, green: 147 / 255, blue: 30 / 255)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
-                            in: Capsule()
-                        )
+                        .background(PlayerPalette.goldGradient, in: Capsule())
                 }
                 Button { dismiss() } label: {
                     Text("取消")
