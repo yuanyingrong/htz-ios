@@ -12,6 +12,10 @@ enum HTZWebVersion {
     private static let defaultsPrefix = "htz.web.version."
 
     static func resolve(_ pageURL: URL) async -> Resolved {
+        let scheme = pageURL.scheme?.lowercased() ?? ""
+        guard scheme == "http" || scheme == "https" else {
+            return Resolved(url: pageURL, cachePolicy: .useProtocolCachePolicy)
+        }
         guard let versionURL = versionURL(for: pageURL) else {
             return Resolved(url: pageURL, cachePolicy: .useProtocolCachePolicy)
         }

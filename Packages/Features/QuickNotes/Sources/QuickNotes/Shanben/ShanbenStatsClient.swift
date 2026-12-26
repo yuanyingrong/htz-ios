@@ -1,5 +1,6 @@
 import ComposableArchitecture
 import Foundation
+import AcademyNetwork
 import NetworkKit
 import QuickNotesCore
 

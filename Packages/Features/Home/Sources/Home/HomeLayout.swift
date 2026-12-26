@@ -7,46 +7,26 @@ import SwiftUI
 public enum HomeItem: String, Codable, CaseIterable, Equatable, Hashable, Sendable {
     case recommendations
     case history
-    case shortcuts
-    case group
-    case shanbenCircle
-    case checkInCircle
     case study
 
     public var title: String {
         switch self {
-        case .shortcuts: return "快捷入口"
         case .recommendations: return "推荐专辑"
         case .history: return "收听历史"
-        case .group: return "我的团队"
-        case .shanbenCircle: return "最新善本圈"
-        case .checkInCircle: return "最新打卡圈"
         case .study: return "学习统计"
         }
     }
 
     public var icon: String {
         switch self {
-        case .shortcuts: return "square.grid.2x2"
         case .recommendations: return "waveform"
         case .history: return "clock"
-        case .group: return "person.2"
-        case .shanbenCircle: return "leaf"
-        case .checkInCircle: return "checkmark.seal"
         case .study: return "chart.bar"
-        }
-    }
-
-    /// 日课开关关掉后，这些卡片不再出现在首页，也不出现在编辑列表里。
-    public var needsDailyCourse: Bool {
-        switch self {
-        case .shortcuts, .group, .checkInCircle: return true
-        case .recommendations, .history, .shanbenCircle, .study: return false
         }
     }
 }
 
-/// 首页显示哪些卡片、按什么顺序。只改显示，不影响收听记录和打卡数据。
+/// 首页显示哪些卡片、按什么顺序。只改显示，不影响收听记录。
 public struct HomeLayout: Codable, Equatable, Sendable {
     public var order: [HomeItem]
     public var hidden: Set<HomeItem>
@@ -89,17 +69,14 @@ public struct HomeLayout: Codable, Equatable, Sendable {
         order = order.map { available.contains($0) ? (iterator.next() ?? $0) : $0 }
     }
 
-    /// 首页要画的卡片：学员没藏起来、并且对应开关打开了的。
-    public func visible(showsDailyCourse: Bool) -> [HomeItem] {
-        order.filter { item in
-            guard isShown(item) else { return false }
-            return showsDailyCourse || !item.needsDailyCourse
-        }
+    /// 首页要画的卡片：学员没藏起来的。
+    public func visible() -> [HomeItem] {
+        order.filter(isShown)
     }
 
     /// 此刻能在编辑页里排列的卡片。
-    public func available(showsDailyCourse: Bool) -> [HomeItem] {
-        order.filter { showsDailyCourse || !$0.needsDailyCourse }
+    public func available() -> [HomeItem] {
+        order
     }
 }
 
@@ -147,28 +124,24 @@ extension DependencyValues {
     }
 }
 
-/// 首页快捷入口。点进去由 App 壳切到日课并打开对应页面。
-public enum HomeShortcut: String, Equatable, Sendable, CaseIterable {
-    case checkIn
-    case wait
-    case practice
-    case deed
+/// 内部包装上的首页附加卡片、设置行和文案。上架包保持空。
+public enum HomeAcademySlot {
+    nonisolated(unsafe) public static var section: (() -> AnyView)?
+    nonisolated(unsafe) public static var settingsRows: (() -> AnyView)?
+    nonisolated(unsafe) public static var fontScaleSubtitle: String = "应用内文字会跟着变"
+    nonisolated(unsafe) public static var restoreMessage: String =
+        "恢复默认设置将重置播放模式、歌词字号和界面字号，不会影响登录状态和已下载内容。确定要恢复吗？"
+    nonisolated(unsafe) public static var deleteAccountMessage: String =
+        "申请注销后，账号将在 7 天后删除。期间重新登录即可撤销注销。到期后将删除你的账号、个人资料、收藏和收听记录，且无法恢复。确定要申请注销吗？"
+    nonisolated(unsafe) public static var onRestoreDefaults: () -> Void = {}
+}
 
-    public var title: String {
-        switch self {
-        case .checkIn: return "每日打卡"
-        case .wait: return "宽两秒"
-        case .practice: return "养气功课"
-        case .deed: return "善本"
-        }
-    }
+public enum NoticePages {
+    nonisolated(unsafe) public static var interactionPage: ((URL, NoticeSource, NoticeAccount) -> AnyView)?
+}
 
-    public var icon: String {
-        switch self {
-        case .checkIn: return "calendar"
-        case .wait: return "hand.tap"
-        case .practice: return "sparkles"
-        case .deed: return "leaf"
-        }
+public enum StoreLegal {
+    public static func bundledHTML(_ name: String) -> URL? {
+        Bundle.main.url(forResource: name, withExtension: "html")
     }
 }

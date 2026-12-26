@@ -55,7 +55,7 @@ public struct AlbumTabView: View {
                                     Text("暂无可用专辑")
                                         .htzFont(15)
                                         .foregroundColor(HTZColor.title)
-                                    Text("免费与已购内容会显示在这里。若其他平台已购买，请绑定同一手机号后下拉刷新。")
+                                    Text("当前账号可见的内容会显示在这里。如已在其他平台获得收听权限，请绑定同一手机号后下拉刷新。")
                                         .htzFont(13)
                                         .foregroundColor(HTZColor.hint)
                                         .multilineTextAlignment(.center)

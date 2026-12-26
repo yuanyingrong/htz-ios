@@ -148,7 +148,7 @@ private final class Store: @unchecked Sendable {
     private func download(_ url: URL, keys: [String]) async -> UIImage? {
         if let cached = cachedImage(for: url) { return cached }
         do {
-            let (data, response) = try await session.data(for: URLRequest(url: url))
+            let (data, response) = try await session.data(for: URLRequest(url: httpsIfNeeded(url)))
             if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
                 return nil
             }
@@ -199,6 +199,19 @@ private final class Store: @unchecked Sendable {
             image.draw(in: CGRect(origin: .zero, size: newSize))
         }
     }
+}
+
+/// Store builds block cleartext HTTP. OSS signed covers still arrive as `http`;
+/// the same signature works over HTTPS.
+private func httpsIfNeeded(_ url: URL) -> URL {
+    guard url.scheme == "http",
+          let host = url.host?.lowercased(),
+          host.hasSuffix(".aliyuncs.com"),
+          var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+        return url
+    }
+    parts.scheme = "https"
+    return parts.url ?? url
 }
 
 /// Signed OSS URLs change their query string every hour; the object path stays the same.

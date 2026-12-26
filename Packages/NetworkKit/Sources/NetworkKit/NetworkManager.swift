@@ -157,7 +157,7 @@ public class NetworkManager<Target: TargetType> {
     }
 
     private static func isMainAPI(_ url: URL) -> Bool {
-        // 8081 / 8082 的 401 语义不同，不能清登录态。
+        // 8081 / 8082 以及它们在 htzclass.com 上的反代，401 语义不同，不能清登录态。
         if url.port == 8081 || url.port == 8082 { return false }
         if url.path.contains("htz-api-pyservice") { return false }
         // 与安卓 `HTZ_MAIN_API_PREFIX` 一样：按主服务 base URL 前缀认，兼容 Debug 改到局域网。

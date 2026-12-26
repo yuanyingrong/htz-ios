@@ -551,7 +551,7 @@ public final class DownloadCenter: NSObject, URLSessionDownloadDelegate, @unchec
 
 enum LyricFetcher {
     static func data(from url: URL) async -> Data? {
-        var request = URLRequest(url: url)
+        var request = URLRequest(url: MediaTime.ossURL(url.absoluteString) ?? url)
         request.timeoutInterval = 20
         guard let (data, response) = try? await URLSession.shared.data(for: request),
               let http = response as? HTTPURLResponse,

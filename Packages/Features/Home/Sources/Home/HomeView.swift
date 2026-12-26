@@ -7,18 +7,13 @@ import PlayerFeature
 public struct HomeView: View {
     @Perception.Bindable var store: StoreOf<HomeFeature>
     var onShowAlbums: () -> Void
-    var onShortcut: (HomeShortcut) -> Void
-    /// 与安卓一致：日课/打卡开关关掉时不展示「我的团队」。
-    @Shared(.quickNotesEnabled) private var quickNotesEnabled
 
     public init(
         store: StoreOf<HomeFeature>,
-        onShowAlbums: @escaping () -> Void = {},
-        onShortcut: @escaping (HomeShortcut) -> Void = { _ in }
+        onShowAlbums: @escaping () -> Void = {}
     ) {
         self.store = store
         self.onShowAlbums = onShowAlbums
-        self.onShortcut = onShortcut
     }
 
     public var body: some View {
@@ -29,7 +24,10 @@ public struct HomeView: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: HTZSpacing.cardGap) {
                             homeCards
-                            if !store.layout.visible(showsDailyCourse: quickNotesEnabled).isEmpty {
+                            if let academy = HomeAcademySlot.section {
+                                academy()
+                            }
+                            if !store.layout.visible().isEmpty {
                                 editHomeButton
                             }
                         }
@@ -37,7 +35,10 @@ public struct HomeView: View {
                         .padding(.top, 8)
                         .padding(.bottom, 140)
                     }
-                    .refreshable { store.send(.refresh) }
+                    .refreshable {
+                        store.send(.refresh)
+                        NotificationCenter.default.post(name: .htzHomeAcademyRefresh, object: nil)
+                    }
                 }
                 .htzTabRoot()
                 .toolbar(.hidden, for: .navigationBar)
@@ -55,7 +56,7 @@ public struct HomeView: View {
     /// 放在卡片末尾，用灰色文字，不跟搜索框和卡片抢视线。
     private var editHomeButton: some View {
         Button {
-            store.send(.customizeTapped(showsDailyCourse: quickNotesEnabled))
+            store.send(.customizeTapped)
         } label: {
             Text("编辑首页")
                 .htzFont(HTZType.secondary)
@@ -69,13 +70,13 @@ public struct HomeView: View {
 
     @ViewBuilder
     private var homeCards: some View {
-        let items = store.layout.visible(showsDailyCourse: quickNotesEnabled)
+        let items = store.layout.visible()
         if items.isEmpty {
             VStack(spacing: 10) {
                 Text("首页上的卡片都藏起来了")
                     .htzFont(HTZType.body)
                     .foregroundColor(HTZColor.secondary)
-                Button("去打开") { store.send(.customizeTapped(showsDailyCourse: quickNotesEnabled)) }
+                Button("去打开") { store.send(.customizeTapped) }
                     .buttonStyle(HTZPressButtonStyle())
                     .htzFont(HTZType.secondary)
                     .foregroundColor(HTZColor.hint)
@@ -92,65 +93,12 @@ public struct HomeView: View {
     @ViewBuilder
     private func homeCard(_ item: HomeItem) -> some View {
         switch item {
-        case .shortcuts:
-            shortcutCard
         case .recommendations:
             recommendations
         case .history:
             if !store.recentHistories.isEmpty { historyCard }
-        case .group:
-            groupCard
-        case .shanbenCircle:
-            shanbenCircleCard
-        case .checkInCircle:
-            checkInCircleCard
         case .study:
             studyCard
-        }
-    }
-
-    private var shortcutCard: some View {
-        HTZCard {
-            VStack(alignment: .leading, spacing: 4) {
-                HTZCardHeader(
-                    title: "快捷入口",
-                    icon: Image(systemName: "square.grid.2x2")
-                        .htzFont(16, weight: .medium)
-                        .foregroundColor(HTZColor.statsAccent)
-                )
-                HStack(spacing: 0) {
-                    ForEach(HomeShortcut.allCases, id: \.self) { shortcut in
-                        Button {
-                            if AuthManager.shared.unionid == nil {
-                                store.send(.groupTapped)
-                            } else {
-                                onShortcut(shortcut)
-                            }
-                        } label: {
-                            VStack(spacing: 8) {
-                                Image(systemName: shortcut.icon)
-                                    .htzFont(18, weight: .medium)
-                                    .foregroundColor(HTZColor.statsAccent)
-                                    .frame(width: 44, height: 44)
-                                    .background(
-                                        HTZColor.statsAccent.opacity(0.12),
-                                        in: RoundedRectangle(cornerRadius: HTZRadius.md, style: .continuous)
-                                    )
-                                Text(shortcut.title)
-                                    .htzFont(HTZType.caption)
-                                    .foregroundColor(HTZColor.title)
-                                    .lineLimit(1)
-                            }
-                            .frame(maxWidth: .infinity)
-                            .frame(minHeight: HTZSpacing.minTap)
-                        }
-                        .buttonStyle(HTZPressButtonStyle())
-                    }
-                }
-                .padding(.bottom, 8)
-            }
-            .padding(.horizontal, HTZSpacing.cardInner)
-            .padding(.vertical, 8)
         }
     }
 
@@ -246,206 +194,6 @@ public struct HomeView: View {
                 .padding(.horizontal, HTZSpacing.cardInner)
                 .padding(.vertical, 8)
             }
-        }
-    }
-
-    private var groupCard: some View {
-        WithPerceptionTracking {
-            let card = groupCardBody
-            Group {
-                if AuthManager.shared.unionid != nil {
-                    NavigationLink {
-                        TenYearsGroupPage()
-                    } label: {
-                        card
-                    }
-                    .buttonStyle(HTZPressButtonStyle())
-                } else {
-                    Button {
-                        store.send(.groupTapped)
-                    } label: {
-                        card
-                    }
-                    .buttonStyle(HTZPressButtonStyle())
-                }
-            }
-        }
-    }
-
-    private var groupCardBody: some View {
-        let groups = store.groups
-        let ready = store.groupsReady
-        return HTZCard {
-            VStack(alignment: .leading, spacing: 4) {
-                HTZCardHeader(
-                    title: "我的团队",
-                    icon: Image(systemName: "person.2").htzFont(16, weight: .medium).foregroundColor(HTZColor.statsAccent),
-                    actionTitle: "去查看"
-                )
-                if ready, groups.isEmpty {
-                    Text("还没有加入团队，点击去查看")
-                        .htzFont(13)
-                        .foregroundColor(HTZColor.hint)
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 6)
-                        .padding(.bottom, 4)
-                } else {
-                    ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
-                        HStack(spacing: 8) {
-                            Text(group.displayName)
-                                .htzFont(14)
-                                .foregroundColor(HTZColor.title)
-                                .lineLimit(1)
-                            if group.isOwner {
-                                Text("组长")
-                                    .htzFont(11)
-                                    .foregroundColor(HTZColor.statsAccent)
-                            }
-                            Spacer(minLength: 8)
-                            Text("已打卡 \(group.checkedIn)/\(group.total)")
-                                .htzFont(13)
-                                .foregroundColor(HTZColor.statsAccent)
-                        }
-                        .padding(.vertical, 8)
-                        if index < groups.count - 1 {
-                            HTZDivider(leading: 0)
-                        }
-                    }
-                }
-            }
-            .padding(.horizontal, HTZSpacing.cardInner)
-            .padding(.vertical, 8)
-        }
-    }
-
-    private var shanbenCircleCard: some View {
-        WithPerceptionTracking {
-            circlePreviewCard(
-                title: "最新善本圈",
-                icon: Image(systemName: "leaf").htzFont(16, weight: .medium).foregroundColor(HTZColor.statsAccent),
-                posts: store.shanbenCircle,
-                ready: store.shanbenCircleReady,
-                failed: store.shanbenCircleFailed,
-                emptyText: "还没有善本分享，去善本圈看看",
-                failedText: "暂时没拉到最新善本，下拉试试",
-                source: .shanben,
-                headerURL: WebPage.shanbenCircle,
-                rowURL: { _ in WebPage.shanbenCircle }
-            )
-        }
-    }
-
-    private var checkInCircleCard: some View {
-        WithPerceptionTracking {
-            let firstDate = store.checkInCircle.first?.date
-            circlePreviewCard(
-                title: "最新打卡圈",
-                icon: Image(systemName: "checkmark.seal").htzFont(16, weight: .medium).foregroundColor(HTZColor.statsAccent),
-                posts: store.checkInCircle,
-                ready: store.checkInCircleReady,
-                failed: store.checkInCircleFailed,
-                emptyText: "近几天还没有公开打卡，去打卡圈看看",
-                failedText: "暂时没拉到最新打卡，下拉试试",
-                source: .checkIn,
-                headerURL: WebPage.checkInCircle(date: firstDate),
-                rowURL: { post in WebPage.checkInCircle(date: post.date, reportId: post.id) }
-            )
-        }
-    }
-
-    private func circlePreviewCard<Icon: View>(
-        title: String,
-        icon: Icon,
-        posts: [CirclePreview],
-        ready: Bool,
-        failed: Bool,
-        emptyText: String,
-        failedText: String,
-        source: NoticeSource,
-        headerURL: URL,
-        rowURL: @escaping (CirclePreview) -> URL
-    ) -> some View {
-        let loggedIn = AuthManager.shared.unionid != nil
-        return HTZCard {
-            VStack(alignment: .leading, spacing: 4) {
-                if loggedIn {
-                    NavigationLink {
-                        TenYearsGroupPage(interactionURL: headerURL, source: source)
-                    } label: {
-                        HTZCardHeader(
-                            title: title,
-                            icon: icon,
-                            actionTitle: "去看看"
-                        )
-                    }
-                    .buttonStyle(HTZPressButtonStyle())
-                } else {
-                    Button { store.send(.groupTapped) } label: {
-                        HTZCardHeader(
-                            title: title,
-                            icon: icon,
-                            actionTitle: "去看看"
-                        )
-                    }
-                    .buttonStyle(HTZPressButtonStyle())
-                }
-
-                if posts.isEmpty {
-                    if ready || failed {
-                        Text(failed ? failedText : emptyText)
-                            .htzFont(13)
-                            .foregroundColor(HTZColor.hint)
-                            .frame(maxWidth: .infinity)
-                            .padding(.top, 6)
-                            .padding(.bottom, 4)
-                    }
-                } else {
-                    ForEach(Array(posts.enumerated()), id: \.element.id) { index, post in
-                        let row = VStack(alignment: .leading, spacing: 4) {
-                            HStack(spacing: 8) {
-                                Text(post.name)
-                                    .htzFont(14, weight: .medium)
-                                    .foregroundColor(HTZColor.title)
-                                    .lineLimit(1)
-                                Spacer(minLength: 8)
-                                if !post.timeLabel.isEmpty {
-                                    Text(post.timeLabel)
-                                        .htzFont(11)
-                                        .foregroundColor(HTZColor.hint)
-                                }
-                            }
-                            Text(post.content)
-                                .htzFont(13)
-                                .foregroundColor(HTZColor.secondary)
-                                .lineLimit(2)
-                                .multilineTextAlignment(.leading)
-                        }
-                        .padding(.vertical, 8)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-
-                        if loggedIn {
-                            NavigationLink {
-                                TenYearsGroupPage(interactionURL: rowURL(post), source: source)
-                            } label: {
-                                row
-                            }
-                            .buttonStyle(HTZPressButtonStyle())
-                        } else {
-                            Button { store.send(.groupTapped) } label: {
-                                row
-                            }
-                            .buttonStyle(HTZPressButtonStyle())
-                        }
-
-                        if index < posts.count - 1 {
-                            HTZDivider(leading: 0)
-                        }
-                    }
-                }
-            }
-            .padding(.horizontal, HTZSpacing.cardInner)
-            .padding(.vertical, 8)
         }
     }
 

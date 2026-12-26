@@ -24,12 +24,11 @@ The refactored codebase shall have high test coverage, zero architectural regres
 
 ### 5. Risk Management
 - **Risk Register**: The project SHALL maintain a permanent Risk Register within the Quality specification to track high-stakes areas and their mitigation strategies.
-- **Critical Risk - Legacy FreeStreamer**: FreeStreamer remains only in the legacy `htz/` app. HTZNext playback is `HTZAudio.AudioEngine` (`AVPlayer` on `@MainActor`). Do not add a Swift Actor wrapper around FreeStreamer.
-- **Critical Risk - Legacy ViewControllers**: The `HTZPlayViewController` and other "God Classes" SHALL be treated as critical risk areas due to their high complexity and coupling.
+- **Critical Risk - Playback**: HTZNext playback is `HTZAudio.AudioEngine` (`AVPlayer` on `@MainActor`). Do not add a Swift Actor wrapper around a legacy player.
 
 #### Scenario: Assessing a new change for risk
 - **WHEN** a new change is proposed
-- **THEN** the engineer SHALL identify if it impacts a "Critical Risk" area (legacy `htz/` FreeStreamer, or legacy ViewControllers)
+- **THEN** the engineer SHALL identify if it impacts HTZNext playback
 - **AND** the design.md SHALL include specific mitigation steps for those risks.
 
 #### Scenario: Changing HTZNext playback
@@ -37,7 +36,7 @@ The refactored codebase shall have high test coverage, zero architectural regres
 - **THEN** the change SHALL go through `AudioEngine` on `@MainActor` and the TCA player clients
 - **AND** UI updates MUST stay on `@MainActor`.
 
-#### Scenario: Refactoring legacy controllers
-- **WHEN** logic is extracted from a legacy controller
-- **THEN** the extraction SHALL be incremental
-- **AND** the legacy App functionality MUST remain 100% operational after each step.
+#### Scenario: Changing HTZNext behavior
+- **WHEN** a user-facing HTZNext flow changes
+- **THEN** the existing HTZNext functionality for that flow SHALL remain operational
+- **AND** the change SHALL be covered by package tests or a stated manual check.

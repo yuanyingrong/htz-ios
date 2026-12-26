@@ -1,6 +1,6 @@
 import UIKit
 import XCTest
-@testable import DesignSystem
+@testable import QuickNotes
 
 final class WebExcelExportTests: XCTestCase {
     private let entry = URL(string: "https://example.org/shanben/#/group")!

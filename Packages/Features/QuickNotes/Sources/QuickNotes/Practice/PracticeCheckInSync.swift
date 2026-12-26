@@ -1,5 +1,6 @@
 import ComposableArchitecture
 import Foundation
+import AcademyNetwork
 import NetworkKit
 import QuickNotesCore
 
@@ -62,7 +63,7 @@ extension PracticeCheckInClient: DependencyKey {
             guard CheckInSync.isEnabled(account: userId) else { return }
             CheckInSync.markDirty(day.dayStart, account: userId)
             try await CheckInSync.flush(now: now, account: userId,
-                                        remote: CheckInRemote(baseURL: APIHost.checkIn), markToday: false)
+                                        remote: CheckInRemote(baseURL: AcademyHost.checkIn), markToday: false)
         }
     )
 
@@ -190,11 +191,11 @@ public actor CheckInSyncCenter {
               !Task.isCancelled else { return }
         Self.postStatus(.syncing)
         do {
-            QuickNotesShared.setCheckInBaseURL(APIHost.checkIn)
+            QuickNotesShared.setCheckInBaseURL(AcademyHost.checkIn)
             refreshListening(account: account)
             try await CheckInSync.flush(
                 account: account,
-                remote: CheckInRemote(baseURL: APIHost.checkIn),
+                remote: CheckInRemote(baseURL: AcademyHost.checkIn),
                 markToday: false
             )
             guard !Task.isCancelled, AuthManager.shared.unionid == account,

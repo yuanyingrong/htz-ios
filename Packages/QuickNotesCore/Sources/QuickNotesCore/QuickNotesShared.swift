@@ -39,9 +39,9 @@ public enum QuickNotesShared {
     // MARK: 十年持志地址
 
     private static let checkInBaseKey = "quicknotes.checkin.base"
-    private static let productionCheckInBase = URL(string: "http://app.htzchina.org:8081/")!
+    private static let productionCheckInBase = URL(string: "https://htzclass.com/ten-years/")!
 
-    /// 十年持志（8081）的地址。App 启动时把自己用的写进来（Debug 可能指到本机），小组件扩展读这个，
+    /// 十年持志的地址。App 启动时把自己用的写进来（Debug 可能指到本机），小组件扩展读这个，
     /// 这样两边永远连同一个后端。没写过就是线上地址。
     public static var checkInBaseURL: URL {
         defaults.string(forKey: checkInBaseKey).flatMap(URL.init(string:)) ?? productionCheckInBase

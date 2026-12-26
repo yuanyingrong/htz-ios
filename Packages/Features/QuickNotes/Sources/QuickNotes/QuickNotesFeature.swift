@@ -76,6 +76,7 @@ public struct QuickNotesFeature {
     @Dependency(\.practiceStore) var practiceStore
     @Dependency(\.hubLayout) var hubLayout
     @Dependency(\.library) var library
+    @Dependency(\.academy) var academy
     @Dependency(\.date.now) var now
 
     public init() {}
@@ -263,7 +264,7 @@ public struct QuickNotesFeature {
     private func loadCheckIn(_ state: State) -> Effect<Action> {
         guard state.showsCheckIn else { return .none }
         return .run { send in
-            let summary = await CheckInStats.load(unionid: AuthManager.shared.unionid ?? "", library: library)
+            let summary = await CheckInStats.load(unionid: AuthManager.shared.unionid ?? "", academy: academy)
             await send(.checkInLoaded(summary))
         }
         .cancellable(id: CancelID.checkIn, cancelInFlight: true)

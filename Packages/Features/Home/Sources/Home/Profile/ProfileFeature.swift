@@ -23,7 +23,9 @@ public struct ProfileFeature {
         public var profile = UserProfile()
         public var noticeCounts: [NoticeSource: Int] = [:]
         public var unreadNotices: Int { noticeCounts.values.reduce(0, +) }
-        public var interactionCount: Int { (noticeCounts[.checkIn] ?? 0) + (noticeCounts[.shanben] ?? 0) }
+        public var interactionCount: Int {
+            NoticeCatalog.interactionSources.reduce(0) { $0 + (noticeCounts[$1] ?? 0) }
+        }
         var noticeOwner: NoticeAccount?
         var lastCheck: Date?
         public var study = HomeStats.study(durations: [:], completed: 0)
@@ -183,7 +185,7 @@ public struct ProfileFeature {
                 let owner = state.noticeOwner
                 return .run { @MainActor _ in
                     guard owner == NoticeAccount.current else { return }
-                    for source in [NoticeSource.checkIn, .shanben] where count[source] == 0 {
+                    for source in NoticeCatalog.interactionSources where count[source] == 0 {
                         InteractionAlerts.shared.clear(source)
                     }
                 }

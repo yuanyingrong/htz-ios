@@ -44,6 +44,13 @@ final class TokenRejectionTests: XCTestCase {
         )
     }
 
+    func testCheckInAPI401IsIgnored() {
+        let url = URL(string: "https://htzclass.com/ten-years/getById")!
+        XCTAssertFalse(
+            NetworkManager<HTZAPI>.consumeMainAPITokenRejection(response(url: url))
+        )
+    }
+
     func testMissingTokenHeaderIsIgnored() {
         let url = APIHost.main.appendingPathComponent("get/sutras")
         XCTAssertFalse(

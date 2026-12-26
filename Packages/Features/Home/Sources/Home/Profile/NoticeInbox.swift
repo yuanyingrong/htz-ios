@@ -22,7 +22,9 @@ public struct NoticeBatch: Equatable, Sendable {
 }
 
 struct NoticeInbox: Equatable {
-    static let first = Dictionary(uniqueKeysWithValues: NoticeSource.allCases.map { ($0, 0) })
+    static var first: [NoticeSource: Int] {
+        return Dictionary(uniqueKeysWithValues: NoticeCatalog.sources.map { ($0, 0) })
+    }
     var items: [NoticeItem] = []
     var counts: [NoticeSource: Int] = [:]
     var next: [NoticeSource: Int] = [:]

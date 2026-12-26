@@ -2,11 +2,8 @@ import Foundation
 import Moya
 
 /// 善本在 App 里只剩「读数」：善本卡上的今日 / 累计条数，以及同步到十年持志用的某一天条数。
-/// 记录、行事历、搜索、图片上传、善本圈都在 H5（TenYeas-Vue）里，数据在服务端，App 不再存善本。
-///
-/// `transport` 只负责「发出去、拿到状态码和内容」，可以换成假的做测试。
 public struct ShanbenService: Sendable {
-    public typealias Transport = @Sendable (HTZAPI) async throws -> (status: Int, data: Data)
+    public typealias Transport = @Sendable (AcademyAPI) async throws -> (status: Int, data: Data)
 
     private let transport: Transport
 
@@ -14,9 +11,8 @@ public struct ShanbenService: Sendable {
         self.transport = transport
     }
 
-    private static let provider = MoyaProvider<HTZAPI>()
+    private static let provider = MoyaProvider<AcademyAPI>()
 
-    /// 真实网络：Moya 对非 2xx 也会返回 Response（带状态码和内容），只有没连上才算失败。
     public static let liveTransport: Transport = { target in
         try await withCheckedThrowingContinuation { continuation in
             provider.request(target) { result in
@@ -30,16 +26,12 @@ public struct ShanbenService: Sendable {
         }
     }
 
-    // MARK: Calls
-
-    /// 今日条数和累计条数。
     public func stats() async throws -> ShanbenStats {
         let value = try await call("get/shanben/stats")
         guard let object = value as? [String: Any] else { throw ShanbenError.malformed }
         return ShanbenStats(today: (object["today"] as? Int) ?? 0, total: (object["total"] as? Int) ?? 0)
     }
 
-    /// 只取当天的总数。分页重复或数据缺失时保留待发记录，避免把不完整的结果写成零。
     public func dayCounts(on day: String) async throws -> ShanbenDayCounts {
         var ids = Set<String>()
         var page = 0
@@ -60,8 +52,6 @@ public struct ShanbenService: Sendable {
         return ShanbenDayCounts(total: ids.count)
     }
 
-    // MARK: Plumbing
-
     private func call(_ path: String, _ parameters: [String: Any] = [:]) async throws -> Any? {
         let status: Int
         let data: Data
@@ -70,24 +60,21 @@ public struct ShanbenService: Sendable {
         } catch let error as ShanbenError {
             throw error
         } catch {
-            throw ShanbenError.offline // 没连上、超时、被打断
+            throw ShanbenError.offline
         }
         return try Self.unwrap(status: status, data: data)
     }
 
-    /// 服务端统一返回 `{code, data}`，200 才算成功。失败时按状态码分成能重试的和不能重试的。
     static func unwrap(status: Int, data: Data) throws -> Any? {
         if status == 401 { throw ShanbenError.unauthorized }
         if status >= 500 { throw ShanbenError.server(status: status) }
 
         let json = (try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])) as? [String: Any]
         let code = json?["code"] as? Int
-        if code == 20100 { throw ShanbenError.unauthorized } // token invalid
+        if code == 20100 { throw ShanbenError.unauthorized }
 
         guard (200...299).contains(status) else {
             if let code { throw ShanbenError.rejected(code: code) }
-            // 4xx 但没有业务码：不是我们的接口在说话（路由不存在的纯文本 404、网关、代理的错误页），
-            // 典型场景是 App 比后端先上线。当成服务端暂时不可用，稍后重试。
             throw ShanbenError.server(status: status)
         }
         guard let json, let code else { throw ShanbenError.malformed }
@@ -106,7 +93,6 @@ public struct ShanbenStats: Equatable, Sendable {
     }
 }
 
-/// 某一天善本的条数。
 public struct ShanbenDayCounts: Equatable, Sendable {
     public var total: Int
 
@@ -116,18 +102,12 @@ public struct ShanbenDayCounts: Equatable, Sendable {
 }
 
 public enum ShanbenError: Error, Equatable, Sendable {
-    /// 没连上网络或请求超时：过一会儿再试。
     case offline
-    /// token 无效或过期：重新登录之前别再试。
     case unauthorized
-    /// 服务端出错（5xx）：过一会儿再试。
     case server(status: Int)
-    /// 服务端明确拒绝：重试没有用。
     case rejected(code: Int)
-    /// 返回的东西读不懂。
     case malformed
 
-    /// 以后再试有意义吗。
     public var isRetryable: Bool {
         switch self {
         case .offline, .unauthorized, .server: return true

@@ -26,18 +26,6 @@ public struct HomeFeature {
         public var historyCovers: [String: String] = [:]
         public var historyDurations: [String: Int] = [:]
         public var study = HomeStats.study(durations: [:], completed: 0)
-        /// 我的团队当日概况；失败时保留上次，未拉过则为空。
-        public var groups: [GroupDailyStatus] = []
-        /// 至少成功拉过一次（含空列表）后才显示空态文案。
-        public var groupsReady = false
-        /// 首页「最新善本圈」预览（最多 3 条）。
-        public var shanbenCircle: [CirclePreview] = []
-        public var shanbenCircleReady = false
-        public var shanbenCircleFailed = false
-        /// 首页「最新打卡圈」预览（最多 3 条）。
-        public var checkInCircle: [CirclePreview] = []
-        public var checkInCircleReady = false
-        public var checkInCircleFailed = false
         public var isLoading = false
         public var errorMessage: String?
         /// One silent retry after cold-start / post-login network blips.
@@ -61,16 +49,12 @@ public struct HomeFeature {
         case refreshStudy
         case refreshStudyLocal
         case studyLoaded(HomeStats.Study)
-        case groupsLoaded([GroupDailyStatus]?)
-        case shanbenCircleLoaded([CirclePreview]?)
-        case checkInCircleLoaded([CirclePreview]?)
         case albumTapped(Album)
         case recommendationTapped(Recommendation)
         case playHistory(ListenHistoryItem)
         case historyMoreTapped
         case searchTapped
-        case groupTapped
-        case customizeTapped(showsDailyCourse: Bool)
+        case customizeTapped
         case layoutLoaded(HomeLayout)
         case layoutReturned
         case path(StackActionOf<LibraryPath>)
@@ -164,33 +148,6 @@ public struct HomeFeature {
                 state.study = study
                 return .none
 
-            case let .groupsLoaded(groups):
-                // nil = 失败且无新数据，保留原样（对齐安卓 bindGroupStatus）。
-                guard let groups else { return .none }
-                state.groups = groups
-                state.groupsReady = true
-                return .none
-
-            case let .shanbenCircleLoaded(posts):
-                if let posts {
-                    state.shanbenCircle = posts
-                    state.shanbenCircleReady = true
-                    state.shanbenCircleFailed = false
-                } else if !state.shanbenCircleReady {
-                    state.shanbenCircleFailed = true
-                }
-                return .none
-
-            case let .checkInCircleLoaded(posts):
-                if let posts {
-                    state.checkInCircle = posts
-                    state.checkInCircleReady = true
-                    state.checkInCircleFailed = false
-                } else if !state.checkInCircleReady {
-                    state.checkInCircleFailed = true
-                }
-                return .none
-
             case let .albumTapped(album):
                 state.path.append(.albumDetail(AlbumDetailFeature.State(album: album)))
                 return .none
@@ -219,12 +176,8 @@ public struct HomeFeature {
                 state.path.append(.search(SearchFeature.State()))
                 return .none
 
-            case .groupTapped:
-                state.toast = "请先登录"
-                return .none
-
-            case let .customizeTapped(showsDailyCourse):
-                state.path.append(.homeLayout(HomeLayoutFeature.State(showsDailyCourse: showsDailyCourse)))
+            case .customizeTapped:
+                state.path.append(.homeLayout(HomeLayoutFeature.State()))
                 return .none
 
             case let .layoutLoaded(layout):
@@ -352,16 +305,6 @@ public struct HomeFeature {
             loadRecentHistories(),
             .run { send in
                 await send(.studyLoaded(await HomeStats.loadStudy(unionid: AuthManager.shared.unionid ?? "", library: library)))
-            },
-            .run { send in
-                let unionid = AuthManager.shared.unionid ?? ""
-                await send(.groupsLoaded(await library.groupsDailyStatus(unionid)))
-            },
-            .run { send in
-                await send(.shanbenCircleLoaded(await library.shanbenCirclePreviews(force)))
-            },
-            .run { send in
-                await send(.checkInCircleLoaded(await library.checkInCirclePreviews(force)))
             }
         )
     }

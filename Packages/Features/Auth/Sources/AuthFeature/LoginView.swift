@@ -50,7 +50,7 @@ public struct LoginView: View {
                     
                     // Element 2 & 3: App Name & Slogan Group
                     VStack(spacing: HTZSpacing.sm) {
-                        Text("黄庭禅")
+                        Text("黄庭书院")
                             .font(.htzTitle)
                             .tracking(2)
                             .foregroundStyle(Color.htzLabel)

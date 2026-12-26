@@ -8,39 +8,34 @@ final class HomeLayoutTests: XCTestCase {
         let layout = HomeLayout.default
         XCTAssertEqual(layout.order, HomeItem.allCases)
         XCTAssertTrue(layout.hidden.isEmpty)
-        XCTAssertEqual(layout.visible(showsDailyCourse: true), HomeItem.allCases)
+        XCTAssertEqual(layout.visible(), HomeItem.allCases)
     }
 
-    func testDailyCourseSwitchHidesItsCardsWithoutChangingTheSavedLayout() {
+    func testHidingACardDoesNotChangeTheSavedOrder() {
         var layout = HomeLayout.default
         layout.setShown(.study, false)
-        XCTAssertEqual(
-            layout.visible(showsDailyCourse: false),
-            [.recommendations, .history, .shanbenCircle]
-        )
+        XCTAssertEqual(layout.visible(), [.recommendations, .history])
         XCTAssertFalse(layout.isShown(.study))
-        XCTAssertEqual(layout.available(showsDailyCourse: false), [.recommendations, .history, .shanbenCircle, .study])
+        XCTAssertEqual(layout.available(), HomeItem.allCases)
     }
 
     func testDraggingReordersOnlyTheListedCards() {
         var layout = HomeLayout.default
-        let listed = layout.available(showsDailyCourse: false)
-        layout.move(within: listed, from: IndexSet(integer: 3), to: 0)
-        XCTAssertEqual(layout.visible(showsDailyCourse: false).first, .study)
-        XCTAssertEqual(layout.order.firstIndex(of: .shortcuts), 2, "没出现在编辑列表里的卡片留在原位")
+        layout.move(within: layout.available(), from: IndexSet(integer: 2), to: 0)
+        XCTAssertEqual(layout.visible().first, .study)
     }
 
     func testUnknownSavedNamesAreDroppedAndNewCardsGoLast() throws {
-        let json = #"{"order":["study","gone","history"],"hidden":["group","missing"]}"#
+        let json = #"{"order":["study","gone","history"],"hidden":["recommendations","missing"]}"#
         let layout = try JSONDecoder().decode(HomeLayout.self, from: Data(json.utf8))
         XCTAssertEqual(layout.order.prefix(2), [.study, .history])
         XCTAssertEqual(Set(layout.order), Set(HomeItem.allCases))
-        XCTAssertEqual(layout.hidden, [.group])
+        XCTAssertEqual(layout.hidden, [.recommendations])
     }
 
     func testEditorSavesEveryChange() async {
         let client = HomeLayoutClient.testValue
-        let store = TestStore(initialState: HomeLayoutFeature.State(showsDailyCourse: true)) {
+        let store = TestStore(initialState: HomeLayoutFeature.State()) {
             HomeLayoutFeature()
         } withDependencies: {
             $0.homeLayout = client
@@ -48,7 +43,7 @@ final class HomeLayoutTests: XCTestCase {
         store.exhaustivity = .off
         await store.send(.toggled(.history, false))
         XCTAssertEqual(client.load().hidden, [.history])
-        await store.send(.moved(IndexSet(integer: 6), 0))
+        await store.send(.moved(IndexSet(integer: 2), 0))
         XCTAssertEqual(client.load().order.first, .study)
         await store.send(.resetTapped)
         XCTAssertEqual(client.load(), .default)
@@ -67,7 +62,7 @@ final class HomeLayoutTests: XCTestCase {
         store.exhaustivity = .off
         await store.send(.layoutReturned)
         XCTAssertFalse(store.state.layout.isShown(.recommendations))
-        await store.send(.customizeTapped(showsDailyCourse: true))
+        await store.send(.customizeTapped)
         XCTAssertEqual(store.state.path.count, 1)
     }
 }

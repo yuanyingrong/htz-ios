@@ -1,4 +1,5 @@
 import ComposableArchitecture
+import AcademyNetwork
 import NetworkKit
 import XCTest
 @testable import DesignSystem
@@ -62,15 +63,15 @@ final class CheckInTests: XCTestCase {
     }
 
     func testLoadPrefersFullCheckInListOverMonthly() async {
-        var library = LibraryClient()
-        library.checkInStartMonth = { _ in "2020-01" }
-        library.checkInDates = { _, _ in
+        var academy = AcademyLibraryClient()
+        academy.checkInStartMonth = { _ in "2020-01" }
+        academy.checkInDates = { _, _ in
             XCTFail("monthly fallback should not run")
             return []
         }
-        library.checkInAllRecords = { _ in nil }
-        library.checkInAllDates = { _ in ["2026-01-01", "2025-06-15", "2024-12-01"] }
-        let summary = await CheckInStats.load(unionid: "u1", library: library)
+        academy.checkInAllRecords = { _ in nil }
+        academy.checkInAllDates = { _ in ["2026-01-01", "2025-06-15", "2024-12-01"] }
+        let summary = await CheckInStats.load(unionid: "u1", academy: academy)
         XCTAssertEqual(summary.totalDays, 3)
     }
 
@@ -132,15 +133,15 @@ final class CheckInTests: XCTestCase {
     }
 
     func testLoadUsesRecordStatesWhenAvailable() async {
-        var library = LibraryClient()
-        library.checkInAllRecords = { _ in
+        var academy = AcademyLibraryClient()
+        academy.checkInAllRecords = { _ in
             [CheckInRecord(date: "2026-12-01", state: "2"), CheckInRecord(date: "2026-12-02", state: "0"), CheckInRecord(date: "bad", state: "1")]
         }
-        library.checkInAllDates = { _ in
+        academy.checkInAllDates = { _ in
             XCTFail("records succeeded, dates-only fallback should not run")
             return []
         }
-        let summary = await CheckInStats.load(unionid: "u1", library: library)
+        let summary = await CheckInStats.load(unionid: "u1", academy: academy)
         XCTAssertEqual(summary.totalDays, 2)
     }
 
@@ -148,10 +149,10 @@ final class CheckInTests: XCTestCase {
         let store = TestStore(initialState: QuickNotesFeature.State()) {
             QuickNotesFeature()
         } withDependencies: {
-            $0.library.checkInStartMonth = { _ in nil }
-            $0.library.checkInDates = { _, _ in [] }
-            $0.library.checkInAllRecords = { _ in nil }
-            $0.library.checkInAllDates = { _ in [] }
+            $0.academy.checkInStartMonth = { _ in nil }
+            $0.academy.checkInDates = { _, _ in [] }
+            $0.academy.checkInAllRecords = { _ in nil }
+            $0.academy.checkInAllDates = { _ in [] }
         }
         store.exhaustivity = .off
         await store.send(.flagsChanged(notes: true, checkIn: true))

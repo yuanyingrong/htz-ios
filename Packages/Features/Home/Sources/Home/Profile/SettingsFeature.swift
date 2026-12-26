@@ -2,17 +2,12 @@ import ComposableArchitecture
 import DesignSystem
 import NetworkKit
 import PlayerFeature
-import QuickNotesCore
 import SwiftUI
 
 @Reducer
 public struct SettingsFeature {
     @ObservableState
     public struct State: Equatable {
-        @Shared(.checkInEnabled) public var isCheckInEnabled = true
-        @Shared(.quickNotesEnabled) public var isQuickNotesEnabled = true
-        /// 同步到每日打卡：开了，宽两秒 / 养气功课 / 善本一有记录就同步；关了都不同步。存在 App Group（小组件也读）。
-        public var isCheckInSyncEnabled = false
         public var isRestoreConfirmPresented = false
         public var isLogoutConfirmPresented = false
         public var isDeleteAccountConfirmPresented = false
@@ -27,8 +22,6 @@ public struct SettingsFeature {
     public enum Action: BindableAction, Equatable {
         case binding(BindingAction<State>)
         case onAppear
-        case quickNotesToggled(Bool)
-        case checkInSyncToggled(Bool)
         case helpTapped
         case helpLoaded(String)
         case helpFailed
@@ -58,24 +51,6 @@ public struct SettingsFeature {
                 return .none
 
             case .onAppear:
-                state.isCheckInSyncEnabled = CheckInSync.isEnabled(account: AuthManager.shared.unionid)
-                return .none
-
-            case let .checkInSyncToggled(enabled):
-                let account = AuthManager.shared.unionid
-                // 没有账号 id 时 setEnabled 会直接 return，UI 不能假装开着，否则一刷新又关回去。
-                if enabled, account == nil || account?.isEmpty == true {
-                    state.isCheckInSyncEnabled = false
-                    state.toast = "账号信息不完整，请重新登录后再开"
-                    return .none
-                }
-                CheckInSync.setEnabled(enabled, account: account)
-                state.isCheckInSyncEnabled = CheckInSync.isEnabled(account: account)
-                return .none
-
-            case let .quickNotesToggled(enabled):
-                state.$isQuickNotesEnabled.withLock { $0 = enabled }
-                state.$isCheckInEnabled.withLock { $0 = enabled }
                 return .none
 
             case .helpTapped:
@@ -97,9 +72,7 @@ public struct SettingsFeature {
 
             case .restoreConfirmed:
                 AppSettings.restoreDefaults()
-                // 同步到每日打卡默认开（与 CheckInSync.isEnabled 未存过时的行为一致）。
-                CheckInSync.setEnabled(true, account: AuthManager.shared.unionid)
-                state.isCheckInSyncEnabled = CheckInSync.isEnabled(account: AuthManager.shared.unionid)
+                HomeAcademySlot.onRestoreDefaults()
                 state.toast = "已恢复默认设置"
                 return .none
 
@@ -152,24 +125,9 @@ struct SettingsView: View {
                 VStack(spacing: 12) {
                     group {
                         fontScaleRow
-                        HTZDivider()
-                        HTZSwitchRow(
-                            "日课",
-                            subtitle: "打开后，底栏会出现日课",
-                            isOn: Binding(
-                                get: { store.isQuickNotesEnabled || store.isCheckInEnabled },
-                                set: { store.send(.quickNotesToggled($0)) }
-                            )
-                        )
-                        HTZDivider()
-                        HTZSwitchRow(
-                            "同步到每日打卡",
-                            subtitle: "宽两秒、养气功课、善本会自动同步",
-                            isOn: Binding(
-                                get: { store.isCheckInSyncEnabled },
-                                set: { store.send(.checkInSyncToggled($0)) }
-                            )
-                        )
+                        if let academyRows = HomeAcademySlot.settingsRows {
+                            academyRows()
+                        }
                         HTZDivider()
                         HTZSwitchRow(
                             "跳过片头片尾",
@@ -183,16 +141,18 @@ struct SettingsView: View {
                     group {
                         HTZMenuRow(title: "版本号", value: "\(AppInfo.version)（\(AppInfo.build)）", showsChevron: false)
                         HTZDivider()
-                        Button { store.send(.helpTapped) } label: { HTZMenuRow(title: "功能帮助") }
+                        NavigationLink {
+                            FeatureHelpView(store: store)
+                        } label: { HTZMenuRow(title: "功能帮助") }
                             .buttonStyle(.plain)
                         HTZDivider()
                         NavigationLink {
-                            HTZWebPage(title: "用户协议", url: WebPage.agreement, scalesWithAppFont: true)
+                            HTZWebPage(title: "用户协议", url: StoreLegal.bundledHTML("StoreAgreement") ?? WebPage.agreement, scalesWithAppFont: true)
                         } label: { HTZMenuRow(title: "用户协议") }
                             .buttonStyle(.plain)
                         HTZDivider()
                         NavigationLink {
-                            HTZWebPage(title: "隐私政策", url: WebPage.privacy, scalesWithAppFont: true)
+                            HTZWebPage(title: "隐私政策", url: StoreLegal.bundledHTML("StorePrivacy") ?? WebPage.privacy, scalesWithAppFont: true)
                         } label: { HTZMenuRow(title: "隐私政策") }
                             .buttonStyle(.plain)
                         HTZDivider()
@@ -229,22 +189,10 @@ struct SettingsView: View {
             .htzPage("系统设置")
             .htzToast($store.toast)
             .onAppear { store.send(.onAppear) }
-            .navigationDestination(isPresented: Binding(
-                get: { store.helpHTML != nil },
-                set: { if !$0 { store.send(.binding(.set(\.helpHTML, nil))) } }
-            )) {
-                if let html = store.helpHTML {
-                    HTZWebPage(
-                        title: "功能帮助",
-                        content: .html(html, baseURL: WebPage.help),
-                        scalesWithAppFont: true
-                    )
-                }
-            }
             .htzConfirmSheet(
                 isPresented: $store.isRestoreConfirmPresented,
                 title: "提示",
-                message: "恢复默认设置将重置播放模式、歌词字号、界面字号、打卡和同步开关，不会影响登录状态和已下载内容。确定要恢复吗？"
+                message: HomeAcademySlot.restoreMessage
             ) { store.send(.restoreConfirmed) }
             .htzConfirmSheet(
                 isPresented: $store.isLogoutConfirmPresented,
@@ -258,7 +206,7 @@ struct SettingsView: View {
             Text("字体大小")
                 .htzFont(15)
                 .foregroundColor(HTZColor.title)
-            Text("打卡与善本页也会跟着变")
+            Text(HomeAcademySlot.fontScaleSubtitle)
                 .htzFont(12)
                 .foregroundColor(HTZColor.hint)
             HStack(spacing: 8) {
@@ -329,8 +277,57 @@ private struct AccountSecurityView: View {
             .htzConfirmSheet(
                 isPresented: $store.isDeleteAccountConfirmPresented,
                 title: "注销账号",
-                message: "申请注销后，账号将在 7 天后删除。期间重新登录即可撤销注销。到期后将删除你的账号、个人资料、收藏、收听记录和善本内容，且无法恢复。确定要申请注销吗？"
+                message: HomeAcademySlot.deleteAccountMessage
             ) { store.send(.deleteAccountConfirmed) }
+        }
+    }
+}
+
+private struct FeatureHelpView: View {
+    @Perception.Bindable var store: StoreOf<SettingsFeature>
+    @State private var didFail = false
+
+    var body: some View {
+        WithPerceptionTracking {
+            ZStack {
+                if let html = store.helpHTML {
+                    HTZWebPage(
+                        title: "功能帮助",
+                        content: .html(html, baseURL: WebPage.featureHelpAPI),
+                        scalesWithAppFont: true
+                    )
+                } else if didFail {
+                    VStack(spacing: 12) {
+                        Text("帮助文档加载失败")
+                            .htzFont(15)
+                            .foregroundColor(HTZColor.secondary)
+                        Button("重试") {
+                            didFail = false
+                            store.send(.helpTapped)
+                        }
+                        .htzFont(15, weight: .medium)
+                        .foregroundColor(HTZColor.statsAccent)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(HTZColor.page)
+                    .htzPage("功能帮助")
+                } else {
+                    ProgressView()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(HTZColor.page)
+                        .htzPage("功能帮助")
+                }
+            }
+            .task {
+                if store.helpHTML == nil {
+                    store.send(.helpTapped)
+                }
+            }
+            .onChange(of: store.toast) { toast in
+                if toast == "帮助文档加载失败", store.helpHTML == nil {
+                    didFail = true
+                }
+            }
         }
     }
 }

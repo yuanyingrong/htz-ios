@@ -2,6 +2,7 @@ import ComposableArchitecture
 import DesignSystem
 import NetworkKit
 import SwiftUI
+import AcademyNetwork
 
 /// 十年持志「我的团队」H5。与 `CheckInPage` 同一套 localStorage 身份注入。
 struct TenYearsGroupPage: View {
@@ -33,7 +34,7 @@ struct TenYearsGroupPage: View {
             } else if let profile {
                 HTZWebPage(
                     title: title,
-                    url: interactionURL ?? WebPage.tenYearsGroup,
+                    url: interactionURL ?? AcademyWebPage.tenYearsGroup,
                     localStorage: pageStorage(profile),
                     resetsSiteData: resetsSiteData,
                     includesPageChrome: false,
@@ -58,8 +59,6 @@ struct TenYearsGroupPage: View {
         })
     }
 
-    /// 资料只是给 H5 填昵称头像，页面本身靠 unionid。主服务慢或不通时最多等 3 秒，
-    /// 不能让从通知点进来的页面一直停在转圈上。
     private func loadProfile() async -> UserProfile {
         let library = library
         return await withTaskGroup(of: UserProfile?.self) { group in

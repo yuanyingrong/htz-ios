@@ -8,13 +8,10 @@ public struct HomeLayoutFeature {
     @ObservableState
     public struct State: Equatable {
         public var layout = HomeLayout.default
-        public var showsDailyCourse: Bool
 
-        public init(showsDailyCourse: Bool) {
-            self.showsDailyCourse = showsDailyCourse
-        }
+        public init() {}
 
-        var items: [HomeItem] { layout.available(showsDailyCourse: showsDailyCourse) }
+        var items: [HomeItem] { layout.available() }
     }
 
     public enum Action: Equatable {
