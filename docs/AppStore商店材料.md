@@ -1,6 +1,6 @@
 # 黄庭书院 App Store 商店材料
 
-> 给 App Store Connect 直接粘贴。范围是上架包 `HTZStore`（Bundle `com.htzclass.htz`）。  
+> 给 App Store Connect 直接粘贴。范围是上架包 `HTZStore`（Bundle `cn.org.htz.next.HTZNext`）。  
 > 整理日期：2026-12-26。不要写日课、善本、打卡、小组件、价格或购买。
 
 ## 1. 新建 App
@@ -10,7 +10,7 @@
 | 平台 | iOS |
 | 名称 | 黄庭书院 |
 | 主要语言 | 简体中文 |
-| Bundle ID | `com.htzclass.htz` |
+| Bundle ID | `cn.org.htz.next.HTZNext` |
 | SKU | `htz-store-ios` |
 | 用户访问权限 | 完全访问权限 |
 

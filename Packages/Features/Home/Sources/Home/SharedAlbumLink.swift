@@ -5,7 +5,7 @@ import NetworkKit
 public struct SharedAlbumLink: Hashable, Sendable {
     public let id: String
 
-    public init?(url: URL, isStore: Bool = HTZEdition.isStore) {
+    public init?(url: URL) {
         guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
               parts.user == nil, parts.password == nil, parts.port == nil,
               let ids = parts.queryItems?.filter({ $0.name == "id" }),
@@ -16,7 +16,7 @@ public struct SharedAlbumLink: Hashable, Sendable {
            parts.host?.lowercased() == "htzclass.com",
            parts.path == "/resources/apk/redirect.html", raw.hasPrefix("album") {
             value = String(raw.dropFirst("album".count))
-        } else if parts.scheme?.lowercased() == (isStore ? "htzstore" : "htznext"),
+        } else if let scheme = parts.scheme?.lowercased(), ["htznext", "htzstore"].contains(scheme),
                   parts.host?.lowercased() == "album", parts.path.isEmpty {
             value = raw
         } else {

@@ -5,12 +5,6 @@
                 "appIDs": [ "QCGC77U855.cn.org.htz.next.HTZNext" ],
                 "components": [
                     { "/": "/next/*" },
-                    { "/": "/resources/apk/redirect.html", "?": { "id": "album?*" } }
-                ]
-            },
-            {
-                "appIDs": [ "QCGC77U855.com.htzclass.htz" ],
-                "components": [
                     { "/": "/store/*" },
                     { "/": "/resources/apk/redirect.html", "?": { "id": "album?*" } }
                 ]

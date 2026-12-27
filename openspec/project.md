@@ -24,7 +24,7 @@ This project aims to refactor the "黄庭禅" (HTZ) iOS application from a legac
 - **Reactive Framework**: Combine (Native)
 - **Dependency Management**: HTZNext uses SPM (`Packages/`).
 - **Networking**: Moya + Codable
-- **Editions**: Internal scheme `HTZNext` (`cn.org.htz.next.HTZNext`) includes 日课. Store scheme `HTZStore` (`com.htzclass.htz`) links only the shared listening modules; 日课, 善本, 打卡, and widgets stay out of that binary.
+- **Editions**: Internal scheme `HTZNext` (`cn.org.htz.next.HTZNext`) includes 日课. Store scheme `HTZStore` (same bundle ID `cn.org.htz.next.HTZNext`, distinguished by Info.plist `HTZEdition=store`) links only the shared listening modules; 日课, 善本, 打卡, and widgets stay out of that binary.
 - **Persistence**: HTZNext has no Core Data stack. 日课 records are per-account JSON in App Group `group.cn.org.htz.next.HTZNext` (see the open `quick-notes` change). The store app does not use that App Group.
 
 ## 4. Non-Negotiable Capabilities (Preservation)

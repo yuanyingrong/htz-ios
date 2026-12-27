@@ -1,6 +1,6 @@
 # 黄庭书院 App Store 上架准备清单
 
-> 范围：上架包 **HTZStore**（scheme `HTZStore`，Bundle `com.htzclass.htz`）。整理日期：2026-12-26。  
+> 范围：上架包 **HTZStore**（scheme `HTZStore`，Bundle `cn.org.htz.next.HTZNext`）。整理日期：2026-12-26。  
 > 内部全功能包是 scheme `HTZNext`（`cn.org.htz.next.HTZNext`），不上架。外测步骤另见 [`TESTFLIGHT-EXTERNAL.md`](../TESTFLIGHT-EXTERNAL.md)。  
 > 内部包业务能力见 [`业务功能总览.md`](./业务功能总览.md)。上架包只含听、搜、收藏、下载、登录。
 
@@ -16,12 +16,12 @@
 |----|------|
 | Scheme | `HTZStore` |
 | 安装后显示名 | `黄庭书院` |
-| 上架 Bundle | `com.htzclass.htz` |
-| 内部 Bundle（不上架） | `cn.org.htz.next.HTZNext` |
+| 上架 Bundle | `cn.org.htz.next.HTZNext` |
+| 内部 Bundle（不上架） | `cn.org.htz.next.HTZNext`（与上架包相同，按 Info.plist `HTZEdition` 区分） |
 | 开发团队 | `QCGC77U855` |
 | 设备 | iPhone + iPad（`TARGETED_DEVICE_FAMILY = "1,2"`） |
 | 最低系统 | iOS 16 |
-| 上架版本 | `MARKETING_VERSION = 1.0.0`，`CURRENT_PROJECT_VERSION = 1` |
+| 上架版本 | `MARKETING_VERSION = 2.1.03`，`CURRENT_PROJECT_VERSION = 5`（与内部包共用，每次上传前递增） |
 | 小组件 / App Group | 上架包没有 |
 | 旧包 Bundle | `cn.org.htz`（旧商店记录，不能被现在的包直接覆盖） |
 | 图标 | 与 HTZNext 共用 `HTZNext/HTZNext/Assets.xcassets/AppIcon.appiconset/` |
@@ -37,7 +37,7 @@
 | 支持页 | 可用 `https://htz.org.cn/` |
 | 生产 API | `https://htzclass.com/main-api/`、`https://htzclass.com/htz-api-pyservice/api/v1/` |
 
-上架包要在 App Store Connect **新建 App**，不能沿用 `cn.org.htz` 或内部包 `cn.org.htz.next.HTZNext` 的商店记录。
+上架包在 App Store Connect 使用 `cn.org.htz.next.HTZNext` 对应的 App 记录，没有则新建；不能沿用旧包 `cn.org.htz`。提交审核时选择 `HTZStore` 构建。
 
 登录页标题和功能帮助标题已改为「黄庭书院」，与桌面名一致。商店文案见 [`AppStore商店材料.md`](./AppStore商店材料.md)。
 
@@ -53,23 +53,25 @@
 
 开发者后台能力（[developer.apple.com](https://developer.apple.com)，公司团队）：
 
-- [ ] App ID `com.htzclass.htz` 已开：Sign in with Apple
-- [ ] 微信开放平台已登记 Bundle `com.htzclass.htz`
+- [ ] App ID `cn.org.htz.next.HTZNext` 已开：Sign in with Apple、Associated Domains
+- [ ] 微信开放平台现有应用 `wx411fef9024bd3b5b` 已登记 Bundle `cn.org.htz.next.HTZNext` 和 Universal Link `https://htzclass.com/next/`
+- [ ] `https://htzclass.com/.well-known/apple-app-site-association` 已部署（文件见 `docs/htzclass-universal-link/`）
+- [ ] 日志后端已部署支持按 `channel` 区分上架包和内部包的强制升级接口
 
-上架包 entitlements 只有 Sign in with Apple，没有 App Groups、没有 Associated Domains。内部包的小组件和 App Group 不要配到这个 App ID 上。
+上架包 entitlements 包含 Sign in with Apple 和 Associated Domains（`applinks:htzclass.com`），不包含 App Groups，也不链接小组件。
 
 ---
 
 ## 2. 商店页材料
 
-在 ASC：**我的 App → + → 新建 App**。
+在 ASC：打开 `cn.org.htz.next.HTZNext` 对应的 App；尚未创建时用 **我的 App → + → 新建 App**。
 
 | 字段 | 要求 | 本包建议 / 待办 |
 |------|------|-----------------|
 | 平台 | iOS | 含 iPad |
 | 名称 | 2–30 字 | 与安装名一致：`黄庭书院`。中国区还要和 ICP 备案名一字不差 |
 | 主要语言 | 商店页默认语言 | 简体中文 |
-| Bundle ID | 上传后不可改 | `com.htzclass.htz` |
+| Bundle ID | 上传后不可改 | `cn.org.htz.next.HTZNext` |
 | SKU | 内部编号，创建后不可改 | 例如 `htz-store-ios` |
 | 副标题 | ≤30 字 | 草稿已写：`经典音频收听与下载`。全文见 [`AppStore商店材料.md`](./AppStore商店材料.md) |
 | 描述 | 只写上架包能打开的功能 | 草稿已写：经典收听、搜索、收藏、下载。不要写日课、善本、打卡、小组件、价格或「立即购买」 |
@@ -216,7 +218,7 @@ App 内已经打开包内 `StoreAgreement.html`、`StorePrivacy.html`，文案�
 这些不部署，审核员会在登录、注销或媒体加载上失败：
 
 - [ ] 生产已加载 Apple 登录配置，真机走通 Apple 登录和注销
-- [ ] 微信开放平台已登记 `com.htzclass.htz`，真机登录能回到上架包
+- [ ] 微信开放平台已登记 `cn.org.htz.next.HTZNext`，真机登录能回到上架包
 - [ ] 生产封面 / 音频 / 歌词签名地址能用 HTTPS 打开
 
 ### 5.3 真机冒烟（签名生产包）
@@ -287,7 +289,7 @@ Apple 还要求：包含宗教内容的 App 提供国家宗教事务局颁发的
 
 工程与运维：
 
-- [ ] 登记 App ID `com.htzclass.htz` 与微信 Bundle
+- [ ] 登记 App ID `cn.org.htz.next.HTZNext` 与微信 Bundle
 - [ ] 生产 Apple 登录
 - [ ] 真机冒烟（歌词、Apple 登录、注销）
 - [ ] 强制升级保持关闭后再提审；后台「升级配置」里上架包开关不要打开

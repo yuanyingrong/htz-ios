@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>HTZEdition</key>
+	<string>store</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -18,9 +20,10 @@
 			<key>CFBundleTypeRole</key>
 			<string>Editor</string>
 			<key>CFBundleURLName</key>
-			<string>com.htzclass.link</string>
+			<string>cn.org.htz.next.link</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
+				<string>htznext</string>
 				<string>htzstore</string>
 			</array>
 		</dict>

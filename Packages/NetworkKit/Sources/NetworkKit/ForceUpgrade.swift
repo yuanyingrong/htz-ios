@@ -1,6 +1,6 @@
 import Foundation
 
-/// 启动时向日志后端询问是否必须升级。配置按 Bundle 分开，默认关闭。
+/// 启动时向日志后端询问是否必须升级。配置按内部包和上架包分开，默认关闭。
 public struct ForceUpgradeStatus: Equatable, Sendable {
     public var force: Bool
     public var enabled: Bool
@@ -86,7 +86,8 @@ public enum ForceUpgradeAPI {
     public static func check(
         bundleID: String = Bundle.main.bundleIdentifier ?? "",
         version: String = AppInfo.version,
-        build: String = AppInfo.build
+        build: String = AppInfo.build,
+        isStore: Bool = HTZEdition.isStore
     ) async throws -> ForceUpgradeStatus {
         var components = URLComponents(
             url: URL(string: "ios/upgrade", relativeTo: APIHost.personal)!.absoluteURL,
@@ -96,6 +97,7 @@ public enum ForceUpgradeAPI {
             URLQueryItem(name: "bundle_id", value: bundleID),
             URLQueryItem(name: "version", value: version),
             URLQueryItem(name: "build", value: build),
+            URLQueryItem(name: "channel", value: isStore ? "store" : "testflight"),
         ]
         guard let url = components.url else { throw NetworkError.unknown }
         var request = URLRequest(url: url)
@@ -108,6 +110,11 @@ public enum ForceUpgradeAPI {
         let code = object?["code"].map { "\($0)" } ?? ""
         guard code == "0" else { throw NetworkError.apiError("版本检查失败") }
         let payload = object?["data"] as? [String: Any] ?? [:]
+        // 旧后端只按 Bundle 区分，不能把另一个版本的升级规则套到当前版本。
+        let serverChannel = string(payload["channel"])
+        if !matchesEdition(channel: serverChannel, isStore: isStore) {
+            return ForceUpgradeStatus(force: false, channel: isStore ? "store" : "testflight")
+        }
         let enabled = bool(payload["enabled"])
         let minVersion = string(payload["min_version"])
         let minBuild = string(payload["min_build"])
@@ -132,14 +139,21 @@ public enum ForceUpgradeAPI {
         )
     }
 
+    static func matchesEdition(channel: String, isStore: Bool) -> Bool {
+        if channel == "store" { return isStore }
+        if channel == "testflight" { return !isStore }
+        return true
+    }
+
     /// 后台没填更新地址时，上架包按 Bundle 查 App Store；内部包打开 TestFlight。
     public static func resolveUpdateURL(
         preferred: URL?,
         bundleID: String = Bundle.main.bundleIdentifier ?? "",
-        channel: String
+        channel: String,
+        isStore: Bool = HTZEdition.isStore
     ) async -> URL? {
         if let preferred { return preferred }
-        if channel == "testflight" || bundleID == HTZEdition.internalBundleID {
+        if !isStore {
             return URL(string: "itms-beta://")
         }
         return await appStoreURL(bundleID: bundleID)

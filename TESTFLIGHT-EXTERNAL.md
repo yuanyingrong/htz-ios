@@ -1,7 +1,7 @@
 # TestFlight 外部测试清单
 
 目标：内部包 `cn.org.htz.next.HTZNext`（`2.1.03`）开外测。外测需过 **Beta App Review**。  
-App Store 上架走另一套包 `HTZStore` / `com.htzclass.htz`，清单见 [`docs/AppStore上架准备清单.md`](docs/AppStore上架准备清单.md)。
+App Store 上架走 `HTZStore`，与内部包共用 Bundle `cn.org.htz.next.HTZNext`，两个包的构建号需统一递增；清单见 [`docs/AppStore上架准备清单.md`](docs/AppStore上架准备清单.md)。
 
 ## 0. 版本（仓库现状）
 
@@ -39,6 +39,8 @@ App Store 上架走另一套包 `HTZStore` / `com.htzclass.htz`，清单见 [`do
 代码在 Gitee `htzchina/sutra` 分支 `feature/shanben`，提交 `39119b8`。  
 后端 / Apple 环境变量 / storage-server / 善本 H5 / `/main-admin` 反代若尚未按  
 `~/Desktop/htz-apple-deploy/DEPLOY_APPLE_LOGIN.md` 与 `DEPLOY_SHANBEN.md` 部署，也一并请运维确认。
+
+新版内部包和上架包的微信 Universal Link 都改为 `https://htzclass.com/next/`。需把 `docs/htzclass-universal-link/` 部署到 `htzclass.com`，并在微信开放平台把 Bundle ID 改为 `cn.org.htz.next.HTZNext`、Universal Links 改为 `https://htzclass.com/next/`。旧的 cert-server 文件保留给旧版客户端。
 
 ## 3. 开发者后台 & App Store Connect ← **当前可做**
 

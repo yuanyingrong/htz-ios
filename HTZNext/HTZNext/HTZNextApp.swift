@@ -75,6 +75,20 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
         // Alarms ring through the app while it is open; the system banner is not shown for them.
         UNUserNotificationCenter.current().delegate = self
 
+        #if HTZ_STORE
+        // 上架包覆盖安装内部包时，清掉内部包留下的日课提醒，保留用户数据。
+        let prefixes = ["htz.alarm.", "htz.timer.", "htz.quicknotes."]
+        let center = UNUserNotificationCenter.current()
+        center.getPendingNotificationRequests { requests in
+            let ids = requests.map(\.identifier).filter { id in prefixes.contains { id.hasPrefix($0) } }
+            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ids)
+        }
+        center.getDeliveredNotifications { notifications in
+            let ids = notifications.map(\.request.identifier).filter { id in prefixes.contains { id.hasPrefix($0) } }
+            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ids)
+        }
+        #endif
+
         #if !HTZ_STORE
         // 闹钟关联了专辑音频时，由 App 壳拉取该专辑曲目并交给播放器播放。
         AlarmRinger.shared.onPlayAudio = { audio in
@@ -120,7 +134,7 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
 
         // Register WeChat SDK
         #if !targetEnvironment(simulator)
-        WXApi.registerApp("wx411fef9024bd3b5b", universalLink: "https://app.neixinchan.com:9500/")
+        WXApi.registerApp("wx411fef9024bd3b5b", universalLink: "https://htzclass.com/next/")
         #endif
         
         // Inject real WeChatClient implementation into TCA dependencies

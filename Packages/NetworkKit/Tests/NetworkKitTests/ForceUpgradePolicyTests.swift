@@ -49,4 +49,28 @@ final class ForceUpgradePolicyTests: XCTestCase {
             minVersion: "", minBuild: "5"
         ))
     }
+
+    func testEditionComesFromBuildMarkerWithSharedBundle() {
+        let bundle = HTZEdition.internalBundleID
+        XCTAssertTrue(HTZEdition.detectStore(edition: "store", bundleID: bundle))
+        XCTAssertFalse(HTZEdition.detectStore(edition: "internal", bundleID: bundle))
+        XCTAssertTrue(HTZEdition.detectStore(edition: nil, bundleID: HTZEdition.storeBundleID))
+        XCTAssertFalse(HTZEdition.detectStore(edition: nil, bundleID: bundle))
+    }
+
+    func testUpgradeRulesOnlyApplyToMatchingEdition() async {
+        XCTAssertTrue(ForceUpgradeAPI.matchesEdition(channel: "store", isStore: true))
+        XCTAssertFalse(ForceUpgradeAPI.matchesEdition(channel: "testflight", isStore: true))
+        XCTAssertTrue(ForceUpgradeAPI.matchesEdition(channel: "testflight", isStore: false))
+        XCTAssertFalse(ForceUpgradeAPI.matchesEdition(channel: "store", isStore: false))
+        let preferred = URL(string: "https://apps.apple.com/cn/app/id1")!
+        let store = await ForceUpgradeAPI.resolveUpdateURL(
+            preferred: preferred, bundleID: HTZEdition.internalBundleID, channel: "store", isStore: true
+        )
+        XCTAssertEqual(store, preferred)
+        let internalURL = await ForceUpgradeAPI.resolveUpdateURL(
+            preferred: nil, bundleID: HTZEdition.internalBundleID, channel: "testflight", isStore: false
+        )
+        XCTAssertEqual(internalURL?.absoluteString, "itms-beta://")
+    }
 }

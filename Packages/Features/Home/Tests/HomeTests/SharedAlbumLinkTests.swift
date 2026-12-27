@@ -14,11 +14,10 @@ final class SharedAlbumLinkTests: XCTestCase {
         for store in [false, true] {
             let scheme = store ? "htzstore" : "htznext"
             let browser = try XCTUnwrap(URL(string: "\(scheme)://album?id=\(id)"))
-            XCTAssertEqual(SharedAlbumLink(url: url, isStore: store)?.id, id)
-            XCTAssertEqual(SharedAlbumLink(url: browser, isStore: store)?.id, id)
-            XCTAssertNil(SharedAlbumLink(url: browser, isStore: !store))
+            XCTAssertEqual(SharedAlbumLink(url: url)?.id, id)
+            XCTAssertEqual(SharedAlbumLink(url: browser)?.id, id)
             let withTracking = try XCTUnwrap(URL(string: "\(landing)?from=wx&id=album\(id)&channel=1"))
-            XCTAssertEqual(SharedAlbumLink(url: withTracking, isStore: store)?.id, id)
+            XCTAssertEqual(SharedAlbumLink(url: withTracking)?.id, id)
         }
     }
 
@@ -33,7 +32,7 @@ final class SharedAlbumLinkTests: XCTestCase {
             "htznext://quicknotes/practice", "htznext://album?id=1&id=2",
             "htznext://album/other?id=1", "htznext://album?id=" + String(repeating: "x", count: 129)
         ] {
-            XCTAssertNil(SharedAlbumLink(url: try XCTUnwrap(URL(string: raw)), isStore: false), raw)
+            XCTAssertNil(SharedAlbumLink(url: try XCTUnwrap(URL(string: raw))), raw)
         }
     }
 
