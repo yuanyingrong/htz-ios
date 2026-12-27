@@ -1,5 +1,6 @@
 import ComposableArchitecture
 import DesignSystem
+import AcademyNetwork
 import NetworkKit
 import SwiftUI
 
@@ -25,7 +26,7 @@ struct CheckInPage: View {
             if let profile {
                 HTZWebPage(
                     title: "每日打卡",
-                    url: WebPage.tenYears,
+                    url: AcademyWebPage.tenYears,
                     localStorage: Self.storage(unionid: AuthManager.shared.unionid ?? "", profile: profile),
                     resetsSiteData: resetsSiteData,
                     includesPageChrome: false,

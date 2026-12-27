@@ -51,15 +51,15 @@ public struct DebugHostBanner: View {
     }
 
     private var summaryTitle: String {
-        let hosts = [APIHost.main, APIHost.checkIn, WebPage.tenYears]
+        let hosts = [APIHost.main, APIHost.personal, APIHost.search]
         if hosts.allSatisfy(APIHost.isLikelyLocal) {
-            return "Debug · 主服务/打卡/H5 均为本地"
+            return "Debug · 主服务均为本地"
         }
         if hosts.allSatisfy(APIHost.isGuangzhouTest) {
-            return "Debug · 主服务/打卡/H5 均为广州测试机"
+            return "Debug · 主服务均为广州测试机"
         }
         if hosts.allSatisfy({ !APIHost.isLikelyLocal($0) && !APIHost.isGuangzhouTest($0) }) {
-            return "Debug · 主服务/打卡/H5 均为生产"
+            return "Debug · 主服务均为生产"
         }
         return "Debug · 混合（点开看地址）"
     }
@@ -69,17 +69,20 @@ public extension APIHost {
     struct DebugEndpointRow: Equatable {
         public let label: String
         public let value: String
+        public init(label: String, value: String) {
+            self.label = label
+            self.value = value
+        }
     }
+
+    nonisolated(unsafe) public static var extraDebugEndpointRows: [DebugEndpointRow] = []
 
     static var debugEndpointRows: [DebugEndpointRow] {
         [
             DebugEndpointRow(label: "主服务", value: main.absoluteString),
-            DebugEndpointRow(label: "打卡", value: checkIn.absoluteString),
             DebugEndpointRow(label: "资料", value: personal.absoluteString),
             DebugEndpointRow(label: "搜索", value: search.absoluteString),
-            DebugEndpointRow(label: "打卡H5", value: WebPage.tenYears.absoluteString),
-            DebugEndpointRow(label: "善本H5", value: WebPage.shanben.absoluteString),
-        ]
+        ] + APIHost.extraDebugEndpointRows
     }
 
     static func isLikelyLocal(_ url: URL) -> Bool {

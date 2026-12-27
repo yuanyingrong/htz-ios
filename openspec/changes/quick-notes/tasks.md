@@ -31,7 +31,7 @@
 - [x] 4.7 One course picture for all three stages; only step 4 is redrawn per stage (继续说话动作 / 做成人成己的事 / 做事情要大小先后). The source picture wrote 成人成已; redrawn as 成人成己.
 
 - [x] 4.8 Daily goal per stage (宽两秒 20, 成人成己 30, 大小先后 40): progress ring on the page, 今日 N / goal on the 日课 card, goal in the stage picker and practice page; calm wording (no "还差").
-- [x] 4.9 Conditional 宽两秒 zeroing reminders (`WaitReminderPlanner` / `WaitReminderNotifier`): default on; fixed 12:00 / 17:30 / 20:30; plan up to 4 days of one-shots; skip a day once the stage goal is met; copy checked by `WaitReminderTests` (no 还差 / countdown / today's tap count).
+- [x] 4.9 Conditional 宽两秒 zeroing reminders (`WaitReminderPlanner` / `WaitReminderNotifier`): default on; default 12:00 / 17:30 / 20:30, times adjustable in order and bedtime before 21:00; plan up to 4 days of one-shots; skip a day once the stage goal is met; copy checked by `WaitReminderTests` (no 还差 / countdown / today's tap count).
 - [ ] 4.10 Real-device check: permission prompt on first open, schedule / clear after reaching the goal (including widget / Control Center `WaitReminderCenter.clearToday()`).
 
 ## 4b. 宽两秒 widgets
@@ -91,6 +91,13 @@
 - [x] 4g.2 宽两秒, 养气功课 and 善本 changes send `saveReportInfo` (`CheckInSync`, `CheckInSyncCenter`). The app batches for 1 second; the widget and Control Center button send right after recording. A day that fails to send stays in the App Group and is retried on the next return to the foreground.
 - [x] 4g.3 Each send saves the whole day, so it reads today's existing report first and changes only the fields it can compute. It stops, and does not guess, if today's report or the student's own template cannot be read.
 - [ ] 4g.4 Check on a real device against 十年持志 (8081): one report per day, existing template fields kept, 精气神长养 at 1 once 50 points are reached and 0 when a past day ends without them.
+
+## 4h. 累乘等级 (每日打卡)
+
+- [x] 4h.1 Levels from a year's 长养 / 精进 multiplier: 1–4 at ×2 / ×10 / ×100 / ×1000; 5 = three years in a row at ×1000, 6 = ten in a row. Highest level ever reached, computed from all records, never goes down; no level below ×2 and no "0 级" (`CheckInLevel`, same cases as H5 `levelFor`).
+- [x] 4h.2 Shown only on the student's own 每日打卡 card (a row at the bottom plus an explanation sheet), not in the circle, teams, rankings or widgets. Copy only says what has been reached.
+- [x] 4h.3 Read-only distribution script for the real data: `htz-api-server/scripts/level-distribution.js`.
+- [x] 4h.4 Thresholds fixed at ×2 / ×10 / ×100 / ×1000 by decision (not re-tuned from data). `level-distribution.js` stays available if the numbers ever need a look.
 
 ## 5. Later (need backend / decisions)
 

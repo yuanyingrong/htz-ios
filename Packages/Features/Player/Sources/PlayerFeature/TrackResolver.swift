@@ -3,6 +3,7 @@ import ComposableArchitecture
 import NetworkKit
 
 public struct TrackResolver: Sendable {
+    public var setPlaybackActive: @Sendable (Bool) -> Void
     public var resolve: @Sendable (_ sutraId: String, _ itemId: String) async throws -> ResolvedAudio
     public var localFile: @Sendable (_ itemId: String) -> URL?
     public var reportHistory: @Sendable (_ itemId: String, _ position: Int) async -> Void
@@ -13,6 +14,7 @@ public struct TrackResolver: Sendable {
     public var removeCorruptedLocalFile: @Sendable (_ itemId: String) -> Void
 
     public init(
+        setPlaybackActive: @escaping @Sendable (Bool) -> Void = { _ in },
         resolve: @escaping @Sendable (String, String) async throws -> ResolvedAudio,
         localFile: @escaping @Sendable (String) -> URL?,
         reportHistory: @escaping @Sendable (String, Int) async -> Void,
@@ -22,6 +24,7 @@ public struct TrackResolver: Sendable {
         saveLyric: @escaping @Sendable (String, LyricKind, Data) -> Void = { _, _, _ in },
         removeCorruptedLocalFile: @escaping @Sendable (String) -> Void = { _ in }
     ) {
+        self.setPlaybackActive = setPlaybackActive
         self.rememberTrack = rememberTrack
         self.localLyric = localLyric
         self.saveLyric = saveLyric
@@ -40,6 +43,7 @@ public enum TrackResolveError: Error, Equatable {
 
 extension TrackResolver: DependencyKey {
     public static let liveValue = TrackResolver(
+        setPlaybackActive: { AuthManager.shared.setPlaybackActive($0) },
         resolve: { sutraId, itemId in
             let urls = try await LibraryAPI.fileURL(sutraId: sutraId, itemId: itemId)
             guard let audio = urls.audioURL else {
@@ -48,7 +52,8 @@ extension TrackResolver: DependencyKey {
             return ResolvedAudio(
                 audioURL: audio,
                 originalLyricURL: urls.originalLyricURL,
-                explanationLyricURL: urls.explanationLyricURL
+                explanationLyricURL: urls.explanationLyricURL,
+                expiresAt: urls.expiresAt
             )
         },
         localFile: { DownloadCenter.shared.localFile(for: $0) },

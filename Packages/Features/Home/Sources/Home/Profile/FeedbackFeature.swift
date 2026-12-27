@@ -199,7 +199,7 @@ struct FeedbackView: View {
     @State private var videoPicks: [PhotosPickerItem] = []
 
     private let accent = HTZColor.orange
-    private let selectedFill = Color(hex: 0xFFF3E0)
+    private let selectedFill = Color(hex: 0xF7EEE0)
     private let fieldStroke = Color(hex: 0xDDDDDD)
 
     var body: some View {

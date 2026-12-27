@@ -42,20 +42,44 @@ final class WaitReminderTests: XCTestCase {
 
     // MARK: plan
 
-    private func plan(_ entries: [WaitEntry], now: Date, stage: WaitStage = .wide) -> [WaitReminderItem] {
-        WaitReminderPlanner.plan(entries: entries, stage: stage, now: now)
+    private func plan(
+        _ entries: [WaitEntry],
+        now: Date,
+        stage: WaitStage = .wide,
+        times: WaitReminderTimes = .standard
+    ) -> [WaitReminderItem] {
+        WaitReminderPlanner.plan(entries: entries, stage: stage, now: now, times: times)
     }
 
     private func times(_ items: [WaitReminderItem], day: Int) -> [String] {
         items.filter { NoteCalendar.isSameDay($0.date, at(day, 12)) }.map { NoteCalendar.timeText($0.date) }
     }
 
-    func testTimesAreFixedAtNoonEveningAndBedtime() {
+    func testDefaultTimesAreNoonEveningAndBedtime() {
         XCTAssertEqual(WaitReminderPlanner.dailyMinutes, 12 * 60)
         XCTAssertEqual(WaitReminderPlanner.eveningMinutes, 17 * 60 + 30)
         XCTAssertEqual(WaitReminderPlanner.bedtimeMinutes, 20 * 60 + 30)
+        XCTAssertEqual(WaitReminderTimes.standard.daily, 12 * 60)
+        XCTAssertEqual(WaitReminderTimes.standard.evening, 17 * 60 + 30)
+        XCTAssertEqual(WaitReminderTimes.standard.bedtime, 20 * 60 + 30)
         // 21 点早睡之前。
         XCTAssertLessThan(WaitReminderPlanner.bedtimeMinutes, 21 * 60)
+        XCTAssertLessThanOrEqual(WaitReminderTimes.latestBedtime, 20 * 60 + 59)
+    }
+
+    func testCustomTimesAreUsedWhenTheyStayOrderedAndBeforeBed() {
+        let custom = WaitReminderTimes(daily: 9 * 60, evening: 15 * 60, bedtime: 19 * 60)
+        let items = plan(chain, now: at(13, 8), times: custom)
+        XCTAssertEqual(times(items, day: 13), ["09:00", "15:00", "19:00"])
+        XCTAssertEqual(items.filter { NoteCalendar.isSameDay($0.date, at(13, 9)) }.map(\.kind), [.daily, .evening, .bedtime])
+    }
+
+    func testInvalidTimesFallBackToTheDefaults() {
+        XCTAssertEqual(WaitReminderTimes(daily: 18 * 60, evening: 12 * 60, bedtime: 20 * 60).normalized(), .standard)
+        XCTAssertEqual(WaitReminderTimes(daily: 12 * 60, evening: 17 * 60 + 30, bedtime: 21 * 60).normalized(), .standard)
+        XCTAssertEqual(WaitReminderTimes.standard.settingDaily(16 * 60).daily, 16 * 60)
+        XCTAssertEqual(WaitReminderTimes.standard.settingBedtime(21 * 60 + 30).bedtime, WaitReminderTimes.latestBedtime)
+        XCTAssertEqual(WaitReminderTimes.standard.settingEvening(11 * 60).evening, 12 * 60 + 1)
     }
 
     func testCarriedAndNotDoneGetsThreeRemindersTodayWithTheCarriedTotal() {

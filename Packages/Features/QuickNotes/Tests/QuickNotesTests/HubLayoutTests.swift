@@ -6,7 +6,7 @@ import XCTest
 final class HubLayoutTests: XCTestCase {
     func testDefaultShowsEverythingInTheUsualOrder() {
         let layout = HubLayout.default
-        XCTAssertEqual(layout.order, [.practice, .deed, .wait, .observation, .alarms, .checkIn])
+        XCTAssertEqual(layout.order, [.checkIn, .wait, .practice, .deed, .observation, .alarms])
         XCTAssertTrue(layout.hidden.isEmpty)
         XCTAssertEqual(layout.visible(showsNotes: true, showsCheckIn: true), HubItem.allCases)
     }
@@ -15,7 +15,7 @@ final class HubLayoutTests: XCTestCase {
         var layout = HubLayout.default
         layout.setShown(.deed, false)
         layout.setShown(.alarms, false)
-        XCTAssertEqual(layout.visible(showsNotes: true, showsCheckIn: true), [.practice, .wait, .observation, .checkIn])
+        XCTAssertEqual(layout.visible(showsNotes: true, showsCheckIn: true), [.checkIn, .wait, .practice, .observation])
         XCTAssertFalse(layout.isShown(.deed))
         layout.setShown(.deed, true)
         XCTAssertTrue(layout.isShown(.deed))
@@ -25,18 +25,18 @@ final class HubLayoutTests: XCTestCase {
     func testTheSettingsSwitchesStillDecideWhichPartsExist() {
         let layout = HubLayout.default
         XCTAssertEqual(layout.visible(showsNotes: false, showsCheckIn: true), [.checkIn])
-        XCTAssertEqual(layout.visible(showsNotes: true, showsCheckIn: false), [.practice, .deed, .wait, .observation, .alarms])
+        XCTAssertEqual(layout.visible(showsNotes: true, showsCheckIn: false), [.wait, .practice, .deed, .observation, .alarms])
         XCTAssertTrue(layout.visible(showsNotes: false, showsCheckIn: false).isEmpty)
     }
 
     func testDraggingReordersTheCards() {
         var layout = HubLayout.default
-        // Move 宽两秒 (index 2) to the very top.
+        // Move 养气功课 (index 2) to the very top.
         layout.move(within: HubItem.allCases, from: IndexSet(integer: 2), to: 0)
-        XCTAssertEqual(layout.order, [.wait, .practice, .deed, .observation, .alarms, .checkIn])
-        // Move 养气功课 (index 1) to the end (onMove's destination is past the last row).
+        XCTAssertEqual(layout.order, [.practice, .checkIn, .wait, .deed, .observation, .alarms])
+        // Move 每日打卡 (index 1) to the end (onMove's destination is past the last row).
         layout.move(within: HubItem.allCases, from: IndexSet(integer: 1), to: 6)
-        XCTAssertEqual(layout.order, [.wait, .deed, .observation, .alarms, .checkIn, .practice])
+        XCTAssertEqual(layout.order, [.practice, .wait, .deed, .observation, .alarms, .checkIn])
     }
 
     func testReorderingOnlyTouchesTheCardsTheEditorListed() {
@@ -52,13 +52,13 @@ final class HubLayoutTests: XCTestCase {
 
     func testANewCardGoesAtTheEndAndDuplicatesAreDropped() {
         let old = HubLayout(order: [.deed, .deed, .practice], hidden: [])
-        XCTAssertEqual(old.order, [.deed, .practice, .wait, .observation, .alarms, .checkIn])
+        XCTAssertEqual(old.order, [.deed, .practice, .checkIn, .wait, .observation, .alarms])
     }
 
     func testOldOrUnknownSavedLayoutsStillLoad() throws {
         let json = #"{"order":["wait","somethingNew","practice"],"hidden":["deed","gone"]}"#
         let layout = try JSONDecoder().decode(HubLayout.self, from: Data(json.utf8))
-        XCTAssertEqual(layout.order, [.wait, .practice, .deed, .observation, .alarms, .checkIn])
+        XCTAssertEqual(layout.order, [.wait, .practice, .checkIn, .deed, .observation, .alarms])
         XCTAssertEqual(layout.hidden, [.deed])
         let empty = try JSONDecoder().decode(HubLayout.self, from: Data("{}".utf8))
         XCTAssertEqual(empty, .default)
@@ -84,7 +84,7 @@ final class HubLayoutTests: XCTestCase {
         store.exhaustivity = .off
         await store.send(.toggled(.deed, false))
         XCTAssertEqual(client.load().hidden, [.deed])
-        await store.send(.moved(IndexSet(integer: 3), 0))
+        await store.send(.moved(IndexSet(integer: 4), 0))
         XCTAssertEqual(client.load().order.first, .observation)
         await store.send(.resetTapped)
         XCTAssertEqual(client.load(), .default)

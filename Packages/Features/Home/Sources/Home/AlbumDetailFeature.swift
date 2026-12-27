@@ -27,11 +27,20 @@ public struct AlbumDetailFeature {
             if album.isPaid {
                 purchase = AlbumPurchase(isPaid: true, isPurchased: album.isPurchased, paidUrl: album.paidUrl)
             }
-            // Paint chapters on the first frame when we already have a cache hit (no spinner flash).
+            // Paint chapters and resume bar on the first frame when we already have a cache hit (no flash/jump).
             if let cached = LibraryAPI.cachedItems(sutraId: album.id), !cached.isEmpty {
                 let sorted = AlbumDetailFeature.sortedAscending(cached)
-                items = AlbumDetailFeature.accessibleItems(sorted, needsPurchase: purchase?.isPaid == true && purchase?.isPurchased != true)
+                let accessible = AlbumDetailFeature.accessibleItems(sorted, needsPurchase: purchase?.isPaid == true && purchase?.isPurchased != true)
+                items = accessible
                 isLoading = false
+                let ids = Set(accessible.map(\.id))
+                let histories = LibraryAPI.cachedHistories().filter { ids.contains($0.itemId) }
+                var initialProgress: [String: Int] = [:]
+                for history in histories where initialProgress[history.itemId] == nil {
+                    initialProgress[history.itemId] = history.lastPositionSeconds
+                }
+                progress = initialProgress
+                resume = histories.first
             }
         }
 

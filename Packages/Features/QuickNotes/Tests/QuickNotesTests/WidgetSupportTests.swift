@@ -50,6 +50,30 @@ final class WidgetSupportTests: XCTestCase {
         }
     }
 
+    func testHomeShortcutOpensTheMatchingDailyPage() async {
+        var state = QuickNotesFeature.State()
+        state.showsNotes = true
+        state.showsCheckIn = true
+        let store = TestStore(initialState: state) {
+            QuickNotesFeature()
+        } withDependencies: {
+            $0.date.now = noon
+        }
+        store.exhaustivity = .off
+
+        await store.send(.openShortcut(.checkIn))
+        guard case .checkIn = store.state.path.first else { return XCTFail("应该是每日打卡页") }
+
+        await store.send(.openShortcut(.deed))
+        await store.skipReceivedActions()
+        XCTAssertEqual(store.state.path.count, 1)
+        guard case .shanbenWeb = store.state.path.first else { return XCTFail("应该是善本页") }
+
+        await store.send(.openShortcut(.wait))
+        await store.skipReceivedActions()
+        guard case .wait = store.state.path.first else { return XCTFail("应该是宽两秒页") }
+    }
+
     /// 学员正在日课里翻着别的页面时点了小组件：回到日课根再进去，返回键不会落在奇怪的地方。
     func testTheLinkStartsFromTheHubRootWhateverWasOpen() async {
         let store = hub()

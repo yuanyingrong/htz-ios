@@ -4,11 +4,13 @@ public struct MediaFileURLs: Equatable, Sendable {
     public var audioURL: URL?
     public var originalLyricURL: URL?
     public var explanationLyricURL: URL?
+    public var expiresAt: Date?
 
-    public init(audioURL: URL?, originalLyricURL: URL? = nil, explanationLyricURL: URL? = nil) {
+    public init(audioURL: URL?, originalLyricURL: URL? = nil, explanationLyricURL: URL? = nil, expiresAt: Date? = nil) {
         self.audioURL = audioURL
         self.originalLyricURL = originalLyricURL
         self.explanationLyricURL = explanationLyricURL
+        self.expiresAt = expiresAt
     }
 }
 
@@ -219,51 +221,6 @@ public struct StudyRecord: Equatable, Sendable {
     }
 }
 
-/// 首页「我的团队」一行：十年持志 `getMyGroupsDailyStatus` 的当日完成概况。
-public struct GroupDailyStatus: Equatable, Identifiable, Sendable {
-    public var id: String { groupId }
-    public var groupId: String
-    public var groupName: String
-    public var isOwner: Bool
-    public var total: Int
-    public var checkedIn: Int
-
-    public init(
-        groupId: String,
-        groupName: String,
-        isOwner: Bool = false,
-        total: Int = 0,
-        checkedIn: Int = 0
-    ) {
-        self.groupId = groupId
-        self.groupName = groupName
-        self.isOwner = isOwner
-        self.total = total
-        self.checkedIn = checkedIn
-    }
-
-    public var displayName: String {
-        groupName.isEmpty ? groupId : groupName
-    }
-}
-
-/// 首页「最新善本圈 / 最新打卡圈」单条预览。
-public struct CirclePreview: Equatable, Identifiable, Sendable {
-    public var id: String
-    public var name: String
-    public var timeLabel: String
-    public var content: String
-    public var date: String
-
-    public init(id: String, name: String, timeLabel: String, content: String, date: String = "") {
-        self.id = id
-        self.name = name
-        self.timeLabel = timeLabel
-        self.content = content
-        self.date = date
-    }
-}
-
 public enum MediaTime {
     /// Server positions and durations arrive in either milliseconds or seconds; values ≥ 100 000 are milliseconds.
     public static func seconds(_ value: Int) -> Int {
@@ -290,7 +247,20 @@ public enum MediaTime {
 
     public static func ossURL(_ path: String?) -> URL? {
         guard let path, !path.isEmpty else { return nil }
-        if path.hasPrefix("http://") || path.hasPrefix("https://") { return URL(string: path) }
+        if path.hasPrefix("http://") || path.hasPrefix("https://") {
+            return URL(string: httpsMediaURL(path))
+        }
         return URL(string: APIHost.sutraOSS + path)
+    }
+
+    /// 线上 OSS 签名地址目前是 `http`。上架包按系统默认只允许 HTTPS，明文地址会被拦住。
+    /// 同一签名换成 `https` 仍可下载，所以阿里云 OSS 主机一律升到 HTTPS。
+    public static func httpsMediaURL(_ raw: String) -> String {
+        guard raw.hasPrefix("http://"),
+              let host = URL(string: raw)?.host?.lowercased(),
+              host.hasSuffix(".aliyuncs.com") else {
+            return raw
+        }
+        return "https://" + raw.dropFirst("http://".count)
     }
 }

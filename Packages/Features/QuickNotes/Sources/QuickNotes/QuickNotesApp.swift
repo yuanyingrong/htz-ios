@@ -1,4 +1,5 @@
 @_exported import QuickNotesCore
+import AcademyNetwork
 import NetworkKit
 
 public enum QuickNotesApp {
@@ -8,7 +9,7 @@ public enum QuickNotesApp {
         QuickNotesShared.setAccount(AuthManager.shared.unionid)
         installDeedCounts()
         // 小组件扩展自己往十年持志发，要连和 App 同一个后端。
-        QuickNotesShared.setCheckInBaseURL(APIHost.checkIn)
+        QuickNotesShared.setCheckInBaseURL(AcademyHost.checkIn)
         // The widgets may be showing an older count (a record deleted in the app, a new day, a new
         // stage), so refresh them whenever the app comes forward.
         QuickNotesShared.reloadWidgets()
@@ -17,7 +18,7 @@ public enum QuickNotesApp {
         if let unionid = AuthManager.shared.unionid, !unionid.isEmpty {
             Task {
                 let nickname = (try? await LibraryAPI.profile())?.nickname ?? ""
-                await LibraryAPI.ensureCheckInProfile(unionid: unionid, nickname: nickname)
+                await AcademyLibraryAPI.ensureCheckInProfile(unionid: unionid, nickname: nickname)
             }
         }
         // 十年持志：之前没发成功的（包括小组件点一下宽两秒时没网的）补上。

@@ -94,9 +94,9 @@ public struct AlarmEditFeature {
 
             case let .toneSelected(tone):
                 state.alarm.tone = tone
-                guard let tone else { return .none }
-                return .run { [volume = state.alarm.volume] _ in
-                    await AlarmRinger.shared.preview(tone: tone, volume: volume)
+                guard let tone else { return .run { _ in await AlarmRinger.shared.stopPreview() } }
+                return .run { [volume = state.alarm.volume, count = state.alarm.ringCount] _ in
+                    await AlarmRinger.shared.preview(tone: tone, volume: volume, count: count)
                 }
 
             case let .audioSelected(audio):
@@ -105,8 +105,8 @@ public struct AlarmEditFeature {
 
             case .previewTapped:
                 guard let tone = state.alarm.tone else { return .none }
-                return .run { [volume = state.alarm.volume] _ in
-                    await AlarmRinger.shared.preview(tone: tone, volume: volume)
+                return .run { [volume = state.alarm.volume, count = state.alarm.ringCount] _ in
+                    await AlarmRinger.shared.preview(tone: tone, volume: volume, count: count)
                 }
 
             case let .intervalSelected(minutes):
@@ -185,7 +185,7 @@ public struct AlarmEditFeature {
 
 // MARK: - Editor view
 
-private extension View {
+extension View {
     /// White rounded block the editor groups its rows in.
     func alarmCard() -> some View {
         self
@@ -195,10 +195,6 @@ private extension View {
             .background(HTZColor.card)
             .clipShape(RoundedRectangle(cornerRadius: HTZRadius.md, style: .continuous))
     }
-}
-
-private func intervalTitle(_ minutes: Int) -> String {
-    minutes >= 60 ? "\(minutes / 60) 小时" : "\(minutes) 分钟"
 }
 
 /// 主页面只放最常改的：响法、时间、星期，再加名称和「声音」两行；
@@ -222,13 +218,7 @@ public struct AlarmEditView: View {
                         detailRows.alarmCard()
                         summary
                         if !store.isNew {
-                            Button("删除这个闹铃") { store.send(.deleteTapped) }
-                                .htzFont(15)
-                                .foregroundColor(HTZColor.danger)
-                                .frame(maxWidth: .infinity, minHeight: 48)
-                                .background(HTZColor.card)
-                                .clipShape(RoundedRectangle(cornerRadius: HTZRadius.md, style: .continuous))
-                                .buttonStyle(.plain)
+                            AlarmCardButton(title: "删除这个闹铃") { store.send(.deleteTapped) }
                         }
                     }
                     .padding(.horizontal, 16)
@@ -256,28 +246,15 @@ public struct AlarmEditView: View {
                 ) { store.send(.deleteConfirmed) }
             }
             .navigationViewStyle(.stack)
-            .onDisappear { AlarmRinger.shared.stop() }
+            .onDisappear { AlarmRinger.shared.stopPreview() }
         }
     }
 
     // MARK: 响法
 
     private var modePicker: some View {
-        HStack(spacing: 8) {
-            ForEach(AlarmMode.allCases, id: \.self) { mode in
-                let selected = store.alarm.mode == mode
-                Button { store.send(.modeSelected(mode)) } label: {
-                    Text(mode.pickerTitle)
-                        .htzFont(15, weight: selected ? .semibold : .regular)
-                        .foregroundColor(selected ? .white : HTZColor.title)
-                        .frame(maxWidth: .infinity, minHeight: 38)
-                        .background(
-                            RoundedRectangle(cornerRadius: HTZRadius.sm, style: .continuous)
-                                .fill(selected ? HTZColor.statsAccent : HTZColor.page)
-                        )
-                }
-                .buttonStyle(.plain)
-            }
+        AlarmSegment(options: AlarmMode.allCases, selected: store.alarm.mode, title: \.pickerTitle) {
+            store.send(.modeSelected($0))
         }
     }
 
@@ -332,33 +309,9 @@ public struct AlarmEditView: View {
     }
 
     private var intervalRow: some View {
-        Menu {
-            ForEach(AlarmLimits.intervals, id: \.self) { minutes in
-                Button {
-                    store.send(.intervalSelected(minutes))
-                } label: {
-                    if store.alarm.intervalMinutes == minutes {
-                        Label("每 \(intervalTitle(minutes))", systemImage: "checkmark")
-                    } else {
-                        Text("每 \(intervalTitle(minutes))")
-                    }
-                }
-            }
-        } label: {
-            HStack {
-                Text("间隔")
-                    .htzFont(15, weight: .medium)
-                    .foregroundColor(HTZColor.title)
-                Spacer()
-                Text(store.alarm.intervalText)
-                    .htzFont(15)
-                    .foregroundColor(HTZColor.secondary)
-                Image(systemName: "chevron.up.chevron.down")
-                    .htzFont(12, weight: .semibold)
-                    .foregroundColor(HTZColor.hint)
-            }
-            .frame(minHeight: 36)
-            .contentShape(Rectangle())
+        MinuteMenu(title: "间隔", minutes: store.alarm.intervalMinutes,
+                   presets: AlarmLimits.intervals, allowsOff: false) { minutes in
+            store.send(.intervalSelected(minutes))
         }
     }
 
@@ -464,7 +417,7 @@ public struct AlarmEditView: View {
     }
 
     private var soundSummary: String {
-        var parts = [store.alarm.toneText]
+        var parts = [store.alarm.toneText + (store.alarm.tone == nil ? "" : " \(store.alarm.ringCount) 声")]
         if let title = store.alarm.audio?.itemTitle, !title.isEmpty { parts.append(title) }
         return parts.joined(separator: " · ")
     }
@@ -475,11 +428,12 @@ public struct AlarmEditView: View {
     private var summary: some View {
         let alarm = store.alarm
         let text: String
+        let action = alarm.tone == nil ? "提醒" : "响 \(alarm.ringCount) 声"
         if alarm.mode == .once {
-            text = "\(alarm.weekdaysText) \(alarm.windowsText)\(alarm.windows.count > 1 ? " 各" : " ")响一次。"
+            text = "\(alarm.weekdaysText) \(alarm.windowsText)\(alarm.windows.count > 1 ? " 各" : " ")\(action)。"
         } else {
             let times = AlarmScheduler.timesPerDay(alarm)
-            text = "\(alarm.weekdaysText) \(alarm.windowsText)，\(alarm.intervalText)响一次（一天 \(times) 次）。"
+            text = "\(alarm.weekdaysText) \(alarm.windowsText)，\(alarm.intervalText)\(action)（一天 \(times) 次）。"
         }
         return Text(text)
             .htzFont(13)
@@ -525,55 +479,19 @@ struct AlarmSoundView: View {
                     onClear: { store.send(.audioSelected(nil)) }
                 )
             }
-            .onDisappear { AlarmRinger.shared.stop() }
+            .onDisappear { AlarmRinger.shared.stopPreview() }
         }
-    }
-
-    private func toneRow(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack {
-                Text(title)
-                    .htzFont(15)
-                    .foregroundColor(HTZColor.title)
-                Spacer()
-                if selected {
-                    Image(systemName: "checkmark").foregroundColor(HTZColor.statsAccent)
-                }
-            }
-            .frame(minHeight: 42)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
     }
 
     private var toneList: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            FieldTitle("铃声", range: store.alarm.tone == nil ? nil : "每次约 2 秒")
-                .padding(.bottom, 4)
-            toneRow("不响铃", selected: store.alarm.tone == nil) { store.send(.toneSelected(nil)) }
-            ForEach(AlarmTone.allCases, id: \.self) { tone in
-                HTZDivider()
-                toneRow(tone.title, selected: store.alarm.tone == tone) { store.send(.toneSelected(tone)) }
-            }
-        }
+        AlarmToneList(selected: store.alarm.tone, allowsSilence: true) { store.send(.toneSelected($0)) }
     }
 
     private var volume: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                FieldTitle("音量")
-                Spacer()
-                Button("试听") { store.send(.previewTapped) }
-                    .htzFont(14)
-                    .foregroundColor(HTZColor.statsAccent)
-                    .buttonStyle(.plain)
-            }
-            HStack(spacing: 10) {
-                Image(systemName: "speaker.fill").htzFont(12).foregroundColor(HTZColor.hint)
-                Slider(value: $store.alarm.volume, in: AlarmLimits.volumeRange)
-                    .tint(HTZColor.statsAccent)
-                Image(systemName: "speaker.wave.3.fill").htzFont(12).foregroundColor(HTZColor.hint)
-            }
+            RingCountPicker(count: $store.alarm.ringCount)
+            HTZDivider()
+            AlarmVolumeControl(volume: $store.alarm.volume) { store.send(.previewTapped) }
         }
     }
 
@@ -657,8 +575,12 @@ public struct AlarmListFeature {
         public var isNotificationDenied = false
         @Presents public var editor: AlarmEditFeature.State?
         public var toast: String?
+        /// 页面顶部停在「计时器」那一栏。
+        public var showsTimer: Bool
 
-        public init() {}
+        public init(showsTimer: Bool = false) {
+            self.showsTimer = showsTimer
+        }
 
         var canAdd: Bool { alarms.count < AlarmLimits.maxAlarms }
     }
@@ -675,6 +597,7 @@ public struct AlarmListFeature {
         case enableResult(UUID, Bool)
         case delete(UUID)
         case openSettingsTapped
+        case timerRequested
         case editor(PresentationAction<AlarmEditFeature.Action>)
     }
 
@@ -689,6 +612,10 @@ public struct AlarmListFeature {
         Reduce { state, action in
             switch action {
             case .binding:
+                return .none
+
+            case .timerRequested:
+                state.showsTimer = true
                 return .none
 
             case .onAppear:
@@ -808,17 +735,27 @@ public struct AlarmListView: View {
 
     public var body: some View {
         WithPerceptionTracking {
-            Group {
-                if store.alarms.isEmpty { emptyPage } else { list }
+            VStack(spacing: 0) {
+                AlarmSegment(options: [false, true], selected: store.showsTimer,
+                             title: { $0 ? "计时器" : "闹钟" }) { store.send(.binding(.set(\.showsTimer, $0))) }
+                    .alarmCard()
+                    .padding(.horizontal, 16)
+                    .padding(.top, 10)
+                if store.showsTimer {
+                    PracticeTimerView()
+                } else if store.alarms.isEmpty { emptyPage } else { list }
             }
-            .htzPage("闹钟") {
-                Button { store.send(.addTapped) } label: {
-                    Image(systemName: "plus")
-                        .htzFont(18, weight: .medium)
-                        .frame(width: 32, height: 44)
-                        .contentShape(Rectangle())
+            .onChange(of: store.showsTimer) { if !$0 { store.send(.onAppear) } }
+            .htzPage(store.showsTimer ? "计时器" : "闹钟") {
+                if !store.showsTimer {
+                    Button { store.send(.addTapped) } label: {
+                        Image(systemName: "plus")
+                            .htzFont(18, weight: .medium)
+                            .frame(width: 32, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("新建闹铃")
                 }
-                .accessibilityLabel("新建闹铃")
             }
             .htzToast($store.toast)
             .onAppear { store.send(.onAppear) }
@@ -952,19 +889,7 @@ public struct AlarmListView: View {
     }
 
     private var deniedNotice: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("通知没有开启，闹铃到点不会在后台响。")
-                .htzFont(14)
-                .foregroundColor(HTZColor.title)
-            Button("去系统设置打开") { store.send(.openSettingsTapped) }
-                .htzFont(14)
-                .foregroundColor(HTZColor.statsAccent)
-                .buttonStyle(.plain)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-        .background(HTZColor.warm.opacity(0.5))
-        .clipShape(RoundedRectangle(cornerRadius: HTZRadius.md, style: .continuous))
+        AlarmNotice(text: "通知没有开启，闹铃到点不会在后台响。") { store.send(.openSettingsTapped) }
     }
 
     private var footnote: some View {

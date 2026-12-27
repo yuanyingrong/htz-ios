@@ -10,7 +10,7 @@ The application shall be structured as a modular system using Swift Package Mana
 - **Packages/QuickNotesCore**: Dependency-free records and 宽两秒 counting, shared by the app and the widget extension.
 - **Packages/DesignSystem**: Shared UI components and tokens.
 - **Packages/NetworkKit**: Unified networking layer (Moya + Codable).
-- There is no `Packages/CoreData` or `Packages/CoreAudio`. Core Data remains in the legacy `htz/` app.
+- There is no `Packages/CoreData` or `Packages/CoreAudio`. HTZNext has no Core Data stack.
 
 ### 2. State Management (TCA)
 - Every feature must implement `Reducer`, `State`, and `Action`.

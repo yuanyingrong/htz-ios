@@ -9,7 +9,7 @@ import QuickNotesCore
 ///
 /// While the app is open the system hides the notification, so this plays the tone itself: volume is
 /// set on the player (independent of the player in the album), it stops after the alarm's ring seconds
-/// (never longer than the 2-second tone), and `stop()` silences it at once.
+/// (never longer than the selected clip), and `stop()` silences it at once.
 @MainActor
 public final class AlarmRinger: ObservableObject {
     public static let shared = AlarmRinger()
@@ -29,6 +29,7 @@ public final class AlarmRinger: ObservableObject {
     /// 由 App 壳注入：闹钟关联了专辑音频时，前台响铃或点击通知后触发播放。
     public var onPlayAudio: (@MainActor (AlarmAudio) -> Void)?
 
+    private var activeTimer: String?
     private var player: AVAudioPlayer?
     private var stopTask: Task<Void, Never>?
     private var restoreSession: (() -> Void)?
@@ -42,13 +43,16 @@ public final class AlarmRinger: ObservableObject {
         volume: Double,
         vibrates: Bool,
         seconds: Double,
-        audio: AlarmAudio? = nil
+        count: Int = 1,
+        audio: AlarmAudio? = nil,
+        ignoresSilentSwitch: Bool = false
     ) {
         stop()
         ringing = Ringing(name: name, audioTitle: audio?.itemTitle)
         if vibrates { AudioServicesPlaySystemSound(kSystemSoundID_Vibrate) }
         if let tone {
-            play(tone: tone, volume: volume, seconds: seconds)
+            play(tone: tone, volume: volume, seconds: seconds, count: count,
+                 ignoresSilentSwitch: ignoresSilentSwitch)
         } else {
             // 没铃声也留一会儿横幅，方便关掉或等专辑开播。
             scheduleStop(after: seconds)
@@ -57,9 +61,19 @@ public final class AlarmRinger: ObservableObject {
     }
 
     /// 试听: just the sound, no banner and no vibration.
-    public func preview(tone: AlarmTone, volume: Double) {
+    public func preview(tone: AlarmTone, volume: Double, count: Int = 1, ignoresSilentSwitch: Bool = false) {
+        guard ringing == nil else { return }
         stop()
-        play(tone: tone, volume: volume, seconds: AlarmLimits.toneSeconds)
+        play(tone: tone, volume: volume, seconds: tone.duration(count: count), count: count,
+             ignoresSilentSwitch: ignoresSilentSwitch)
+    }
+
+    func stopTimer(_ id: UUID) {
+        if activeTimer == id.uuidString { stop() }
+    }
+
+    func stopPreview() {
+        if ringing == nil { stop() }
     }
 
     public func stop() {
@@ -68,6 +82,7 @@ public final class AlarmRinger: ObservableObject {
         player?.stop()
         player = nil
         ringing = nil
+        activeTimer = nil
         restoreSession?()
         restoreSession = nil
     }
@@ -76,6 +91,8 @@ public final class AlarmRinger: ObservableObject {
     @discardableResult
     public func handleForeground(userInfo: [AnyHashable: Any]) -> Bool {
         guard userInfo["alarmID"] != nil else { return false }
+        let timerID = userInfo["timerID"] as? String
+        if let timerID, PracticeTimer.current.id.uuidString != timerID { return true }
         let toneRaw = userInfo["tone"] as? String
         let tone: AlarmTone? = {
             guard let toneRaw, !toneRaw.isEmpty else { return nil }
@@ -87,8 +104,12 @@ public final class AlarmRinger: ObservableObject {
             volume: (userInfo["volume"] as? Double) ?? 0.6,
             vibrates: (userInfo["vibrates"] as? Bool) ?? true,
             seconds: (userInfo["seconds"] as? Double) ?? AlarmLimits.defaultRingSeconds,
-            audio: Self.audio(from: userInfo)
+            count: userInfo["count"] as? Int ?? 1,
+            audio: Self.audio(from: userInfo),
+            // 计时是学员刚刚亲手开的，静音键打开也要响。
+            ignoresSilentSwitch: timerID != nil
         )
+        activeTimer = timerID
         return true
     }
 
@@ -115,13 +136,13 @@ public final class AlarmRinger: ObservableObject {
         )
     }
 
-    private func play(tone: AlarmTone, volume: Double, seconds: Double) {
-        guard let url = AlarmTones.url(for: tone), let player = try? AVAudioPlayer(contentsOf: url) else {
+    private func play(tone: AlarmTone, volume: Double, seconds: Double, count: Int, ignoresSilentSwitch: Bool) {
+        guard let url = AlarmTones.url(for: tone, count: count), let player = try? AVAudioPlayer(contentsOf: url) else {
             // Nothing to play: still clear the banner after the ring time.
             scheduleStop(after: seconds)
             return
         }
-        prepareSession()
+        prepareSession(ignoresSilentSwitch: ignoresSilentSwitch)
         player.volume = Float(min(max(volume, AlarmLimits.volumeRange.lowerBound), AlarmLimits.volumeRange.upperBound))
         player.currentTime = 0
         player.play()
@@ -138,12 +159,13 @@ public final class AlarmRinger: ObservableObject {
         }
     }
 
-    /// 遵循系统静音开关（与后台本地通知一致）：正在播专辑时不改会话；否则用 `.ambient` 混音播放。
-    private func prepareSession() {
+    /// 正在播专辑时不改会话。否则闹钟用 `.ambient`（遵循静音开关，和后台本地通知一致），
+    /// 计时器用 `.playback`。两种都和别的声音混播。
+    private func prepareSession(ignoresSilentSwitch: Bool) {
         let session = AVAudioSession.sharedInstance()
         guard session.category != .playback else { return }
         let previous = (session.category, session.mode, session.categoryOptions)
-        try? session.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
+        try? session.setCategory(ignoresSilentSwitch ? .playback : .ambient, mode: .default, options: [.mixWithOthers])
         try? session.setActive(true)
         restoreSession = {
             try? session.setActive(false, options: .notifyOthersOnDeactivation)
@@ -208,11 +230,12 @@ public extension QuickNotesApp {
     /// 用户点击通知打开 App 时调用，若闹钟关联了专辑音频则自动开始播放。
     @MainActor
     static func handleNotificationTap(userInfo: [AnyHashable: Any]) {
-        if AlarmRinger.shared.handleNotificationTap(userInfo: userInfo) { return }
-        // 日课提醒（宽两秒的归零提醒等）带着 `htznext://quicknotes/…`，点开直接到对应页面。
+        // 计时器和日课提醒（宽两秒的归零提醒等）带着 `htznext://quicknotes/…`，点开直接到对应页面。
         if let text = userInfo["link"] as? String, let url = URL(string: text), QuickNotesLink(url: url) != nil {
             UIApplication.shared.open(url)
+            return
         }
+        AlarmRinger.shared.handleNotificationTap(userInfo: userInfo)
     }
 
     /// Refill the local notifications (app launch, coming back, an alarm or a reminder just fired):

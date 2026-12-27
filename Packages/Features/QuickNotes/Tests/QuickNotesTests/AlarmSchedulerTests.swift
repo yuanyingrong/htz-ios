@@ -108,7 +108,10 @@ final class AlarmSchedulerTests: XCTestCase {
         a.name = "   "
         XCTAssertFalse(a.isValid)
         a = alarm(interval: 15)
-        XCTAssertFalse(a.isValid, "only 5, 10, 30, 60, 120 minutes")
+        XCTAssertTrue(a.isValid)
+        XCTAssertFalse(alarm(interval: 0).isValid)
+        XCTAssertFalse(alarm(interval: 1441).isValid)
+        XCTAssertEqual(alarm(interval: 75).intervalText, "每 75 分钟")
         a = alarm()
         a.windows = (0..<6).map { AlarmWindow(startMinutes: $0 * 60, endMinutes: $0 * 60) }
         XCTAssertFalse(a.isValid, "at most 5 windows")
@@ -199,16 +202,20 @@ final class AlarmSchedulerTests: XCTestCase {
 import AVFoundation
 
 final class AlarmToneFilesTests: XCTestCase {
-    /// Every tone has its three loudness files in the bundle, each exactly the 2-second ring length.
-    func testBundledTonesExistAndAreTwoSecondsLong() throws {
+    func testEveryToneCountAndLoudnessHasMatchingDuration() throws {
+        let files = AlarmTones.bundledFiles()
+        XCTAssertEqual(files.count, AlarmTone.allCases.count * AlarmLimits.counts.count * AlarmLoudness.allCases.count)
         for tone in AlarmTone.allCases {
-            for loudness in AlarmLoudness.allCases {
-                let name = tone.fileName(loudness)
-                let url = try XCTUnwrap(AlarmTones.bundledFiles().first { $0.lastPathComponent == name }, "missing \(name)")
-                let player = try AVAudioPlayer(contentsOf: url)
-                XCTAssertEqual(player.duration, AlarmLimits.toneSeconds, accuracy: 0.05, name)
+            for count in AlarmLimits.counts {
+                for loudness in AlarmLoudness.allCases {
+                    let name = tone.fileName(loudness, count: count)
+                    let url = try XCTUnwrap(files.first { $0.lastPathComponent == name }, name)
+                    let player = try AVAudioPlayer(contentsOf: url)
+                    XCTAssertEqual(player.duration, tone.duration(count: count), accuracy: 0.05, name)
+                }
+                let preview = try XCTUnwrap(AlarmTones.url(for: tone, count: count))
+                XCTAssertEqual(preview.lastPathComponent, tone.fileName(.loud, count: count))
             }
-            XCTAssertNotNil(AlarmTones.url(for: tone))
         }
     }
 

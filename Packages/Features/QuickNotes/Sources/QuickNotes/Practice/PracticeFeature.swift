@@ -439,6 +439,7 @@ public struct PracticeView: View {
     private var reflectionCard: some View {
         let total = store.breakdown.displayTotal
         let reached = total >= CheckInPayload.growthScore
+        let advanced = total >= CheckInPayload.advanceScore
         return VStack(alignment: .leading, spacing: 10) {
             Text("每日反省")
                 .htzFont(16, weight: .medium)
@@ -457,9 +458,11 @@ public struct PracticeView: View {
             .padding(.horizontal, 12)
             .frame(height: 42)
             .background(HTZColor.page, in: RoundedRectangle(cornerRadius: HTZRadius.sm, style: .continuous))
-            caption(reached
-                ? "今天已到 \(CheckInPayload.growthScore) 分，十年持志里会选「精气神得到长养」"
-                : "到 \(CheckInPayload.growthScore) 分会自动选「精气神得到长养」；一天过去了仍没到，则选「没有长养」")
+            caption(advanced
+                ? "今天已到 \(CheckInPayload.advanceScore) 分，十年持志里会选「精进」"
+                : reached
+                ? "今天已到 \(CheckInPayload.growthScore) 分，十年持志里会选「精气神得到长养」；到 \(CheckInPayload.advanceScore) 分是「精进」"
+                : "到 \(CheckInPayload.growthScore) 分会自动选「精气神得到长养」，到 \(CheckInPayload.advanceScore) 分是「精进」")
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)

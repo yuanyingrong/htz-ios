@@ -17,4 +17,4 @@ Implement a **Centralized Token System** within a dedicated `DesignSystem` SPM m
 
 ## Consequences
 - Requires a one-time effort to define and map all tokens.
-- Legacy UIKit views won't automatically benefit unless manually refactored to use the tokens (via bridge extensions).
+- HTZNext SwiftUI views use these tokens. Views that still hardcode colors or spacing need to be updated separately.

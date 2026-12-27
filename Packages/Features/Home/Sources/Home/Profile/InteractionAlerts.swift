@@ -48,7 +48,7 @@ public final class InteractionAlerts: ObservableObject {
         return recipient == NoticeAccount.current?.key ? pending : nil
     }
 
-    func clear(_ source: NoticeSource) {
+    public func clear(_ source: NoticeSource) {
         let ids = [Self.identifier(source)]
         center.removePendingNotificationRequests(withIdentifiers: ids)
         center.removeDeliveredNotifications(withIdentifiers: ids)
@@ -57,13 +57,14 @@ public final class InteractionAlerts: ObservableObject {
     public func reset() {
         pending = nil
         recipient = nil
-        clear(.checkIn)
-        clear(.shanben)
+        for source in NoticeCatalog.interactionSources {
+            clear(source)
+        }
     }
 
     func notify(_ batch: NoticeBatch, account: NoticeAccount) async {
         let permission = await center.notificationSettings().authorizationStatus
-        for source in [NoticeSource.checkIn, .shanben] {
+        for source in NoticeCatalog.interactionSources {
             guard account == NoticeAccount.current, let page = batch.pages[source] else { continue }
             guard page.unread > 0 else { clear(source); continue }
             guard permission == .authorized || permission == .provisional else { continue }

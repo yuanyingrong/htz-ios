@@ -20,6 +20,7 @@ public struct QuickNotesFeature {
         case alarms(AlarmListFeature)
         case practice(PracticeFeature)
         case customize(HubLayoutFeature)
+        case checkIn(CheckInFeature)
     }
 
     @ObservableState
@@ -58,6 +59,9 @@ public struct QuickNotesFeature {
         case observationTapped
         case alarmsTapped
         case practiceTapped
+        case checkInTapped
+        /// 首页快捷入口：回到日课根再打开对应页面。
+        case openShortcut(HomeDailyShortcut)
         /// A widget (or any `htznext://quicknotes/…` link) asked for a page.
         case open(QuickNotesLink)
         case path(StackActionOf<Path>)
@@ -72,6 +76,7 @@ public struct QuickNotesFeature {
     @Dependency(\.practiceStore) var practiceStore
     @Dependency(\.hubLayout) var hubLayout
     @Dependency(\.library) var library
+    @Dependency(\.academy) var academy
     @Dependency(\.date.now) var now
 
     public init() {}
@@ -160,7 +165,30 @@ public struct QuickNotesFeature {
 
 
             case .alarmsTapped:
-                state.path.append(.alarms(AlarmListFeature.State()))
+                state.path.append(.alarms(AlarmListFeature.State(showsTimer: PracticeTimer.current.isPending)))
+                return .none
+
+            case .checkInTapped:
+                guard state.showsCheckIn else { return .none }
+                state.path.append(.checkIn(CheckInFeature.State()))
+                return .none
+
+            case let .openShortcut(shortcut):
+                switch shortcut {
+                case .checkIn:
+                    guard state.showsCheckIn else { return .none }
+                    state.path.removeAll()
+                    state.path.append(.checkIn(CheckInFeature.State()))
+                case .wait:
+                    guard state.showsNotes else { return .none }
+                    return .send(.open(.wait))
+                case .practice:
+                    guard state.showsNotes else { return .none }
+                    return .send(.open(.practice))
+                case .deed:
+                    guard state.showsNotes else { return .none }
+                    return .send(.open(.deed))
+                }
                 return .none
 
             case let .open(link):
@@ -175,6 +203,8 @@ public struct QuickNotesFeature {
                         return .send(.path(.element(id: id, action: .practice(.onAppear))))
                     case (.wait, .wait):
                         return .send(.path(.element(id: id, action: .wait(.onAppear))))
+                    case (.timer, .alarms):
+                        return .send(.path(.element(id: id, action: .alarms(.timerRequested))))
                     default:
                         break
                     }
@@ -195,6 +225,8 @@ public struct QuickNotesFeature {
                     if let id = state.path.ids.last {
                         return .send(.path(.element(id: id, action: .wait(.onAppear))))
                     }
+                case .timer:
+                    state.path.append(.alarms(AlarmListFeature.State(showsTimer: true)))
                 }
                 return .none
 
@@ -236,7 +268,7 @@ public struct QuickNotesFeature {
     private func loadCheckIn(_ state: State) -> Effect<Action> {
         guard state.showsCheckIn else { return .none }
         return .run { send in
-            let summary = await CheckInStats.load(unionid: AuthManager.shared.unionid ?? "", library: library)
+            let summary = await CheckInStats.load(unionid: AuthManager.shared.unionid ?? "", academy: academy)
             await send(.checkInLoaded(summary))
         }
         .cancellable(id: CancelID.checkIn, cancelInFlight: true)
@@ -247,6 +279,7 @@ public struct QuickNotesFeature {
 
 public struct QuickNotesView: View {
     @Perception.Bindable var store: StoreOf<QuickNotesFeature>
+    @State private var showsLevelInfo = false
 
     private let interactionCount: Int
     private let openInteractions: () -> Void
@@ -285,6 +318,12 @@ public struct QuickNotesView: View {
                     .htzReadableWidth(720)
                 }
                 .refreshable { await store.send(.onAppear).finish() }
+                .sheet(isPresented: $showsLevelInfo) {
+                    WithPerceptionTracking {
+                        CheckInLevelSheet(info: store.checkIn.level)
+                    }
+                }
+                .htzStatusBarBackdrop()
                 .htzTabRoot()
                 .toolbar(.hidden, for: .navigationBar)
                 .onAppear { store.send(.onAppear) }
@@ -298,6 +337,7 @@ public struct QuickNotesView: View {
                 case let .alarms(store): AlarmListView(store: store)
                 case let .practice(store): PracticeView(store: store)
                 case let .customize(store): HubLayoutView(store: store)
+                case .checkIn: CheckInPage()
                 }
             }
         }
@@ -373,7 +413,7 @@ public struct QuickNotesView: View {
         case .deed:
             RecordCard(
                 icon: item.icon,
-                tint: HTZColor.trial,
+                tint: HTZColor.statsAccent,
                 title: item.title,
                 hint: "记下做过的一件好事",
                 stats: store.deedStats,
@@ -384,7 +424,10 @@ public struct QuickNotesView: View {
                 icon: item.icon,
                 tint: HTZColor.statsAccent,
                 title: item.title,
-                hint: "\(store.waitStage.title) · \(WaitContent.goalShort(store.waitStage))",
+                // 第一阶段的阶段名和卡片标题相同，不重复写。
+                hint: store.waitStage.title == item.title
+                    ? WaitContent.goalShort(store.waitStage)
+                    : "\(store.waitStage.title) · \(WaitContent.goalShort(store.waitStage))",
                 stats: store.waitStats,
                 unit: "次",
                 goal: store.waitStage.dailyGoal
@@ -392,7 +435,7 @@ public struct QuickNotesView: View {
         case .observation:
             RecordCard(
                 icon: item.icon,
-                tint: HTZColor.orange,
+                tint: HTZColor.statsAccent,
                 title: item.title,
                 hint: "看看此刻心里有什么",
                 stats: store.observationStats,
@@ -406,12 +449,11 @@ public struct QuickNotesView: View {
                 hint: store.alarmsTotal == 0 ? "按间隔响铃，最多 9 个" : "已开启 \(store.alarmsOn) 个，共 \(store.alarmsTotal) 个"
             ) { store.send(.alarmsTapped) }
         case .checkIn:
-            NavigationLink {
-                CheckInPage()
-            } label: {
-                CheckInCard(summary: store.checkIn)
-            }
-            .buttonStyle(.plain)
+            CheckInCard(
+                summary: store.checkIn,
+                onOpen: { store.send(.checkInTapped) },
+                onLevel: { showsLevelInfo = true }
+            )
         }
     }
 }
@@ -443,16 +485,13 @@ private struct ToolCard: View {
                         .foregroundColor(HTZColor.hint)
                 }
                 Spacer(minLength: 8)
-                Image(systemName: "chevron.right")
-                    .htzFont(12)
-                    .foregroundColor(HTZColor.stroke)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 14)
             .background(HTZColor.card)
             .clipShape(RoundedRectangle(cornerRadius: HTZRadius.lg, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(HTZCardButtonStyle())
         .accessibilityElement(children: .combine)
     }
 }
@@ -508,6 +547,8 @@ private struct RecordCard: View {
                             .htzFont(26, weight: .light)
                             .foregroundColor(HTZColor.navTitle)
                             .monospacedDigit()
+                            .contentTransition(.numericText())
+                            .animation(.spring(response: 0.3, dampingFraction: 0.8), value: stats.today)
                         Text(goal.map { "/ \($0) \(unit)" } ?? unit)
                             .htzFont(11)
                             .foregroundColor(HTZColor.hint)
@@ -520,18 +561,16 @@ private struct RecordCard: View {
                         GoalBar(fraction: goal > 0 ? min(Double(stats.today) / Double(goal), 1) : 0, tint: tint)
                             .frame(width: 64, height: 4)
                             .padding(.top, 2)
+                            .animation(.spring(response: 0.5, dampingFraction: 0.8), value: stats.today)
                     }
                 }
-                Image(systemName: "chevron.right")
-                    .htzFont(12)
-                    .foregroundColor(HTZColor.stroke)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 14)
             .background(HTZColor.card)
             .clipShape(RoundedRectangle(cornerRadius: HTZRadius.lg, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(HTZCardButtonStyle())
         .accessibilityElement(children: .combine)
     }
 }
@@ -539,8 +578,112 @@ private struct RecordCard: View {
 /// 每日打卡: the 十年持志 numbers and the last seven days, with the way in to the circle.
 private struct CheckInCard: View {
     let summary: CheckInStats.Summary
+    let onOpen: () -> Void
+    let onLevel: () -> Void
 
     var body: some View {
+        VStack(spacing: 14) {
+            Button(action: onOpen) { overview }
+                .buttonStyle(HTZPressButtonStyle())
+            if summary.totalDays > 0 { growthTable }
+            Button(action: onOpen) { recentDays }
+                .buttonStyle(HTZPressButtonStyle())
+        }
+        .padding(16)
+        .background(HTZColor.card)
+        .clipShape(RoundedRectangle(cornerRadius: HTZRadius.lg, style: .continuous))
+    }
+
+    /// 本月 / 今年的长养、精进、累乘。累乘等级（历史最高、只升不降，只在自己的打卡页显示）
+    /// 放在累乘表头上，点整张表看说明；没到 1 级只放说明图标，不写「0 级」。
+    private var growthTable: some View {
+        Button(action: onLevel) {
+            VStack(spacing: 8) {
+                HStack(spacing: 0) {
+                    Color.clear.frame(width: 40, height: 1)
+                    columnTitle("长养")
+                    columnTitle("精进")
+                    HStack(spacing: 4) {
+                        Text("累乘")
+                            .htzFont(11)
+                            .foregroundColor(HTZColor.hint)
+                        if summary.level.level >= 1 {
+                            Text(CheckInLevel.name(for: summary.level.level))
+                                .htzFont(10, weight: .semibold)
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1)
+                                .background(Capsule().fill(HTZColor.statsAccent))
+                        } else {
+                            Image(systemName: "info.circle")
+                                .htzFont(11)
+                                .foregroundColor(HTZColor.hint)
+                        }
+                    }
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity)
+                }
+                growthRow("本月", summary.monthGrowth)
+                growthRow("今年", summary.yearGrowth)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 10)
+            .background(HTZColor.page.opacity(0.6), in: RoundedRectangle(cornerRadius: HTZRadius.md, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(HTZPressButtonStyle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel(
+            CheckInGrowth.line(summary.monthGrowth, label: "本月") + "；"
+                + CheckInGrowth.line(summary.yearGrowth, label: "今年")
+                + (summary.level.level >= 1 ? "；累乘等级 \(CheckInLevel.name(for: summary.level.level))" : "；累乘等级说明")
+        )
+    }
+
+    private func columnTitle(_ title: String) -> some View {
+        Text(title)
+            .htzFont(11)
+            .foregroundColor(HTZColor.hint)
+            .frame(maxWidth: .infinity)
+    }
+
+    private func growthRow(_ label: String, _ period: CheckInGrowth.Period) -> some View {
+        HStack(spacing: 0) {
+            Text(label)
+                .htzFont(12)
+                .foregroundColor(HTZColor.hint)
+                .frame(width: 40, alignment: .leading)
+            if period.checked == 0 {
+                Text("今天走出第一步")
+                    .htzFont(12)
+                    .foregroundColor(HTZColor.statsAccent)
+                    .frame(maxWidth: .infinity)
+            } else {
+                growthCell("\(period.growthDays)", unit: "天")
+                growthCell(period.advanceDays > 0 ? "\(period.advanceDays)" : "—", unit: period.advanceDays > 0 ? "天" : "")
+                // 累乘低于 1 不报数字。
+                growthCell(period.factor >= 1 ? "×" + CheckInGrowth.factorText(period.factor) : "—", unit: "", highlight: true)
+            }
+        }
+    }
+
+    private func growthCell(_ value: String, unit: String, highlight: Bool = false) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 1) {
+            Text(value)
+                .htzFont(15, weight: .medium)
+                .foregroundColor(highlight ? HTZColor.statsAccent : HTZColor.title)
+                .monospacedDigit()
+            Text(unit)
+                .htzFont(10)
+                .foregroundColor(HTZColor.hint)
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.75)
+        .frame(maxWidth: .infinity)
+    }
+
+    private var overview: some View {
         VStack(spacing: 14) {
             HStack {
                 Image(systemName: "calendar")
@@ -575,26 +718,27 @@ private struct CheckInCard: View {
                 number(summary.monthDays, "本月打卡")
                 number(summary.totalDays, "累计打卡")
             }
-
-            HStack(spacing: 0) {
-                ForEach(summary.recent) { day in
-                    VStack(spacing: 6) {
-                        Circle()
-                            .fill(day.checked ? HTZColor.statsAccent : HTZColor.statsTrack)
-                            .frame(width: 10, height: 10)
-                        Text(day.label)
-                            .htzFont(11)
-                            .foregroundColor(HTZColor.hint)
-                    }
-                    .frame(maxWidth: .infinity)
-                }
-            }
-            .padding(.vertical, 10)
-            .background(HTZColor.page.opacity(0.6), in: RoundedRectangle(cornerRadius: HTZRadius.md, style: .continuous))
         }
-        .padding(16)
-        .background(HTZColor.card)
-        .clipShape(RoundedRectangle(cornerRadius: HTZRadius.lg, style: .continuous))
+        .contentShape(Rectangle())
+    }
+
+    private var recentDays: some View {
+        HStack(spacing: 0) {
+            ForEach(summary.recent) { day in
+                VStack(spacing: 6) {
+                    Circle()
+                        .fill(day.checked ? HTZColor.statsAccent : HTZColor.statsTrack)
+                        .frame(width: 10, height: 10)
+                    Text(day.label)
+                        .htzFont(11)
+                        .foregroundColor(HTZColor.hint)
+                }
+                .frame(maxWidth: .infinity)
+            }
+        }
+        .padding(.vertical, 10)
+        .background(HTZColor.page.opacity(0.6), in: RoundedRectangle(cornerRadius: HTZRadius.md, style: .continuous))
+        .contentShape(Rectangle())
     }
 
     private func number(_ value: Int, _ caption: String, highlight: Bool = false) -> some View {
@@ -617,5 +761,66 @@ private struct CheckInCard: View {
                 .lineLimit(1)
         }
         .frame(maxWidth: .infinity, alignment: .center)
+    }
+}
+
+/// 累乘等级说明：六级各自的条件，点亮的往上说；等级取历史最高、只升不降。
+private struct CheckInLevelSheet: View {
+    let info: CheckInLevel.Info
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("累乘等级")
+                    .htzFont(17, weight: .semibold)
+                    .foregroundColor(HTZColor.navTitle)
+                    .padding(.top, 24)
+                Text("按一年的长养累乘点亮等级。等级取历史上达到过的最高一级，新的一年累乘重新开始，已点亮的等级会一直保留。")
+                    .htzFont(13)
+                    .foregroundColor(HTZColor.hint)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 6)
+                    .padding(.bottom, 8)
+                ForEach(CheckInLevel.rules()) { rule in
+                    let on = rule.level <= info.level
+                    HStack(alignment: .center, spacing: 12) {
+                        Text("\(rule.level)")
+                            .htzFont(13, weight: .medium)
+                            .foregroundColor(on ? .white : HTZColor.hint)
+                            .frame(width: 26, height: 26)
+                            .background(Circle().fill(on ? HTZColor.statsAccent : HTZColor.statsTrack))
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(rule.name)
+                                .htzFont(15, weight: .medium)
+                                .foregroundColor(on ? HTZColor.title : HTZColor.hint)
+                            Text(rule.rule)
+                                .htzFont(12)
+                                .foregroundColor(HTZColor.hint)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 0)
+                        if on {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundColor(HTZColor.statsAccent)
+                        }
+                    }
+                    .padding(.vertical, 10)
+                    .accessibilityElement(children: .combine)
+                    HTZDivider(leading: 0)
+                }
+                if info.thisYearFactor > 1 {
+                    Text("今年的累乘 ×\(CheckInGrowth.factorText(info.thisYearFactor))")
+                        .htzFont(13)
+                        .foregroundColor(HTZColor.statsAccent)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 14)
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 24)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(HTZColor.card.ignoresSafeArea())
+        .presentationDetents([.medium, .large])
     }
 }

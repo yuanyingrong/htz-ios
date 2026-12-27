@@ -41,23 +41,61 @@ public enum NoteModule: String, CaseIterable, Equatable, Sendable {
         }
     }
 
-    /// 宽两秒的提醒默认开（时间固定，练到当天目标就不再发）；其余模块默认关。
+    /// 宽两秒的提醒默认开（三档时间，练到当天目标就不再发）；其余模块默认关。
     var defaultReminderIsOn: Bool { self == .wait }
 
-    /// 宽两秒的三个时间是固定的，不让学员选。
-    var hasFixedTimes: Bool { self == .wait }
+    /// 宽两秒一天三档；其余模块一天一次。
+    var usesWaitSlots: Bool { self == .wait }
 
     var notificationID: String { "htz.quicknotes.\(rawValue)" }
 }
 
 public struct ReminderSetting: Codable, Equatable, Sendable {
     public var isOn: Bool
-    /// Minutes after local midnight.
+    /// Minutes after local midnight. 宽两秒这一档是第一档。
     public var minutes: Int
+    /// 宽两秒第二档。其它模块不用。
+    public var eveningMinutes: Int
+    /// 宽两秒第三档。其它模块不用。
+    public var bedtimeMinutes: Int
 
-    public init(isOn: Bool = false, minutes: Int) {
+    public init(
+        isOn: Bool = false,
+        minutes: Int,
+        eveningMinutes: Int = WaitReminderPlanner.eveningMinutes,
+        bedtimeMinutes: Int = WaitReminderPlanner.bedtimeMinutes
+    ) {
         self.isOn = isOn
         self.minutes = min(max(minutes, 0), 23 * 60 + 59)
+        self.eveningMinutes = min(max(eveningMinutes, 0), 23 * 60 + 59)
+        self.bedtimeMinutes = min(max(bedtimeMinutes, 0), 23 * 60 + 59)
+    }
+
+    public var waitTimes: WaitReminderTimes {
+        WaitReminderTimes(daily: minutes, evening: eveningMinutes, bedtime: bedtimeMinutes).normalized()
+    }
+
+    public func applying(_ times: WaitReminderTimes) -> ReminderSetting {
+        let times = times.normalized()
+        var next = self
+        next.minutes = times.daily
+        next.eveningMinutes = times.evening
+        next.bedtimeMinutes = times.bedtime
+        return next
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case isOn, minutes, eveningMinutes, bedtimeMinutes
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        isOn = try container.decode(Bool.self, forKey: .isOn)
+        minutes = try container.decode(Int.self, forKey: .minutes)
+        eveningMinutes = try container.decodeIfPresent(Int.self, forKey: .eveningMinutes)
+            ?? WaitReminderPlanner.eveningMinutes
+        bedtimeMinutes = try container.decodeIfPresent(Int.self, forKey: .bedtimeMinutes)
+            ?? WaitReminderPlanner.bedtimeMinutes
     }
 }
 
@@ -149,14 +187,19 @@ enum ReminderStorage {
     static func load(_ module: NoteModule) -> ReminderSetting {
         if let data = UserDefaults.standard.data(forKey: key(module)),
            let setting = try? JSONDecoder().decode(ReminderSetting.self, from: data) {
-            return setting
+            return module.usesWaitSlots ? setting.applying(setting.waitTimes) : setting
         }
-        return ReminderSetting(isOn: module.defaultReminderIsOn, minutes: module.defaultReminderMinutes)
+        return defaultSetting(module)
     }
 
     static func save(_ setting: ReminderSetting, for module: NoteModule) {
-        guard let data = try? JSONEncoder().encode(setting) else { return }
+        let stored = module.usesWaitSlots ? setting.applying(setting.waitTimes) : setting
+        guard let data = try? JSONEncoder().encode(stored) else { return }
         UserDefaults.standard.set(data, forKey: key(module))
+    }
+
+    static func defaultSetting(_ module: NoteModule) -> ReminderSetting {
+        ReminderSetting(isOn: module.defaultReminderIsOn, minutes: module.defaultReminderMinutes)
     }
 }
 
@@ -182,6 +225,8 @@ public struct ReminderSettingsFeature {
         case toggled(Bool)
         case enableResult(Bool)
         case minutesChanged(Int)
+        case eveningMinutesChanged(Int)
+        case bedtimeMinutesChanged(Int)
     }
 
     @Dependency(\.reminders) var reminders
@@ -239,7 +284,21 @@ public struct ReminderSettingsFeature {
                 return apply(state)
 
             case let .minutesChanged(minutes):
-                state.setting.minutes = ReminderSetting(minutes: minutes).minutes
+                if state.module.usesWaitSlots {
+                    state.setting = state.setting.applying(state.setting.waitTimes.settingDaily(minutes))
+                } else {
+                    state.setting.minutes = ReminderSetting(minutes: minutes).minutes
+                }
+                return apply(state)
+
+            case let .eveningMinutesChanged(minutes):
+                guard state.module.usesWaitSlots else { return .none }
+                state.setting = state.setting.applying(state.setting.waitTimes.settingEvening(minutes))
+                return apply(state)
+
+            case let .bedtimeMinutesChanged(minutes):
+                guard state.module.usesWaitSlots else { return .none }
+                state.setting = state.setting.applying(state.setting.waitTimes.settingBedtime(minutes))
                 return apply(state)
             }
         }
@@ -262,43 +321,85 @@ public struct ReminderSettingsView: View {
         self.subtitle = subtitle
     }
 
-    private var showsTimePicker: Bool { !store.module.hasFixedTimes }
-
     public var body: some View {
         WithPerceptionTracking {
             VStack(spacing: 0) {
                 HTZSwitchRow(
                     "每日提醒",
-                    subtitle: store.isDenied ? "通知未开启，请在系统设置里允许「黄庭书院」发送通知" : (subtitle ?? "每天固定时间轻轻提醒一次，不想要可以关掉"),
+                    subtitle: reminderSubtitle,
                     isOn: Binding(
                         get: { store.setting.isOn },
                         set: { store.send(.toggled($0)) }
                     )
                 )
-                if store.setting.isOn, showsTimePicker {
-                    HTZDivider()
-                    HStack {
-                        Text("提醒时间")
-                            .htzFont(15)
-                            .foregroundColor(HTZColor.title)
-                        Spacer()
-                        DatePicker(
-                            "",
-                            selection: Binding(
-                                get: { Self.date(fromMinutes: store.setting.minutes) },
-                                set: { store.send(.minutesChanged(Self.minutes(from: $0))) }
-                            ),
-                            displayedComponents: .hourAndMinute
-                        )
-                        .labelsHidden()
+                if store.setting.isOn {
+                    if store.module.usesWaitSlots {
+                        HTZDivider()
+                        HStack(spacing: 0) {
+                            waitTime("第一次", minutes: store.setting.waitTimes.daily, range: 0...(store.setting.waitTimes.evening - 1)) {
+                                store.send(.minutesChanged($0))
+                            }
+                            waitTime("第二次", minutes: store.setting.waitTimes.evening, range: (store.setting.waitTimes.daily + 1)...(store.setting.waitTimes.bedtime - 1)) {
+                                store.send(.eveningMinutesChanged($0))
+                            }
+                            waitTime("第三次", minutes: store.setting.waitTimes.bedtime, range: (store.setting.waitTimes.evening + 1)...WaitReminderTimes.latestBedtime) {
+                                store.send(.bedtimeMinutesChanged($0))
+                            }
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 12)
+                        .background(HTZColor.card)
+                    } else {
+                        HTZDivider()
+                        HStack {
+                            Text("提醒时间")
+                                .htzFont(15)
+                                .foregroundColor(HTZColor.title)
+                            Spacer()
+                            DatePicker(
+                                "",
+                                selection: Binding(
+                                    get: { Self.date(fromMinutes: store.setting.minutes) },
+                                    set: { store.send(.minutesChanged(Self.minutes(from: $0))) }
+                                ),
+                                displayedComponents: .hourAndMinute
+                            )
+                            .labelsHidden()
+                        }
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 52)
+                        .background(HTZColor.card)
                     }
-                    .padding(.horizontal, 16)
-                    .frame(minHeight: 52)
-                    .background(HTZColor.card)
                 }
             }
             .onAppear { store.send(.onAppear) }
         }
+    }
+
+    private var reminderSubtitle: String {
+        if store.isDenied { return "通知未开启，请在系统设置里允许「黄庭书院」发送通知" }
+        if store.module.usesWaitSlots { return WaitReminderCopy.explanation }
+        return subtitle ?? "每天固定时间轻轻提醒一次，不想要可以关掉"
+    }
+
+    private func waitTime(_ title: String, minutes: Int, range: ClosedRange<Int>, onChange: @escaping (Int) -> Void) -> some View {
+        VStack(spacing: 6) {
+            Text(title)
+                .htzFont(12)
+                .foregroundColor(HTZColor.hint)
+                .accessibilityHidden(true)
+            DatePicker(
+                title,
+                selection: Binding(
+                    get: { Self.date(fromMinutes: minutes) },
+                    set: { onChange(Self.minutes(from: $0)) }
+                ),
+                in: Self.date(fromMinutes: range.lowerBound)...Self.date(fromMinutes: range.upperBound),
+                displayedComponents: .hourAndMinute
+            )
+            .labelsHidden()
+        }
+        .frame(maxWidth: .infinity)
     }
 
     static func date(fromMinutes minutes: Int) -> Date {

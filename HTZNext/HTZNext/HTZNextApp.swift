@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import ComposableArchitecture
 import DesignSystem
@@ -5,8 +6,24 @@ import Home
 import NetworkKit
 import AuthFeature
 import PlayerFeature
+#if !HTZ_STORE
 import QuickNotes
+import AcademyNetwork
+#endif
 import UserNotifications
+
+/// 冷启动和未登录时先保留链接，等登录后的导航栈挂载再打开。
+@MainActor
+final class SharedAlbumInbox: ObservableObject {
+    static let shared = SharedAlbumInbox()
+    @Published var pending: SharedAlbumLink?
+
+    func receive(_ url: URL?) -> Bool {
+        guard let url, let link = SharedAlbumLink(url: url) else { return false }
+        if pending != link { pending = link }
+        return true
+    }
+}
 
 #if !targetEnvironment(simulator)
 /// Sends an episode link card through the WeChat SDK (chat / moments / favourites), like Android's `WXShareUtil`.
@@ -58,6 +75,21 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
         // Alarms ring through the app while it is open; the system banner is not shown for them.
         UNUserNotificationCenter.current().delegate = self
 
+        #if HTZ_STORE
+        // 上架包覆盖安装内部包时，清掉内部包留下的日课提醒，保留用户数据。
+        let prefixes = ["htz.alarm.", "htz.timer.", "htz.quicknotes."]
+        let center = UNUserNotificationCenter.current()
+        center.getPendingNotificationRequests { requests in
+            let ids = requests.map(\.identifier).filter { id in prefixes.contains { id.hasPrefix($0) } }
+            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ids)
+        }
+        center.getDeliveredNotifications { notifications in
+            let ids = notifications.map(\.request.identifier).filter { id in prefixes.contains { id.hasPrefix($0) } }
+            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ids)
+        }
+        #endif
+
+        #if !HTZ_STORE
         // 闹钟关联了专辑音频时，由 App 壳拉取该专辑曲目并交给播放器播放。
         AlarmRinger.shared.onPlayAudio = { audio in
             Task {
@@ -98,10 +130,11 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
                 }
             }
         }
+        #endif
 
         // Register WeChat SDK
         #if !targetEnvironment(simulator)
-        WXApi.registerApp("wx411fef9024bd3b5b", universalLink: "https://app.neixinchan.com:9500/")
+        WXApi.registerApp("wx411fef9024bd3b5b", universalLink: "https://htzclass.com/next/")
         #endif
         
         // Inject real WeChatClient implementation into TCA dependencies
@@ -122,6 +155,8 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
         #endif
         
         prepareDependencies {
+            #if !HTZ_STORE
+            $0.noticeClient = .academyLive
             // 日课 does not know about the player: tell it how long the student listened today.
             $0.listenTime = ListenTimeClient(
                 todayMinutes: {
@@ -132,6 +167,7 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
                     StudyTimeTracker.shared.albumNames()
                 }
             )
+            #endif
             #if !targetEnvironment(simulator)
             $0.weChatClient = WeChatClient(
                 isInstalled: { WXApi.isWXAppInstalled() },
@@ -179,10 +215,14 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
                 completionHandler(options)
                 return
             }
+            #if !HTZ_STORE
             QuickNotesApp.handleForegroundNotification(userInfo: userInfo)
+            #endif
             completionHandler([])
+            #if !HTZ_STORE
             // One alarm just went off, so there is room for another: top the schedule up.
             await QuickNotesApp.rescheduleAlarms()
+            #endif
         }
     }
 
@@ -199,9 +239,13 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
                 completionHandler()
                 return
             }
+            #if !HTZ_STORE
             QuickNotesApp.handleNotificationTap(userInfo: userInfo)
+            #endif
             completionHandler()
+            #if !HTZ_STORE
             await QuickNotesApp.rescheduleAlarms()
+            #endif
         }
     }
 
@@ -216,6 +260,7 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
     }
     
     func application(_ app: UIApplication, open url: URL, options: [UIApplication.OpenURLOptionsKey : Any] = [:]) -> Bool {
+        if SharedAlbumInbox.shared.receive(url) { return true }
         #if !targetEnvironment(simulator)
         return WXApi.handleOpen(url, delegate: self)
         #else
@@ -224,6 +269,7 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
     }
     
     func application(_ application: UIApplication, continue userActivity: NSUserActivity, restorationHandler: @escaping ([UIUserActivityRestoring]?) -> Void) -> Bool {
+        if SharedAlbumInbox.shared.receive(userActivity.webpageURL) { return true }
         #if !targetEnvironment(simulator)
         return WXApi.handleOpenUniversalLink(userActivity, delegate: self)
         #else
@@ -263,19 +309,11 @@ struct HTZApp: App {
     
     init() {
         HTZNavigationChrome.apply()
-        HTZWebView.onShanbenChanged = { token, dates in
-            guard token == AuthManager.shared.token else { return }
-            // 善本按东八区记日，传给日课时保留原来的年月日。
-            let formatter = DateFormatter()
-            formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.timeZone = TimeZone(secondsFromGMT: 8 * 3600)
-            formatter.dateFormat = "yyyy-MM-dd"
-            let today = formatter.string(from: Date())
-            for key in Set(dates) {
-                guard let day = CheckInSync.date(fromKey: key), key <= today else { continue }
-                CheckInSyncCenter.shared.kick(day: day, fields: [.deeds])
-            }
+        #if !HTZ_STORE
+        QuickNotesApp.installAcademy { shortcut in
+            NotificationCenter.default.post(name: .htzHomeShortcut, object: shortcut)
         }
+        #endif
         #if targetEnvironment(simulator)
         if ProcessInfo.processInfo.arguments.contains("-HTZTestAccount") {
             AuthManager.shared.setupTestAccount()
@@ -287,10 +325,19 @@ struct HTZApp: App {
         WindowGroup {
             RootView()
                 .onOpenURL { url in
+                    guard !SharedAlbumInbox.shared.receive(url) else { return }
                     // 小组件的链接由 RootView 处理，不交给微信 SDK。
+                    #if !HTZ_STORE
                     guard QuickNotesLink(url: url) == nil else { return }
+                    #endif
                     #if !targetEnvironment(simulator)
                     _ = WXApi.handleOpen(url, delegate: appDelegate)
+                    #endif
+                }
+                .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { userActivity in
+                    guard !SharedAlbumInbox.shared.receive(userActivity.webpageURL) else { return }
+                    #if !targetEnvironment(simulator)
+                    _ = WXApi.handleOpenUniversalLink(userActivity, delegate: appDelegate)
                     #endif
                 }
         }

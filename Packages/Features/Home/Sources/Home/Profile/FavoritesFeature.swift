@@ -35,6 +35,8 @@ public struct FavoritesFeature {
     @Dependency(\.library) var library
     @Dependency(\.playback) var playback
 
+    private enum CancelID { case historyRefresh, play }
+
     public init() {}
 
     private func reload() -> Effect<Action> {
@@ -90,6 +92,11 @@ public struct FavoritesFeature {
                 state.isLoading = state.items.isEmpty
                 return .merge(
                     reload(),
+                    // histories() 会更新本机历史。进页时刷新，切歌时不等全量分页请求。
+                    .run { [library] _ in
+                        _ = try? await library.histories()
+                    }
+                    .cancellable(id: CancelID.historyRefresh, cancelInFlight: true),
                     missing.isEmpty
                         ? .none
                         : .run { send in
@@ -119,17 +126,19 @@ public struct FavoritesFeature {
                 return .none
 
             case let .play(item):
-                let covers = state.covers
-                let tracks = state.items.map { favorite in
-                    var track = QueueTrack(favorite: favorite)
-                    if let cover = covers[favorite.sutraId] { track.imageUrl = URL(string: cover) }
-                    return track
+                guard let index = state.items.firstIndex(where: { $0.itemId == item.itemId }) else { return .none }
+                return .run { [items = state.items, covers = state.covers, library, playback] _ in
+                    let tracks = items.map { favorite in
+                        var track = QueueTrack(favorite: favorite)
+                        if let cover = covers[favorite.sutraId] { track.imageUrl = URL(string: cover) }
+                        return track
+                    }
+                    // 包含尚未上传的本机进度，同一集取最新一条。
+                    let saved = library.cachedHistories().first { $0.itemId == item.itemId }?.lastPositionSeconds ?? 0
+                    try Task.checkCancellation()
+                    await playback.play(tracks, index, true, Double(max(0, saved)))
                 }
-                let index = state.items.firstIndex(of: item) ?? 0
-                return .run { [library] _ in
-                    let position = await ResumePosition.seconds(for: item.itemId, library: library)
-                    await playback.play(tracks, index, true, position)
-                }
+                .cancellable(id: CancelID.play, cancelInFlight: true)
 
             case let .delete(item):
                 return .run { send in
@@ -200,7 +209,7 @@ struct FavoritesView: View {
                 if store.isLoading {
                     ProgressView()
                 } else if store.items.isEmpty {
-                    HTZEmptyView("还没有收藏", icon: "heart")
+                    HTZEmptyView("还没有收藏", image: HTZImage.favorite)
                 }
             }
             .refreshable { store.send(.onAppear) }

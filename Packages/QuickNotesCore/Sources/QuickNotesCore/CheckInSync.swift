@@ -151,9 +151,14 @@ public enum CheckInPayload {
     /// 养气功课得分达到这个数，当天就算「精气神得到长养」。
     public static let growthScore = 50
 
-    /// 自动选的「精气神长养」：`"1"` 得到长养，`"0"` 没有长养，`nil` = 不动。
+    /// 养气功课得分达到这个数，当天就算「精进」（`state = "2"`，累乘 ×1.02；长养 ×1.01）。
+    public static let advanceScore = 80
+
+    /// 自动选的「精气神长养」：`"2"` 精进（≥80 分），`"1"` 得到长养（≥50 分），`"0"` 没有长养，`nil` = 不动。
+    /// 分数掉回 80 以下时会改写回 `"1"`，不会把当天的精进留在原地。
     /// 一分都没记（score 为 0）的日子不碰：可能这天是在十年持志里填的，不能拿 App 的空记录去覆盖。
     public static func growthState(score: Int, day: PracticeDay, now: Date) -> String? {
+        if score >= advanceScore { return "2" }
         if score >= growthScore { return "1" }
         let dayIsOver = now >= NoteCalendar.endOfDay(day.dayStart)
         if dayIsOver, score > 0 { return "0" }

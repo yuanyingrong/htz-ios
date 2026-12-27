@@ -1,3 +1,4 @@
+import AlarmSounds
 import ComposableArchitecture
 import Foundation
 import UserNotifications
@@ -5,6 +6,7 @@ import UserNotifications
 public struct AlarmScheduleReport: Equatable, Sendable {
     /// 已经交给系统的通知条数。
     public var scheduled: Int
+    var timerReady = true
     /// 还有更多没排进去时，等于最后一条已排的时刻；排完了就是 nil。
     public var truncatedAfter: Date?
     /// 通知权限是否开着。没开时什么都不排。
@@ -48,16 +50,36 @@ extension DependencyValues {
     }
 }
 
+// 保存闹钟、计时暂停和回前台都可能同时触发重排，按顺序执行整批系统请求。
+private actor AlarmQueue {
+    static let shared = AlarmQueue()
+    private var last: Task<AlarmScheduleReport, Never>?
+
+    func submit() async -> AlarmScheduleReport {
+        let task = Task { [last] in
+            _ = await last?.value
+            return await AlarmNotifier.applyPlan()
+        }
+        last = task
+        return await task.value
+    }
+}
+
 enum AlarmNotifier {
     static func reschedule() async -> AlarmScheduleReport {
+        await AlarmQueue.shared.submit()
+    }
+
+    fileprivate static func applyPlan() async -> AlarmScheduleReport {
         let center = UNUserNotificationCenter.current()
 
-        // Drop every alarm notification first; the plan below is the whole truth.
-        let pending = await center.pendingNotificationRequests()
-        let ours = pending.map(\.identifier).filter { $0.hasPrefix(AlarmClient.idPrefix) }
-        center.removePendingNotificationRequests(withIdentifiers: ours)
-
         let settings = await center.notificationSettings()
+        let pending = await center.pendingNotificationRequests()
+        let timer = PracticeTimer.current
+        let cues = timer.cues(after: Date())
+        let existing = Set(pending.map(\.identifier))
+        let ordinary = existing.filter { $0.hasPrefix(AlarmClient.idPrefix) }
+        center.removePendingNotificationRequests(withIdentifiers: Array(ordinary) + timer.obsoleteIDs(in: existing))
         let allowed: Bool
         switch settings.authorizationStatus {
         case .authorized, .provisional, .ephemeral: allowed = true
@@ -67,8 +89,19 @@ enum AlarmNotifier {
 
         AlarmTones.installIfNeeded()
 
+        // 先保证结束铃。已经交给系统的计时提醒保留原触发时刻。
+        var timerReady = true
+        for cue in cues.reversed() {
+            let now = Date()
+            guard cue.date > now else { continue }
+            let request = timer.request(cue, now: now)
+            if !existing.contains(request.identifier) {
+                do { try await center.add(request) } catch { timerReady = false }
+            }
+        }
         let alarms = AlarmStoreClient.liveValue.all()
-        let plan = AlarmScheduler.plan(alarms: alarms, now: Date())
+        let plan = AlarmScheduler.plan(alarms: alarms, now: Date(),
+                                       budget: AlarmScheduler.pendingBudget - cues.count)
         var scheduled = 0
         for fire in plan.fires {
             let request = makeRequest(for: fire)
@@ -89,7 +122,9 @@ enum AlarmNotifier {
             )
             if (try? await center.add(request)) != nil { scheduled += 1 }
         }
-        return AlarmScheduleReport(scheduled: scheduled, truncatedAfter: plan.truncatedAfter, isAuthorized: true)
+        var report = AlarmScheduleReport(scheduled: scheduled, truncatedAfter: plan.truncatedAfter, isAuthorized: true)
+        report.timerReady = timerReady
+        return report
     }
 
     static func makeRequest(for fire: AlarmScheduler.Fire) -> UNNotificationRequest {
@@ -103,7 +138,7 @@ enum AlarmNotifier {
         }
         if let tone = alarm.tone {
             let loudness = AlarmLoudness(volume: alarm.volume)
-            content.sound = UNNotificationSound(named: UNNotificationSoundName(rawValue: tone.fileName(loudness)))
+            content.sound = UNNotificationSound(named: UNNotificationSoundName(rawValue: tone.fileName(loudness, count: alarm.ringCount)))
         } else {
             // 不选铃声：静音通知，仍可点开播专辑。
             content.sound = nil
@@ -115,6 +150,7 @@ enum AlarmNotifier {
             "volume": alarm.volume,
             "vibrates": alarm.vibrates,
             "seconds": alarm.effectiveRingSeconds,
+            "count": alarm.ringCount,
         ]
         if let audio = alarm.audio {
             info["albumId"] = audio.albumId
@@ -160,14 +196,12 @@ enum AlarmTones {
     }
 
     static func bundledFiles() -> [URL] {
-        var urls = Bundle.module.urls(forResourcesWithExtension: "caf", subdirectory: nil) ?? []
-        urls += Bundle.module.urls(forResourcesWithExtension: "caf", subdirectory: "Tones") ?? []
-        return urls.filter { $0.lastPathComponent.hasPrefix("alarm_") }
+        AlarmSoundFiles.all
     }
 
     /// The full-scale file of a tone, used for foreground rings (volume is set on the player).
-    static func url(for tone: AlarmTone) -> URL? {
-        let name = tone.fileName(.loud)
+    static func url(for tone: AlarmTone, count: Int = 1) -> URL? {
+        let name = tone.fileName(.loud, count: count)
         return bundledFiles().first { $0.lastPathComponent == name }
     }
 }

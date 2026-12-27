@@ -34,7 +34,7 @@ actor WaitReminderNotifier {
             await WaitReminderCenter.clearToday(now: now)
         }
 
-        let items = WaitReminderPlanner.plan(entries: entries, stage: stage, now: now)
+        let items = WaitReminderPlanner.plan(entries: entries, stage: stage, now: now, times: setting.waitTimes)
         for item in items {
             let content = UNMutableNotificationContent()
             content.title = WaitReminderCopy.title

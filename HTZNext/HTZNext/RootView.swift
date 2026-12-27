@@ -6,24 +6,22 @@ import DesignSystem
 import NetworkKit
 import PlayerFeature
 import AuthFeature
+#if !HTZ_STORE
 import QuickNotes
+#endif
 
-/// 悬浮播放条只在首页、专辑两个 Tab 的根页面显示，其余（我的、任何子页面）都不显示。
-/// It owns the `HTZChrome` subscription so a page appearing only re-evaluates this overlay.
-private struct MiniPlayerOverlay: View {
+/// 悬浮播放条画在首页、专辑两个 Tab 的 NavigationStack 根视图上（经 `htzTabRoot` 挂载），
+/// 推入子页面时随根视图一起被盖住，返回时与根视图同步露出，不再等子页面 `onDisappear` 才显示。
+private struct MiniPlayerAccessory: View {
     let store: StoreOf<PlayerFeature>
-    let pathOpen: Bool
     let hidesChrome: Bool
-    let selectedTab: Int
-    @ObservedObject private var chrome = HTZChrome.shared
 
     var body: some View {
         WithPerceptionTracking {
-            let inSubpage = chrome.isInSubpage || pathOpen
-            if store.currentItem != nil, !inSubpage, !hidesChrome, selectedTab == 0 || selectedTab == 1 {
+            if store.currentItem != nil, !hidesChrome {
                 NowPlayingBarView(store: store)
-                    .padding(.horizontal, 10)
-                    .padding(.bottom, 64)
+                    .padding(.horizontal, HTZSpacing.pageHorizontal)
+                    .padding(.bottom, 6)
                     .transaction { $0.animation = nil }
             }
         }
@@ -43,24 +41,38 @@ struct RootView: View {
     private let profileStore = Store(initialState: ProfileFeature.State()) {
         ProfileFeature()
     }
+    #if !HTZ_STORE
     private let quickNotesStore = Store(initialState: QuickNotesFeature.State()) {
         QuickNotesFeature()
     }
+    #endif
     private let playerStore = Store(initialState: PlayerFeature.State()) {
         PlayerFeature()
     }
 
     @State private var selectedTab = 0
+    @ObservedObject private var sharedAlbums = SharedAlbumInbox.shared
+    @State private var sharedAlbumMessage: String?
+    @ObservedObject private var forceUpgrade = ForceUpgradeCenter.shared
     @Environment(\.scenePhase) private var scenePhase
     @Shared(.hidesBottomChrome) private var hidesChrome
+    #if !HTZ_STORE
     @Shared(.quickNotesEnabled) private var quickNotesEnabled
     @Shared(.checkInEnabled) private var checkInEnabled
+    #endif
     @Shared(.htzFontScale) private var fontScaleRaw
 
     private static let quickNotesTab = 3
 
     /// 日课 holds both the private notes and 每日打卡, so either switch brings the tab.
-    private var showsQuickNotesTab: Bool { quickNotesEnabled || checkInEnabled }
+    /// 上架包不带日课，底栏只有首页、专辑、我的。
+    private var showsQuickNotesTab: Bool {
+        #if HTZ_STORE
+        false
+        #else
+        quickNotesEnabled || checkInEnabled
+        #endif
+    }
 
     /// 日课 sits before 我的; its id stays 3 so the other tabs keep theirs.
     private var tabs: [TabConfig] {
@@ -68,9 +80,11 @@ struct RootView: View {
             TabConfig(id: 0, title: "首页", icon: "house.fill"),
             TabConfig(id: 1, title: "专辑", icon: "square.stack.fill"),
         ]
+        #if !HTZ_STORE
         if showsQuickNotesTab {
             tabs.append(TabConfig(id: Self.quickNotesTab, title: "日课", icon: "sun.max.fill"))
         }
+        #endif
         tabs.append(TabConfig(id: 2, title: "我的", icon: "person.fill"))
         return tabs
     }
@@ -78,14 +92,35 @@ struct RootView: View {
     /// 小组件的链接：切到日课，再打开对应页面。日课 Tab 没打开（系统设置里的「日课」开关）时就只是
     /// 打开 App，不替学员改设置。不认识的链接（包括微信的回调）一律不处理。
     private func openQuickNotesLink(_ url: URL) {
+        #if !HTZ_STORE
         guard let link = QuickNotesLink(url: url), showsQuickNotesTab else { return }
         selectedTab = Self.quickNotesTab
         quickNotesStore.send(.open(link))
+        #endif
     }
 
+    #if !HTZ_STORE
+    /// 首页快捷入口：切到日课，再打开对应页面。日课没开时什么都不做。
+    private func openHomeShortcut(_ shortcut: HomeShortcut) {
+        guard showsQuickNotesTab else { return }
+        syncQuickNotesFlags()
+        selectedTab = Self.quickNotesTab
+        let mapped: HomeDailyShortcut
+        switch shortcut {
+        case .checkIn: mapped = .checkIn
+        case .wait: mapped = .wait
+        case .practice: mapped = .practice
+        case .deed: mapped = .deed
+        }
+        quickNotesStore.send(.openShortcut(mapped))
+    }
+    #endif
+
     private func syncQuickNotesFlags() {
+        #if !HTZ_STORE
         quickNotesStore.send(.flagsChanged(notes: quickNotesEnabled, checkIn: checkInEnabled))
         if !showsQuickNotesTab, selectedTab == Self.quickNotesTab { selectedTab = 0 }
+        #endif
     }
 
     var body: some View {
@@ -93,11 +128,8 @@ struct RootView: View {
             @ComposableArchitecture.Bindable var authStore = authStore
             @ComposableArchitecture.Bindable var playerStore = playerStore
 
-            // 底栏画在每个 Tab 的根页面上，子页面盖住它。迷你播放条仍只在根页面显示。
-            // `HTZChrome` (pages pushed outside a TCA path) is observed by `MiniPlayerOverlay`, not here:
-            // observing it in this body re-ran the whole shell ~0.4s after every push, right as the
-            // push animation ended, and the nav title row visibly hitched.
-            let pathOpen = !homeStore.path.isEmpty || !albumStore.path.isEmpty || !profileStore.path.isEmpty || !quickNotesStore.path.isEmpty
+            // 底栏和迷你播放条都画在 Tab 的根页面上，子页面推入时直接盖住、返回时同步露出。
+            let miniPlayer = AnyView(MiniPlayerAccessory(store: playerStore, hidesChrome: hidesChrome))
 
             Group {
                 if authStore.isLoggedIn {
@@ -105,19 +137,28 @@ struct RootView: View {
                         selection: $selectedTab,
                         tabs: tabs,
                         tabBarHeight: HTZMetric.tabBarHeight,
-                        selectedColor: HTZColor.title
+                        selectedColor: HTZColor.statsAccent
                     ) { id in
                         WithPerceptionTracking {
                             switch id {
                             case 0:
-                                HomeView(store: homeStore, onShowAlbums: { selectedTab = 1 })
+                                HomeView(
+                                    store: homeStore,
+                                    onShowAlbums: { selectedTab = 1 }
+                                )
+                                    .environment(\.htzMiniPlayerAccessory, miniPlayer)
                             case 1:
                                 AlbumTabView(store: albumStore)
+                                    .environment(\.htzMiniPlayerAccessory, miniPlayer)
                             case Self.quickNotesTab:
+                                #if !HTZ_STORE
                                 QuickNotesView(store: quickNotesStore, interactionCount: profileStore.interactionCount) {
                                     selectedTab = 2
                                     profileStore.send(.interactionTapped(nil))
                                 }
+                                #else
+                                Color.clear
+                                #endif
                             case 2:
                                 ProfileView(store: profileStore) {
                                     authStore.send(.logout)
@@ -127,24 +168,25 @@ struct RootView: View {
                             }
                         }
                     }
-                    .overlay(alignment: .bottom) {
-                        MiniPlayerOverlay(
-                            store: playerStore,
-                            pathOpen: pathOpen,
-                            hidesChrome: hidesChrome,
-                            selectedTab: selectedTab
-                        )
-                    }
                     .onAppear {
                         syncQuickNotesFlags()
                         profileStore.send(.refreshNotices)
                         consumePendingInteraction()
                     }
+                    #if !HTZ_STORE
+                    .onReceive(NotificationCenter.default.publisher(for: .htzHomeShortcut)) { note in
+                        if let shortcut = note.object as? HomeShortcut {
+                            openHomeShortcut(shortcut)
+                        }
+                    }
+                    #endif
                     .onReceive(InteractionAlerts.shared.$pending.compactMap { $0 }.receive(on: RunLoop.main)) { _ in
                         consumePendingInteraction()
                     }
+                    #if !HTZ_STORE
                     .onChange(of: quickNotesEnabled) { _ in syncQuickNotesFlags() }
                     .onChange(of: checkInEnabled) { _ in syncQuickNotesFlags() }
+                    #endif
                     .modifier(StudyStatsRefresh(selectedTab: selectedTab, isPlaying: playerStore.isPlaying, homeStore: homeStore))
                     .fullScreenCover(isPresented: $playerStore.showFullPlayer.sending(\.showFullPlayer)) {
                         FullPlayerView(store: playerStore)
@@ -155,6 +197,10 @@ struct RootView: View {
                     ))
                     .ignoresSafeArea(.keyboard)
                     .environment(\.playerStore, playerStore)
+                    .htzToast($sharedAlbumMessage)
+                    .task(id: sharedAlbums.pending) {
+                        if let link = sharedAlbums.pending { await openSharedAlbum(link) }
+                    }
                     .onAppear {
                         playerStore.send(.subscribeToPlayerState)
                         #if targetEnvironment(simulator)
@@ -183,29 +229,70 @@ struct RootView: View {
             // The 宽两秒 widget cannot read the Keychain, so tell it who is signed in.
             .onAppear {
                 authStore.send(.watchSession)
+                Task { await forceUpgrade.check() }
+                #if !HTZ_STORE
                 QuickNotesApp.syncAccount()
                 Task { await QuickNotesApp.rescheduleAlarms() }
+                #endif
             }
             .onChange(of: authStore.isLoggedIn) { loggedIn in
                 if loggedIn {
                     consumePendingInteraction()
                 } else {
+                    sharedAlbums.pending = nil
                     playerStore.send(.sessionEnded)
                     InteractionAlerts.shared.reset()
                     profileStore.send(.noticeSessionEnded)
                 }
+                #if !HTZ_STORE
                 QuickNotesApp.syncAccount()
                 // Alarms belong to the account: load the new account's, drop the old one's.
                 Task { await QuickNotesApp.rescheduleAlarms() }
+                #endif
             }
             .onChange(of: scenePhase) { phase in
                 guard phase == .active else { return }
+                Task { await forceUpgrade.check() }
                 if authStore.isLoggedIn { profileStore.send(.refreshNotices) }
+                #if !HTZ_STORE
                 QuickNotesApp.syncAccount()
                 Task { await QuickNotesApp.rescheduleAlarms() }
+                #endif
             }
+            .onChange(of: forceUpgrade.isBlocking) { blocking in
+                if blocking { playerStore.send(.pauseButtonTapped) }
+            }
+            #if !HTZ_STORE
             // 闹钟响的时候，顶部出现「关闭」。
             .overlay(alignment: .top) { AlarmRingingOverlay() }
+            #endif
+            .overlay { ForceUpgradeOverlay(center: forceUpgrade) }
+        }
+    }
+
+    @MainActor
+    private func openSharedAlbum(_ link: SharedAlbumLink) async {
+        guard authStore.isLoggedIn, let owner = NoticeAccount.current else { return }
+        defer {
+            if !Task.isCancelled, sharedAlbums.pending == link { sharedAlbums.pending = nil }
+        }
+        sharedAlbumMessage = nil
+        playerStore.send(.closeFullPlayer)
+        selectedTab = 1
+        do {
+            // 按接收者的最新书架检查付费和试听权限，不能从分享参数构造专辑。
+            let albums = try await LibraryAPI.loadAlbums()
+            guard !Task.isCancelled, sharedAlbums.pending == link, authStore.isLoggedIn,
+                  owner == NoticeAccount.current, selectedTab == 1 else { return }
+            guard let album = link.visibleAlbum(in: albums) else {
+                sharedAlbumMessage = "当前账号暂时无法查看这个专辑"
+                return
+            }
+            albumStore.send(.openSharedAlbum(album))
+        } catch {
+            guard !Task.isCancelled, sharedAlbums.pending == link, authStore.isLoggedIn,
+                  owner == NoticeAccount.current, selectedTab == 1 else { return }
+            sharedAlbumMessage = "专辑加载失败，请检查网络后重新打开链接"
         }
     }
 

@@ -8,16 +8,18 @@ public enum AlarmLimits {
     public static let maxAlarms = 9
     public static let maxWindows = 5
     public static let intervals = [5, 10, 30, 60, 120]
-    /// 每次响铃默认 2 秒；内置铃声本身就是 2 秒，响铃时长不会超过铃声长度。
+    public static let minuteRange = 1...1440
+    public static let counts = 1...3
+    /// 兼容旧版闹钟。
     public static let defaultRingSeconds = 2.0
     public static let toneSeconds = 2.0
     public static let volumeRange = 0.1...1.0
 }
 
-/// 内置短铃声（2 秒），每个有轻 / 中 / 响三档文件：后台由系统播放通知铃声，
+/// 内置铃声，每个有轻 / 中 / 响三档文件：后台由系统播放通知铃声，
 /// 音量只能靠文件本身的响度来分档。
 public enum AlarmTone: String, Codable, CaseIterable, Equatable, Sendable {
-    case bell, chime, bowl, wood, drop
+    case bell, chime, bowl, wood, drop, dew, gong
 
     public var title: String {
         switch self {
@@ -26,11 +28,23 @@ public enum AlarmTone: String, Codable, CaseIterable, Equatable, Sendable {
         case .bowl: return "磬"
         case .wood: return "木鱼"
         case .drop: return "滴水"
+        case .dew: return "短铃"
+        case .gong: return "长磬"
         }
     }
 
-    public func fileName(_ loudness: AlarmLoudness) -> String {
-        "alarm_\(rawValue)_\(loudness.rawValue).caf"
+    func duration(count: Int) -> Double {
+        let extra = Double(count - 1)
+        switch self {
+        case .dew: return 0.7 + extra * 0.85
+        case .gong: return 4.6 + extra * 1.8
+        default: return 2 + extra * 2.2
+        }
+    }
+
+    public func fileName(_ loudness: AlarmLoudness, count: Int = 1) -> String {
+        let suffix = count == 1 ? "" : "_\(count)"
+        return "alarm_\(rawValue)\(suffix)_\(loudness.rawValue).caf"
     }
 }
 
@@ -118,12 +132,13 @@ public struct Alarm: Codable, Equatable, Identifiable, Sendable {
     /// 0.1…1。前台按这个值精确调节；后台只能用最接近的一档。
     public var volume: Double
     public var mode: AlarmMode
-    /// 5 / 10 / 30 / 60 / 120 分钟；只在循环模式下用。
+    /// 自定义分钟数；只在循环模式下用。
     public var intervalMinutes: Int
     /// 循环模式：时间段；只响一次：每个窗口的开始时刻就是响铃点（结束会被收成同一分钟）。
     public var windows: [AlarmWindow]
     /// 1 = 周日 … 7 = 周六（和 `Calendar` 一致）。
     public var weekdays: Set<Int>
+    public var ringCount: Int
     public var ringSeconds: Double
     /// 可选：关联的专辑音频，到点时在 App 内播放。
     public var audio: AlarmAudio?
@@ -139,6 +154,7 @@ public struct Alarm: Codable, Equatable, Identifiable, Sendable {
         intervalMinutes: Int = 60,
         windows: [AlarmWindow] = [AlarmWindow(startMinutes: 9 * 60, endMinutes: 18 * 60)],
         weekdays: Set<Int> = Set(1...7),
+        ringCount: Int = 1,
         ringSeconds: Double = AlarmLimits.defaultRingSeconds,
         audio: AlarmAudio? = nil
     ) {
@@ -152,13 +168,14 @@ public struct Alarm: Codable, Equatable, Identifiable, Sendable {
         self.intervalMinutes = intervalMinutes
         self.windows = windows
         self.weekdays = weekdays
+        self.ringCount = ringCount
         self.ringSeconds = ringSeconds
         self.audio = audio
     }
 
     enum CodingKeys: String, CodingKey {
         case id, name, isOn, tone, vibrates, volume, mode
-        case intervalMinutes, windows, weekdays, ringSeconds, audio
+        case intervalMinutes, windows, weekdays, ringCount, ringSeconds, audio
     }
 
     public init(from decoder: Decoder) throws {
@@ -178,6 +195,7 @@ public struct Alarm: Codable, Equatable, Identifiable, Sendable {
         intervalMinutes = try c.decodeIfPresent(Int.self, forKey: .intervalMinutes) ?? 60
         windows = try c.decodeIfPresent([AlarmWindow].self, forKey: .windows) ?? []
         weekdays = try c.decodeIfPresent(Set<Int>.self, forKey: .weekdays) ?? Set(1...7)
+        ringCount = try c.decodeIfPresent(Int.self, forKey: .ringCount) ?? 1
         ringSeconds = try c.decodeIfPresent(Double.self, forKey: .ringSeconds) ?? AlarmLimits.defaultRingSeconds
         audio = try c.decodeIfPresent(AlarmAudio.self, forKey: .audio)
     }
@@ -195,6 +213,7 @@ public struct Alarm: Codable, Equatable, Identifiable, Sendable {
         try c.encode(intervalMinutes, forKey: .intervalMinutes)
         try c.encode(windows, forKey: .windows)
         try c.encode(weekdays, forKey: .weekdays)
+        try c.encode(ringCount, forKey: .ringCount)
         try c.encode(ringSeconds, forKey: .ringSeconds)
         try c.encodeIfPresent(audio, forKey: .audio)
     }
@@ -203,14 +222,16 @@ public struct Alarm: Codable, Equatable, Identifiable, Sendable {
 
     /// 实际响铃秒数：不超过铃声本身的长度；没选铃声时只给横幅留一点时间。
     public var effectiveRingSeconds: Double {
-        guard tone != nil else { return 1.5 }
+        guard let tone else { return 1.5 }
+        if ringCount != 1 || tone == .gong || tone == .dew { return tone.duration(count: ringCount) }
         return min(max(ringSeconds, 0.5), AlarmLimits.toneSeconds)
     }
 
     public var isValid: Bool {
-        let intervalOK = mode == .once || AlarmLimits.intervals.contains(intervalMinutes)
+        let intervalOK = mode == .once || AlarmLimits.minuteRange.contains(intervalMinutes)
         return !trimmedName.isEmpty
             && intervalOK
+            && AlarmLimits.counts.contains(ringCount)
             && !windows.isEmpty
             && windows.count <= AlarmLimits.maxWindows
             && windows.allSatisfy(\.isValid)
@@ -221,6 +242,7 @@ public struct Alarm: Codable, Equatable, Identifiable, Sendable {
 
     /// 一天里响铃的时刻（距零点分钟数）。
     public var dailyMinutes: [Int] {
+        guard mode == .once || intervalMinutes > 0 else { return [] }
         var minutes = Set<Int>()
         for window in windows where window.isValid {
             if mode == .once {
@@ -243,7 +265,7 @@ public struct Alarm: Codable, Equatable, Identifiable, Sendable {
     }
 
     public var intervalText: String {
-        intervalMinutes >= 60 ? "每 \(intervalMinutes / 60) 小时" : "每 \(intervalMinutes) 分钟"
+        intervalMinutes % 60 == 0 ? "每 \(intervalMinutes / 60) 小时" : "每 \(intervalMinutes) 分钟"
     }
 
     public var modeText: String {

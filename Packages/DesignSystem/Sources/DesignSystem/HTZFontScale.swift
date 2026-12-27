@@ -17,8 +17,8 @@ public enum HTZFontScale: String, CaseIterable, Sendable, Equatable {
     public var multiplier: CGFloat {
         switch self {
         case .standard: return 1
-        case .large: return 1.18
-        case .xlarge: return 1.35
+        case .large: return 1.12
+        case .xlarge: return 1.25
         }
     }
 

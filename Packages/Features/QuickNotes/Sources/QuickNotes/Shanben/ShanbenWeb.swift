@@ -1,6 +1,7 @@
 import ComposableArchitecture
 import DesignSystem
 import Foundation
+import AcademyNetwork
 import NetworkKit
 import SwiftUI
 
@@ -17,7 +18,7 @@ public enum ShanbenWebPage: String, Equatable, Sendable {
 
     var url: URL {
         switch self {
-        case .home: return WebPage.shanben
+        case .home: return AcademyWebPage.shanben
         }
     }
 

@@ -9,6 +9,7 @@ public struct QueueTrack: Equatable, Sendable, Identifiable {
     public var audioURL: URL?
     public var originalLyricURL: URL?
     public var explanationLyricURL: URL?
+    public var expiresAt: Date?
     /// Length in seconds when the list that queued it knew it (shown in the playlist).
     public var duration: Int?
     /// 搜索命中等场景：切到这一集时跳到的秒数（>1 才生效，对齐 `resumeSeek`）。
@@ -24,7 +25,8 @@ public struct QueueTrack: Equatable, Sendable, Identifiable {
         originalLyricURL: URL? = nil,
         explanationLyricURL: URL? = nil,
         duration: Int? = nil,
-        cueSeconds: Double? = nil
+        cueSeconds: Double? = nil,
+        expiresAt: Date? = nil
     ) {
         self.duration = duration
         self.cueSeconds = cueSeconds
@@ -36,6 +38,7 @@ public struct QueueTrack: Equatable, Sendable, Identifiable {
         self.audioURL = audioURL
         self.originalLyricURL = originalLyricURL
         self.explanationLyricURL = explanationLyricURL
+        self.expiresAt = expiresAt
     }
 }
 
@@ -43,11 +46,13 @@ public struct ResolvedAudio: Equatable, Sendable {
     public var audioURL: URL
     public var originalLyricURL: URL?
     public var explanationLyricURL: URL?
+    public var expiresAt: Date?
 
-    public init(audioURL: URL, originalLyricURL: URL? = nil, explanationLyricURL: URL? = nil) {
+    public init(audioURL: URL, originalLyricURL: URL? = nil, explanationLyricURL: URL? = nil, expiresAt: Date? = nil) {
         self.audioURL = audioURL
         self.originalLyricURL = originalLyricURL
         self.explanationLyricURL = explanationLyricURL
+        self.expiresAt = expiresAt
     }
 }
 

@@ -94,6 +94,16 @@ public struct PracticeDay: Codable, Equatable, Identifiable, Sendable {
         touchedMinuteGroups.contains(group)
     }
 
+    /// 记一次静坐：第一次还空着就记在第一次，否则累加到第二次。
+    public mutating func addSitting(minutes: Int) {
+        if zuoFirstMinutes <= 0 {
+            zuoFirstMinutes = Double(minutes)
+        } else {
+            zuoSecondMinutes += Double(minutes)
+        }
+        touch(.zuo)
+    }
+
     public func record(kuanCount: Int, kuanGoal: Int) -> DayRecord {
         DayRecord(
             dayStart: dayStart,

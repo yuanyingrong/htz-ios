@@ -73,7 +73,7 @@ public struct NotificationsFeature {
                                 await send(.open(item))
                             }
                         )
-                    } else if let source = NoticeSource.allCases.first(where: { key.hasPrefix($0.rawValue + ":") }),
+                    } else if let source = NoticeCatalog.sources.first(where: { key.hasPrefix($0.rawValue + ":") }),
                               batch.pages[source] != nil {
                         // 只翻目标来源，加载失败时保留 pendingKey 供点击重试。
                         if let next = state.inbox.next[source] {
@@ -103,7 +103,7 @@ public struct NotificationsFeature {
                       state.marking.isEmpty, !state.isLoading else { return .none }
                 let ids = state.items.filter { $0.source == .system && !$0.isRead }.map(\.id)
                 var effects: [Effect<Action>] = []
-                for source in NoticeSource.allCases where (state.inbox.counts[source] ?? 0) > 0 {
+                for source in NoticeCatalog.sources where (state.inbox.counts[source] ?? 0) > 0 {
                     state.marking.insert(source)
                     effects.append(mark(owner, source, source == .system ? ids : nil))
                 }
@@ -144,8 +144,8 @@ struct NotificationsView: View {
     var body: some View {
         WithPerceptionTracking {
             List {
-                if canRequestAlerts {
-                    Button("开启打卡圈和善本圈互动提醒") {
+                if canRequestAlerts, !NoticeCatalog.interactionSources.isEmpty {
+                    Button("开启互动提醒") {
                         Task {
                             let center = UNUserNotificationCenter.current()
                             _ = try? await center.requestAuthorization(options: [.alert, .sound])
@@ -155,7 +155,7 @@ struct NotificationsView: View {
                     .htzFont(14)
                 }
                 if !store.inbox.retry.isEmpty {
-                    let names = NoticeSource.allCases.filter { store.inbox.retry[$0] != nil }.map(\.label)
+                    let names = NoticeCatalog.sources.filter { store.inbox.retry[$0] != nil }.map(\.label)
                     Button(names.joined(separator: "、") + "加载失败，点此重试") { store.send(.retry) }
                         .htzFont(13)
                 }
@@ -175,7 +175,7 @@ struct NotificationsView: View {
                 if store.isLoading && store.items.isEmpty {
                     ProgressView()
                 } else if store.items.isEmpty && store.inbox.retry.isEmpty {
-                    HTZEmptyView("暂无通知", icon: "bell")
+                    HTZEmptyView("暂无通知", image: HTZImage.notification)
                 }
             }
             .refreshable { await store.send(.onAppear).finish() }
@@ -188,8 +188,8 @@ struct NotificationsView: View {
                 set: { if !$0 { store.send(.binding(.set(\.selected, nil))) } }
             )) {
                 if let item = store.selected {
-                    if let url = item.destination?.url, let owner = store.owner {
-                        TenYearsGroupPage(interactionURL: url, source: item.source, owner: owner)
+                    if let url = item.destination?.url, let owner = store.owner, let page = NoticePages.interactionPage {
+                        page(url, item.source, owner)
                     } else {
                         NoticeDetailView(item: item)
                     }
