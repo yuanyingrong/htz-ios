@@ -9,7 +9,8 @@ final class QuickNotesLinkTests: XCTestCase {
         XCTAssertEqual(QuickNotesLink.deed.url.absoluteString, "htznext://quicknotes/deed")
         XCTAssertEqual(QuickNotesLink.practice.url.absoluteString, "htznext://quicknotes/practice")
         XCTAssertEqual(QuickNotesLink.wait.url.absoluteString, "htznext://quicknotes/wait")
-        XCTAssertEqual(Set(QuickNotesLink.allCases), [.deed, .practice, .wait])
+        XCTAssertEqual(QuickNotesLink.timer.url.absoluteString, "htznext://quicknotes/timer")
+        XCTAssertEqual(Set(QuickNotesLink.allCases), [.deed, .practice, .wait, .timer])
     }
 
     func testToleratesCaseTrailingSlashAndQuery() {

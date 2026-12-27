@@ -111,8 +111,14 @@ let package = Package(
             path: "QuickNotesCore/Tests/QuickNotesCoreTests"
         ),
         .target(
+            name: "AlarmSounds",
+            path: "Features/QuickNotes/Sources/AlarmSounds",
+            resources: [.copy("Tones")]
+        ),
+        .target(
             name: "QuickNotes",
             dependencies: [
+                "AlarmSounds",
                 "QuickNotesCore",
                 "NetworkKit",
                 "AcademyNetwork",

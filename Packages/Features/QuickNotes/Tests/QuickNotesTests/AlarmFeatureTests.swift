@@ -164,9 +164,9 @@ final class AlarmFeatureTests: XCTestCase {
         XCTAssertEqual(store.state.toast, "请填名称，并检查时间段")
     }
 
-    func testIntervalsAreTheFiveAllowedOnes() async {
+    func testPresetAndCustomIntervals() async {
         let store = editor()
-        for minutes in AlarmLimits.intervals {
+        for minutes in AlarmLimits.intervals + [1, 17, 75, 1440] {
             await store.send(.intervalSelected(minutes))
             XCTAssertEqual(store.state.alarm.intervalMinutes, minutes)
             XCTAssertTrue(store.state.alarm.isValid)

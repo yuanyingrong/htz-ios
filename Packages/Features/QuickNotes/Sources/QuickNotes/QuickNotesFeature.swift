@@ -165,7 +165,7 @@ public struct QuickNotesFeature {
 
 
             case .alarmsTapped:
-                state.path.append(.alarms(AlarmListFeature.State()))
+                state.path.append(.alarms(AlarmListFeature.State(showsTimer: PracticeTimer.current.isPending)))
                 return .none
 
             case .checkInTapped:
@@ -203,6 +203,8 @@ public struct QuickNotesFeature {
                         return .send(.path(.element(id: id, action: .practice(.onAppear))))
                     case (.wait, .wait):
                         return .send(.path(.element(id: id, action: .wait(.onAppear))))
+                    case (.timer, .alarms):
+                        return .send(.path(.element(id: id, action: .alarms(.timerRequested))))
                     default:
                         break
                     }
@@ -223,6 +225,8 @@ public struct QuickNotesFeature {
                     if let id = state.path.ids.last {
                         return .send(.path(.element(id: id, action: .wait(.onAppear))))
                     }
+                case .timer:
+                    state.path.append(.alarms(AlarmListFeature.State(showsTimer: true)))
                 }
                 return .none
 

@@ -10,6 +10,8 @@ public enum QuickNotesLink: String, CaseIterable, Equatable, Sendable {
     case practice
     /// 宽两秒。
     case wait
+    /// 计时器（日课「闹钟」页的第二栏）。
+    case timer
 
     public static let scheme = "htznext"
     public static let host = "quicknotes"
