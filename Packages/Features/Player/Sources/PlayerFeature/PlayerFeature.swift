@@ -45,8 +45,13 @@ public struct PlayerFeature {
         public var favoriteServerId: String?
         public var resumeSeek: Double?
         var pendingStartID: String?
-        var fallbackID: String?
-        var fallbackTime: Double = 0
+        struct Fallback: Equatable {
+            let id: String
+            let time: Double
+            let duration: Double
+            let finished: Bool
+        }
+        var fallback: Fallback?
         public var sleepTimer: SleepTimer?
         public var sleepSecondsLeft: Int?
         /// Playlist sheet: favorite server ids / downloaded episodes of the queue, and the list order.
@@ -148,8 +153,9 @@ public struct PlayerFeature {
         Reduce { state, action in
             switch action {
             case let .playQueue(tracks, startIndex, startPosition):
+                trackResolver.setPlaybackActive(!tracks.isEmpty)
                 state.pendingStartID = nil
-                state.fallbackID = nil
+                state.fallback = nil
                 state.queue = tracks
                 HTZImageCache.prefetch(tracks.compactMap(\.imageUrl))
                 state.isQueueDescending = false
@@ -198,10 +204,14 @@ public struct PlayerFeature {
                 if sameItem, lyricCue > 1 {
                     let cue = lyricCue
                     let expiresAt = state.queue[state.index].expiresAt
+                    let originalLyric = state.queue[state.index].originalLyricURL
+                    let explanationLyric = state.queue[state.index].explanationLyricURL
                     state.queue = tracks
                     // 搜索给的新队列通常不带签名地址，保留引擎当前条目，暂停后仍能原地续播。
                     state.queue[startIndex].audioURL = state.currentItem?.url
                     state.queue[startIndex].expiresAt = expiresAt
+                    state.queue[startIndex].originalLyricURL = originalLyric ?? state.queue[startIndex].originalLyricURL
+                    state.queue[startIndex].explanationLyricURL = explanationLyric ?? state.queue[startIndex].explanationLyricURL
                     HTZImageCache.prefetch(tracks.compactMap(\.imageUrl))
                     state.isQueueDescending = false
                     state.index = startIndex
@@ -243,6 +253,13 @@ public struct PlayerFeature {
                 guard !state.isResolving else { return .none }
                 state.pauseRequested = false
                 state.retriedStream = false
+                // 自动切歌失败后引擎可能仍装着失败的下一集。只有用户点播放才重新起播。
+                if state.didFinish, state.queue.indices.contains(state.index) {
+                    state.currentTime = 0
+                    state.resumeSeek = nil
+                    state.outroTriggeredForItemId = nil
+                    return playCurrent(state: &state, revertTo: nil)
+                }
                 if let track = state.queue[safe: state.index], !state.isPlaying,
                    needsRefresh(track) || (state.error != nil && state.signedStream != nil) {
                     return refreshStream(state: &state, position: state.resumeSeek ?? state.currentTime)
@@ -275,6 +292,7 @@ public struct PlayerFeature {
                 )
 
             case .sessionEnded:
+                trackResolver.setPlaybackActive(false)
                 state = State()
                 PlayerRelay.shared.unregister()
                 _ = studyTracker.tick(isPlaying: false)
@@ -292,11 +310,12 @@ public struct PlayerFeature {
                 )
 
             case .closeBarTapped:
+                trackResolver.setPlaybackActive(false)
                 let itemId = state.currentItem?.id ?? ""
                 let position = Int(state.currentTime)
                 let hadItem = state.currentItem != nil && state.pendingStartID == nil
                 state.pendingStartID = nil
-                state.fallbackID = nil
+                state.fallback = nil
                 state.queue = []
                 state.index = 0
                 state.currentItem = nil
@@ -329,10 +348,7 @@ public struct PlayerFeature {
                 return move(state: &state, auto: false, forward: true)
 
             case .previousTrack:
-                if state.currentTime > 3 {
-                    state.currentTime = 0
-                    return .run { _ in await playerClient.seek(0) }
-                }
+                // 课程按集听，上一集始终切到列表上一首。
                 return move(state: &state, auto: false, forward: false)
 
             case .trackDidFinish:
@@ -432,7 +448,7 @@ public struct PlayerFeature {
                         trackResolver.removeCorruptedLocalFile(failedId)
                         return playCurrent(state: &state, revertTo: nil)
                     }
-                    if state.pendingStartID != nil, state.fallbackID != nil {
+                    if state.pendingStartID != nil, state.fallback != nil {
                         return restoreAfterFailedAdvance(state: &state, message: "播放失败，请重试")
                     }
                     state.showToast("播放失败，请重试")
@@ -444,7 +460,7 @@ public struct PlayerFeature {
                    newState.isPlaying, !newState.isBuffering, newState.error == nil,
                    !newState.didFinish, let track = state.queue[safe: state.index] {
                     state.pendingStartID = nil
-                    state.fallbackID = nil
+                    state.fallback = nil
                     let position = max(0, Int(newState.currentTime))
                     effects.append(.run { _ in
                         trackResolver.rememberTrack(track)
@@ -822,17 +838,8 @@ public struct PlayerFeature {
         }
         return .run { send in
             do {
-                let url: URL
-                var original = track.originalLyricURL
-                var explanation = track.explanationLyricURL
-                if let existing = track.audioURL, !existing.isFileURL, !needsRefresh(track) {
-                    url = existing
-                } else {
-                    let resolved = try await trackResolver.resolve(track.sutraId, track.id)
-                    url = resolved.audioURL
-                    original = resolved.originalLyricURL ?? original
-                    explanation = resolved.explanationLyricURL ?? explanation
-                }
+                // 列表里的字幕地址常常是未签名路径，下载字幕必须用本次签发的地址。
+                let resolved = try await trackResolver.resolve(track.sutraId, track.id)
                 downloads.download(DownloadRequest(
                     itemId: track.id,
                     title: track.title,
@@ -840,9 +847,9 @@ public struct PlayerFeature {
                     albumName: track.artist ?? "",
                     imageURL: track.imageUrl?.absoluteString,
                     lesson: 0,
-                    remoteURL: url,
-                    originalLyricURL: original,
-                    explanationLyricURL: explanation
+                    remoteURL: resolved.audioURL,
+                    originalLyricURL: resolved.originalLyricURL ?? track.originalLyricURL,
+                    explanationLyricURL: resolved.explanationLyricURL ?? track.explanationLyricURL
                 ))
                 await send(.downloadQueued)
             } catch {
@@ -884,7 +891,7 @@ public struct PlayerFeature {
                 await playerClient.resume()
             }
         }
-        return advance(state: &state, to: target)
+        return advance(state: &state, to: target, auto: auto)
     }
 
     private static func targetIndex(from index: Int, count: Int, mode: PlayMode, forward: Bool, auto: Bool) -> Int? {
@@ -920,31 +927,37 @@ public struct PlayerFeature {
         state.isBuffering = false
         state.isPlaying = false
         state.showToast(message)
-        guard let previous = state.fallbackID,
-              let index = state.queue.firstIndex(where: { $0.id == previous }) else { return .none }
+        guard let previous = state.fallback,
+              let index = state.queue.firstIndex(where: { $0.id == previous.id }) else { return .none }
         state.index = index
         state.retriedStream = false
         state.pendingStartID = nil
-        state.fallbackID = nil
-        state.currentTime = state.fallbackTime
-        state.duration = 0
-        state.didFinish = false
+        state.fallback = nil
+        state.currentTime = previous.time
+        state.duration = previous.duration
+        state.didFinish = previous.finished
         state.lyricLines = []
-        state.resumeSeek = state.fallbackTime > 1 ? state.fallbackTime : nil
+        state.resumeSeek = !previous.finished && previous.time > 1 ? previous.time : nil
         state.manualPositionOverride = state.resumeSeek != nil
         state.lyricWindow = .none
         state.currentItem = playerItem(state.queue[index])
+        // 已播完的上一集只恢复显示，不能因为下一集取址失败又从头播放。
+        if previous.finished {
+            state.error = nil
+            return .merge(nowPlayingUpdate(state), .send(.refreshFavoriteStatus))
+        }
         return .merge(playCurrent(state: &state, revertTo: nil), .send(.refreshFavoriteStatus))
     }
 
-    private func advance(state: inout State, to index: Int) -> Effect<Action> {
+    private func advance(state: inout State, to index: Int, auto: Bool = false) -> Effect<Action> {
         let previousId = state.queue[state.index].id
         let position = Int(state.currentTime)
         let revertTo = state.index
         let shouldReport = state.pendingStartID == nil
-        if shouldReport || state.fallbackID == nil {
-            state.fallbackID = previousId
-            state.fallbackTime = state.didFinish ? 0 : state.currentTime
+        if shouldReport || state.fallback == nil {
+            // 跳过片尾也会自动切歌，此时引擎还没有发出 didFinish。
+            state.fallback = .init(id: previousId, time: state.currentTime,
+                                   duration: state.duration, finished: auto || state.didFinish)
         }
         state.index = index
         state.retriedStream = false
@@ -969,12 +982,12 @@ public struct PlayerFeature {
             .run { _ in
                 if shouldReport { await trackResolver.reportHistory(previousId, position) }
             },
-            playCurrent(state: &state, revertTo: revertTo),
+            playCurrent(state: &state, revertTo: revertTo, retryTransport: auto),
             .send(.refreshFavoriteStatus)
         )
     }
 
-    private func playCurrent(state: inout State, revertTo: Int?) -> Effect<Action> {
+    private func playCurrent(state: inout State, revertTo: Int?, retryTransport: Bool = false) -> Effect<Action> {
         guard state.queue.indices.contains(state.index) else { return .none }
         state.pauseRequested = false
         if needsRefresh(state.queue[state.index]) {
@@ -1008,7 +1021,15 @@ public struct PlayerFeature {
             // Pausing in a sibling effect could land after play() and silence the new track.
             await playerClient.pause()
             do {
-                let audio = try await trackResolver.resolve(sutraId, itemId)
+                let audio: ResolvedAudio
+                do {
+                    audio = try await trackResolver.resolve(sutraId, itemId)
+                } catch NetworkError.transport where retryTransport {
+                    // 只重试一次临时网络故障。暂停、关播放器、换集会取消等待。
+                    try await clock.sleep(for: .seconds(1))
+                    try Task.checkCancellation()
+                    audio = try await trackResolver.resolve(sutraId, itemId)
+                }
                 try Task.checkCancellation()
                 await send(.trackResolved(itemId: itemId, audio: audio))
             } catch where Task.isCancelled {

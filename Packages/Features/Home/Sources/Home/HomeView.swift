@@ -21,24 +21,7 @@ public struct HomeView: View {
             NavigationStack(path: $store.scope(state: \.path, action: \.path)) {
                 VStack(spacing: 0) {
                     LibrarySearchBar(onSearch: { store.send(.searchTapped) })
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: HTZSpacing.cardGap) {
-                            homeCards
-                            if let academy = HomeAcademySlot.section {
-                                academy()
-                            }
-                            if !store.layout.visible().isEmpty {
-                                editHomeButton
-                            }
-                        }
-                        .padding(.horizontal, HTZSpacing.pageHorizontal)
-                        .padding(.top, 8)
-                        .padding(.bottom, 140)
-                    }
-                    .refreshable {
-                        store.send(.refresh)
-                        NotificationCenter.default.post(name: .htzHomeAcademyRefresh, object: nil)
-                    }
+                    hostedHomeContent
                 }
                 .htzTabRoot()
                 .toolbar(.hidden, for: .navigationBar)
@@ -50,6 +33,33 @@ public struct HomeView: View {
             } destination: { store in
                 LibraryDestination(store: store)
             }
+        }
+    }
+
+    private var homeContent: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: HTZSpacing.cardGap) {
+                homeCards
+                if !store.layout.visible().isEmpty {
+                    editHomeButton
+                }
+            }
+            .padding(.horizontal, HTZSpacing.pageHorizontal)
+            .padding(.top, 8)
+            .padding(.bottom, 140)
+        }
+        .refreshable {
+            store.send(.refresh)
+            NotificationCenter.default.post(name: .htzHomeAcademyRefresh, object: nil)
+        }
+    }
+
+    @ViewBuilder
+    private var hostedHomeContent: some View {
+        if let host = HomeAcademySlot.host {
+            host { AnyView(homeContent) }
+        } else {
+            homeContent
         }
     }
 
@@ -99,6 +109,10 @@ public struct HomeView: View {
             if !store.recentHistories.isEmpty { historyCard }
         case .study:
             studyCard
+        default:
+            if let card = HomeAcademySlot.card {
+                card(item)
+            }
         }
     }
 
@@ -140,7 +154,7 @@ public struct HomeView: View {
                             } label: {
                                 RecommendationBanner(title: item.name, imageUrl: item.imageUrl, index: index)
                             }
-                            .buttonStyle(HTZPressButtonStyle())
+                            .buttonStyle(HTZCardButtonStyle())
                         }
                     } else if !store.albums.isEmpty {
                         ForEach(Array(store.albums.prefix(3).enumerated()), id: \.element.id) { index, album in
@@ -149,7 +163,7 @@ public struct HomeView: View {
                             } label: {
                                 RecommendationBanner(title: album.name, imageUrl: nil, index: index)
                             }
-                            .buttonStyle(HTZPressButtonStyle())
+                            .buttonStyle(HTZCardButtonStyle())
                         }
                     } else {
                         Text("暂无推荐内容，下拉可刷新")
@@ -202,66 +216,90 @@ public struct HomeView: View {
         // so accesses to `store.study` stay observable.
         WithPerceptionTracking {
             let study = store.study
+            let total = study.totalParts
             HTZCard {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(spacing: 14) {
                     HTZCardHeader(
                         title: "学习统计",
                         icon: Image(systemName: "chart.bar").htzFont(16, weight: .medium).foregroundColor(HTZColor.statsAccent)
                     )
+                    .padding(.bottom, -8)
                     HStack {
-                        let parts = study.totalParts
-                        StatNumber(value: parts.0, unit: parts.1, caption: "累计学习时长", tint: HTZColor.statsAccent)
-                        Rectangle().fill(HTZColor.divider).frame(width: 1, height: 36)
-                        StatNumber(value: "\(study.completedLessons)", unit: "课", caption: "累计完成课程", tint: HTZColor.statsAccent)
+                        period("今日", study.todayMilliseconds)
+                        period("本周", study.weekMilliseconds)
+                        period("本月", study.monthMilliseconds)
                     }
+                    WeekBars(bars: study.bars)
                     HTZDivider(leading: 0)
-                    HStack {
-                        period("今日", study.todayText)
-                        period("本周", study.weekText)
-                        period("本月", study.monthText)
-                    }
-                    Text("近七日学习时长")
+                    Text("累计学习 \(total.0) \(total.1) · 完成 \(study.completedLessons) 课")
                         .htzFont(12)
                         .foregroundColor(HTZColor.hint)
-                    HStack(alignment: .bottom) {
-                        let peak = max(study.bars.map(\.milliseconds).max() ?? 0, 3_600_000)
-                        ForEach(Array(study.bars.enumerated()), id: \.element.id) { index, bar in
-                            VStack(spacing: 6) {
-                                RoundedRectangle(cornerRadius: 3)
-                                    .fill(index == study.bars.count - 1 ? HTZColor.statsAccent : HTZColor.statsTrack)
-                                    .frame(width: 14, height: barHeight(bar.milliseconds, peak: peak))
-                                Text(bar.label)
-                                    .htzFont(12)
-                                    .foregroundColor(HTZColor.hint)
-                            }
-                            .frame(maxWidth: .infinity)
-                        }
-                    }
-                    .frame(height: 78, alignment: .bottom)
                 }
                 .padding(.horizontal, HTZSpacing.cardInner)
-                .padding(.vertical, 8)
+                .padding(.top, 8)
+                .padding(.bottom, 14)
             }
         }
     }
 
-    private func barHeight(_ milliseconds: Int, peak: Int) -> CGFloat {
-        guard milliseconds > 0 else { return 2 }
-        return max(8, 48 * CGFloat(milliseconds) / CGFloat(peak))
-    }
-
-    private func period(_ title: String, _ value: String) -> some View {
-        VStack(spacing: 4) {
+    private func period(_ title: String, _ milliseconds: Int) -> some View {
+        let parts = HomeStats.durationParts(milliseconds)
+        return VStack(spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 2) {
+                Text(parts.0)
+                    .htzFont(22, weight: .semibold)
+                    .foregroundColor(HTZColor.title)
+                    .monospacedDigit()
+                Text(parts.1)
+                    .htzFont(11)
+                    .foregroundColor(HTZColor.hint)
+            }
+            .lineLimit(1)
+            .minimumScaleFactor(0.65)
             Text(title)
                 .htzFont(12)
                 .foregroundColor(HTZColor.hint)
-            Text(value)
-                .htzFont(14, weight: .bold)
-                .foregroundColor(HTZColor.title)
-                .lineLimit(1)
-                .minimumScaleFactor(0.65)
         }
         .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// 近七日学习时长。首次出现时从底部依次长出来。
+private struct WeekBars: View {
+    let bars: [HomeStats.Bar]
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var grown = false
+
+    var body: some View {
+        let peak = max(bars.map(\.milliseconds).max() ?? 0, 3_600_000)
+        HStack(alignment: .bottom) {
+            ForEach(Array(bars.enumerated()), id: \.element.id) { index, bar in
+                VStack(spacing: 6) {
+                    Capsule()
+                        .fill(index == bars.count - 1 ? HTZColor.statsAccent : HTZColor.statsTrack)
+                        .frame(width: 8, height: grown ? height(bar.milliseconds, peak: peak) : 4)
+                        .animation(
+                            reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.75).delay(Double(index) * 0.04),
+                            value: grown
+                        )
+                    Text(bar.label)
+                        .htzFont(11)
+                        .foregroundColor(index == bars.count - 1 ? HTZColor.statsAccent : HTZColor.hint)
+                }
+                .frame(maxWidth: .infinity)
+            }
+        }
+        .frame(height: 58, alignment: .bottom)
+        .onAppear { grown = true }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("近七日学习时长")
+    }
+
+    private func height(_ milliseconds: Int, peak: Int) -> CGFloat {
+        // 学过的日子最矮也是一根短柱，和没学的圆点分得开。
+        guard milliseconds > 0 else { return 4 }
+        return 14 + 22 * CGFloat(milliseconds) / CGFloat(peak)
     }
 }
 
@@ -335,25 +373,29 @@ private struct RecommendationBanner: View {
     var body: some View {
         ZStack(alignment: .leading) {
             background
-                .frame(height: 70)
+                .frame(height: 76)
                 .frame(maxWidth: .infinity)
                 .clipped()
 
+            // 左侧一层渐隐的白，标题直接落在画上。
+            LinearGradient(
+                stops: [
+                    .init(color: .white.opacity(0.85), location: 0),
+                    .init(color: .white.opacity(0.6), location: 0.45),
+                    .init(color: .white.opacity(0), location: 0.8)
+                ],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+
             Text(title)
-                .htzFont(HTZType.body, weight: .semibold)
-                .foregroundColor(HTZColor.title)
+                .htzFont(HTZType.cardTitle, weight: .semibold)
+                .foregroundColor(HTZColor.navTitle)
                 .lineLimit(1)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .background(
-                    RoundedRectangle(cornerRadius: HTZRadius.md, style: .continuous)
-                        .fill(Color.white.opacity(0.55))
-                        .overlay(RoundedRectangle(cornerRadius: HTZRadius.md, style: .continuous).stroke(Color.white.opacity(0.7), lineWidth: 1))
-                )
-                .padding(.leading, 13)
+                .padding(.leading, 16)
                 .padding(.trailing, 48)
         }
-        .frame(height: 70)
+        .frame(height: 76)
         .clipShape(RoundedRectangle(cornerRadius: HTZRadius.md, style: .continuous))
         .contentShape(Rectangle())
     }
@@ -423,7 +465,7 @@ private struct HomeHistoryRow: View {
             Spacer(minLength: 0)
             Image(systemName: "play.circle.fill")
                 .symbolRenderingMode(.palette)
-                .foregroundStyle(Color.white, Color(hex: 0x43C56A))
+                .foregroundStyle(Color.white, HTZColor.ctaStart)
                 .htzFont(18)
         }
         .frame(minHeight: 60)

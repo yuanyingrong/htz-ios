@@ -34,12 +34,14 @@ public enum HTZColor {
     public static let warm = Color(hex: 0xECE1D3)
     public static let statsAccent = Color(hex: 0xC08A4B)
     public static let statsTrack = Color(hex: 0xEDE4D8)
-    public static let orange = Color(hex: 0xFF8C00)
-    public static let ctaStart = Color(hex: 0xFF6B35)
-    public static let ctaEnd = Color(hex: 0xF7931E)
+    /// 链接、验证码、选中态的强调色。名字沿用 `orange`，iOS 端已统一成金色
+    /// （比 `statsAccent` 深一档，小字在白底上看得清）；安卓和 H5 仍是橙色。
+    public static let orange = Color(hex: 0xB47A3A)
+    public static let ctaStart = Color(hex: 0xCB934F)
+    public static let ctaEnd = Color(hex: 0xB47A3A)
     public static let price = Color(hex: 0xFF5722)
     public static let trial = Color(hex: 0x4CAF50)
-    public static let switchOn = Color(hex: 0x07C160)
+    public static let switchOn = Color(hex: 0xC08A4B)
     public static let danger = Color(hex: 0xE53935)
 
     public static let cta = LinearGradient(colors: [ctaStart, ctaEnd], startPoint: .leading, endPoint: .trailing)
@@ -373,6 +375,27 @@ public struct HTZPressButtonStyle: ButtonStyle {
     }
 }
 
+/// 独立的卡片、封面、banner 按下时轻轻缩一下。成组的列表行用 `HTZPressButtonStyle`，缩放会露出缝。
+public struct HTZCardButtonStyle: ButtonStyle {
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
+        Pressable(configuration: configuration)
+    }
+
+    private struct Pressable: View {
+        let configuration: Configuration
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+        var body: some View {
+            configuration.label
+                .opacity(configuration.isPressed ? 0.88 : 1)
+                .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
+                .animation(.spring(response: 0.28, dampingFraction: 0.7), value: configuration.isPressed)
+        }
+    }
+}
+
 // MARK: - Buttons & badges
 
 public struct HTZPrimaryButtonStyle: ButtonStyle {
@@ -580,6 +603,14 @@ public extension View {
     /// reveals it with the root — it is not hidden and shown as a separate layer.
     func htzTabRoot() -> some View {
         modifier(HTZTabRootModifier())
+    }
+
+    /// 隐藏了导航栏、整页直接滚动的页面用：给状态栏垫一层页面底色，
+    /// 内容滚上去不会和时间、电量叠在一起。
+    func htzStatusBarBackdrop() -> some View {
+        safeAreaInset(edge: .top, spacing: 0) {
+            Color.clear.frame(height: 0).background(HTZColor.page)
+        }
     }
 
     /// Android-style page chrome: grey background, a white title bar with a back button, and an

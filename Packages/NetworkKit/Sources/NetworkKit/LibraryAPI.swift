@@ -510,17 +510,53 @@ public enum LibraryAPI {
     }
 
     public static func updateProfile(_ profile: UserProfile) async throws {
-        try ensureSuccess(await request(.updateUserInfo(parameters: [
-            "unionid": profile.unionid.isEmpty ? (AuthManager.shared.unionid ?? "") : profile.unionid,
-            "nickname": profile.nickname,
-            "sign": profile.signature,
-            "headimgurl": profile.avatar,
-            "mobile": profile.mobile,
-            "sex": String(profile.sex),
-            "province": profile.province,
-            "city": profile.city
-        ])))
-        WeChatProfileCache.save(nickname: profile.nickname, avatar: profile.avatar)
+        let unionid = profile.unionid.isEmpty ? (AuthManager.shared.unionid ?? "") : profile.unionid
+        guard !unionid.isEmpty else { throw NetworkError.apiError("请先登录") }
+        let data = try await request(.userInfo(unionid: unionid))
+        let record = objectPayload(try jsonObject(data))
+        guard AuthManager.shared.unionid == unionid else { throw NetworkError.apiError("账号已切换") }
+        var parameters = profileUpdateParameters(record, unionid: unionid, profile: profile)
+        if string(record, "unionid") == unionid {
+            try ensureSuccess(await request(.updateUserInfo(parameters: parameters)))
+        } else {
+            if parameters["note"]?.isEmpty != false { parameters["note"] = "ios" }
+            try ensureSuccess(await request(.addUserInfo(parameters: parameters)))
+        }
+        if AuthManager.shared.unionid == unionid {
+            WeChatProfileCache.save(nickname: profile.nickname, avatar: profile.avatar)
+        }
+    }
+
+    /// Python `UserInfoItem` 是全量更新：缺字段会 422，只传页面上的几项会把 openid / pwd 等盖掉。
+    static func profileUpdateParameters(
+        _ record: [String: Any],
+        unionid: String,
+        profile: UserProfile
+    ) -> [String: String] {
+        var result = completeUserInfoParameters(record, unionid: unionid)
+        result["nickname"] = profile.nickname
+        result["sign"] = profile.signature
+        result["headimgurl"] = profile.avatar
+        result["telephone"] = profile.mobile
+        result["sex"] = String(profile.sex)
+        result["province"] = profile.province
+        result["city"] = profile.city
+        return result
+    }
+
+    static func completeUserInfoParameters(_ record: [String: Any], unionid: String) -> [String: String] {
+        let fields = ["nickname", "openid", "sex", "headimgurl", "country", "province", "city",
+                      "language", "group_id", "telephone", "pwd", "sign", "note"]
+        var result = ["unionid": unionid]
+        for field in fields { result[field] = userInfoField(record, field) }
+        return result
+    }
+
+    /// 资料字段允许空串；`string()` 会把空值当成缺失，这里要原样保留。
+    private static func userInfoField(_ record: [String: Any], _ key: String) -> String {
+        if let value = record[key] as? String { return value }
+        if let value = record[key] as? Int { return String(value) }
+        return ""
     }
 
     public static func uploadAvatar(_ jpegData: Data) async throws -> String {
@@ -571,12 +607,8 @@ public enum LibraryAPI {
         if let bound = try await unionid(forTelephone: telephone), bound != current {
             throw NetworkError.apiError("该手机号已绑定其他账号")
         }
-        // Best effort, like Android: write the number to the profile server and the main server.
-        if var record = (try? await request(.userInfo(unionid: current))).flatMap({ try? jsonObject($0) }).map(objectPayload) {
-            record["telephone"] = telephone
-            if record["unionid"] == nil { record["unionid"] = current }
-            _ = try? await request(.updateUserInfo(parameters: record))
-        }
+        // Best effort on the main server, like Android; the profile server must keep a full UserInfoItem.
+        try await writeTelephone(telephone, unionid: current)
         _ = try? await request(.putUserMobile(mobile: telephone))
     }
 
@@ -596,13 +628,23 @@ public enum LibraryAPI {
         }
         if let uid = model.unionId, !uid.isEmpty {
             AuthManager.shared.unionid = uid
-            if var record = (try? await request(.userInfo(unionid: uid))).flatMap({ try? jsonObject($0) }).map(objectPayload) {
-                record["telephone"] = telephone
-                if record["unionid"] == nil { record["unionid"] = uid }
-                _ = try? await request(.updateUserInfo(parameters: record))
-            }
+            try await writeTelephone(telephone, unionid: uid)
         }
         return model
+    }
+
+    private static func writeTelephone(_ telephone: String, unionid: String) async throws {
+        guard !unionid.isEmpty else { return }
+        let data = try await request(.userInfo(unionid: unionid))
+        let record = objectPayload(try jsonObject(data))
+        var parameters = completeUserInfoParameters(record, unionid: unionid)
+        parameters["telephone"] = telephone
+        if string(record, "unionid") == unionid {
+            try ensureSuccess(await request(.updateUserInfo(parameters: parameters)))
+        } else {
+            if parameters["note"]?.isEmpty != false { parameters["note"] = "ios" }
+            try ensureSuccess(await request(.addUserInfo(parameters: parameters)))
+        }
     }
 
     private static func fetchAliyunKeys() async throws -> (String, String) {

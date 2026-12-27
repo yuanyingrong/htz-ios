@@ -31,7 +31,7 @@
 - [x] 4.7 One course picture for all three stages; only step 4 is redrawn per stage (继续说话动作 / 做成人成己的事 / 做事情要大小先后). The source picture wrote 成人成已; redrawn as 成人成己.
 
 - [x] 4.8 Daily goal per stage (宽两秒 20, 成人成己 30, 大小先后 40): progress ring on the page, 今日 N / goal on the 日课 card, goal in the stage picker and practice page; calm wording (no "还差").
-- [x] 4.9 Conditional 宽两秒 zeroing reminders (`WaitReminderPlanner` / `WaitReminderNotifier`): default on; fixed 12:00 / 17:30 / 20:30; plan up to 4 days of one-shots; skip a day once the stage goal is met; copy checked by `WaitReminderTests` (no 还差 / countdown / today's tap count).
+- [x] 4.9 Conditional 宽两秒 zeroing reminders (`WaitReminderPlanner` / `WaitReminderNotifier`): default on; default 12:00 / 17:30 / 20:30, times adjustable in order and bedtime before 21:00; plan up to 4 days of one-shots; skip a day once the stage goal is met; copy checked by `WaitReminderTests` (no 还差 / countdown / today's tap count).
 - [ ] 4.10 Real-device check: permission prompt on first open, schedule / clear after reaching the goal (including widget / Control Center `WaitReminderCenter.clearToday()`).
 
 ## 4b. 宽两秒 widgets

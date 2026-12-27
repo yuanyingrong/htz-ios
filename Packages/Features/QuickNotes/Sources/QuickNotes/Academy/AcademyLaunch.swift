@@ -25,8 +25,21 @@ extension QuickNotesApp {
         prepareDependencies {
             $0.noticeClient = .academyLive
         }
-        HomeAcademySlot.section = {
-            AnyView(AcademyHomeSection(store: AcademyHomeRuntime.store, onShortcut: onShortcut))
+        HomeAcademySlot.cards = [
+            HomeAcademyCard(id: "shortcuts", title: "快捷入口", icon: "square.grid.2x2", needsDailyCourse: true),
+            HomeAcademyCard(id: "group", title: "我的团队", icon: "person.2", needsDailyCourse: true),
+            HomeAcademyCard(id: "shanbenCircle", title: "最新善本圈", icon: "leaf", needsDailyCourse: false),
+            HomeAcademyCard(id: "checkInCircle", title: "最新打卡圈", icon: "checkmark.seal", needsDailyCourse: true)
+        ]
+        HomeAcademySlot.showsDailyCourse = {
+            @Shared(.quickNotesEnabled) var quickNotes
+            return quickNotes
+        }
+        HomeAcademySlot.card = { item in
+            AnyView(AcademyHomeCard(store: AcademyHomeRuntime.store, id: item.rawValue, onShortcut: onShortcut))
+        }
+        HomeAcademySlot.host = { content in
+            AnyView(AcademyHomeHost(store: AcademyHomeRuntime.store, content: content))
         }
         HomeAcademySlot.settingsRows = { AnyView(AcademySettingsRows()) }
         HomeAcademySlot.fontScaleSubtitle = "打卡与善本页也会跟着变"

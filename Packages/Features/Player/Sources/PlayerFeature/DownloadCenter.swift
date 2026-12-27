@@ -122,6 +122,7 @@ public final class DownloadCenter: NSObject, URLSessionDownloadDelegate, @unchec
             guard !record.sutraId.isEmpty else { return nil }
             return try? await LibraryAPI.fileURL(sutraId: record.sutraId, itemId: record.id).audioURL
         }
+        backfillMissingLyrics()
     }
 
     public func reconnect(completion: @escaping () -> Void) {
@@ -204,17 +205,71 @@ public final class DownloadCenter: NSObject, URLSessionDownloadDelegate, @unchec
         folder.appendingPathComponent("\(itemId).\(kind.rawValue).lrc")
     }
 
-    private func fetchLyrics(for request: DownloadRequest) {
-        let pairs: [(LyricKind, URL?)] = [
-            (.original, request.originalLyricURL),
-            (.explanation, request.explanationLyricURL)
-        ]
-        let itemId = request.itemId
+    /// 下载音频时同步落字幕；地址失效或缺失时再签发一次。已有字幕文件的种类会跳过。
+    private func ensureLyrics(
+        itemId: String,
+        sutraId: String,
+        original: URL?,
+        explanation: URL?
+    ) {
         Task {
-            for case let (kind, url?) in pairs where self.localLyric(for: itemId, kind: kind) == nil {
-                if let data = await LyricFetcher.data(from: url) {
-                    self.saveLyric(data, for: itemId, kind: kind)
-                }
+            await self.storeLyrics(itemId: itemId, sutraId: sutraId, original: original, explanation: explanation)
+        }
+    }
+
+    private func storeLyrics(
+        itemId: String,
+        sutraId: String,
+        original: URL?,
+        explanation: URL?
+    ) async {
+        await saveAvailableLyrics(itemId: itemId, original: original, explanation: explanation)
+        guard ownsDownload(itemId), missingLyricFiles(itemId, original: original, explanation: explanation) else { return }
+        guard !sutraId.isEmpty,
+              let urls = try? await LibraryAPI.fileURL(sutraId: sutraId, itemId: itemId) else { return }
+        await saveAvailableLyrics(
+            itemId: itemId,
+            original: urls.originalLyricURL,
+            explanation: urls.explanationLyricURL
+        )
+    }
+
+    private func saveAvailableLyrics(itemId: String, original: URL?, explanation: URL?) async {
+        let pairs: [(LyricKind, URL?)] = [(.original, original), (.explanation, explanation)]
+        for case let (kind, url?) in pairs where localLyric(for: itemId, kind: kind) == nil {
+            guard ownsDownload(itemId) else { return }
+            guard let data = await LyricFetcher.data(from: url), LyricFetcher.isUsableLyric(data) else { continue }
+            guard ownsDownload(itemId) else { return }
+            saveLyric(data, for: itemId, kind: kind)
+        }
+    }
+
+    private func missingLyricFiles(_ itemId: String, original: URL?, explanation: URL?) -> Bool {
+        if original != nil, localLyric(for: itemId, kind: .original) == nil { return true }
+        if explanation != nil, localLyric(for: itemId, kind: .explanation) == nil { return true }
+        return original == nil
+            && explanation == nil
+            && localLyric(for: itemId, kind: .original) == nil
+            && localLyric(for: itemId, kind: .explanation) == nil
+    }
+
+    private func ownsDownload(_ itemId: String) -> Bool {
+        lock.lock()
+        let recorded = records[itemId] != nil
+        lock.unlock()
+        return recorded || localFile(for: itemId) != nil
+    }
+
+    private func backfillMissingLyrics() {
+        let pending = recordsSnapshot().filter { record in
+            record.isFinished
+                && localLyric(for: record.id, kind: .original) == nil
+                && localLyric(for: record.id, kind: .explanation) == nil
+        }
+        guard !pending.isEmpty else { return }
+        Task {
+            for record in pending {
+                await self.storeLyrics(itemId: record.id, sutraId: record.sutraId, original: nil, explanation: nil)
             }
         }
     }
@@ -223,7 +278,6 @@ public final class DownloadCenter: NSObject, URLSessionDownloadDelegate, @unchec
         operations.lock()
         defer { operations.unlock() }
         refreshing[request.itemId] = nil
-        fetchLyrics(for: request)
         let record = DownloadRecord(
             id: request.itemId,
             title: request.title,
@@ -237,6 +291,12 @@ public final class DownloadCenter: NSObject, URLSessionDownloadDelegate, @unchec
         if localFile(for: request.itemId) != nil {
             set(record, state: .finished)
             persist()
+            ensureLyrics(
+                itemId: request.itemId,
+                sutraId: request.sutraId,
+                original: request.originalLyricURL,
+                explanation: request.explanationLyricURL
+            )
             return
         }
         lock.lock()
@@ -245,9 +305,21 @@ public final class DownloadCenter: NSObject, URLSessionDownloadDelegate, @unchec
         if let existing {
             existing.resume()
             set(record, state: .downloading(0))
+            ensureLyrics(
+                itemId: request.itemId,
+                sutraId: request.sutraId,
+                original: request.originalLyricURL,
+                explanation: request.explanationLyricURL
+            )
             return
         }
         set(record, state: .queued)
+        ensureLyrics(
+            itemId: request.itemId,
+            sutraId: request.sutraId,
+            original: request.originalLyricURL,
+            explanation: request.explanationLyricURL
+        )
         start(itemId: request.itemId, url: request.remoteURL)
     }
 
@@ -277,6 +349,7 @@ public final class DownloadCenter: NSObject, URLSessionDownloadDelegate, @unchec
             return
         }
         guard let record else { return }
+        ensureLyrics(itemId: itemId, sutraId: record.sutraId, original: nil, explanation: nil)
         transition(itemId, to: .queued)
         let requestID = UUID()
         refreshing[itemId] = requestID
@@ -384,6 +457,10 @@ public final class DownloadCenter: NSObject, URLSessionDownloadDelegate, @unchec
         do {
             try FileManager.default.moveItem(at: location, to: destination)
             transition(itemId, to: .finished)
+            lock.lock()
+            let sutraId = records[itemId]?.sutraId ?? ""
+            lock.unlock()
+            ensureLyrics(itemId: itemId, sutraId: sutraId, original: nil, explanation: nil)
         } catch {
             transition(itemId, to: .failed(error.localizedDescription))
         }
@@ -566,5 +643,9 @@ enum LyricFetcher {
         }
         let gbk = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)))
         return String(data: data, encoding: gbk) ?? String(decoding: data, as: UTF8.self)
+    }
+
+    static func isUsableLyric(_ data: Data) -> Bool {
+        !LyricParser.lines(from: decode(data)).isEmpty
     }
 }

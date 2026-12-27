@@ -10,36 +10,47 @@ public enum HTZWebContent: Equatable {
 @MainActor
 public final class HTZWebBackBridge {
     weak var webView: WKWebView?
+    private var handlingBack = false
 
     public init() {}
 
     /// Returns `true` when the H5 page (or WebView history) handled the back action.
     public func handleBack() async -> Bool {
+        guard !handlingBack else { return true }
         guard let webView else { return false }
-        // SPA 会挂 window.__htzHandleBack；优先走它，不依赖 hash 是否进了 WK 历史栈。
+        handlingBack = true
+        defer { handlingBack = false }
+
+        let originalURL = webView.url
+        if await pageHandledBack(in: webView) { return true }
+        // 等待期间已切页或关闭，不能再对新页面执行返回。
+        guard self.webView === webView, webView.url == originalURL else { return true }
+
+        // 页签用 replace 切换，历史里可能连续几条都是「我的」。只退到不同的页面。
+        guard let previous = webView.backForwardList.backList.last(where: { $0.url != originalURL }) else {
+            return false
+        }
+        return webView.go(to: previous) != nil
+    }
+
+    private func pageHandledBack(in webView: WKWebView) async -> Bool {
         let script = """
-        return await (async function () {
-          try {
-            if (typeof window.__htzHandleBack === 'function') {
-              return !!(await window.__htzHandleBack());
-            }
-          } catch (e) {}
-          return false;
-        })();
+        return typeof window.__htzHandleBack === 'function' && !!(await window.__htzHandleBack());
         """
-        if let handled = try? await webView.callAsyncJavaScript(
-            script,
-            arguments: [:],
-            in: nil,
-            in: .page
-        ) as? Bool, handled {
-            return true
+        // 刚解锁时网页可能迟迟不回调。超时和 WebKit 回调在主线程上只结算一次。
+        return await withCheckedContinuation { continuation in
+            var pending: CheckedContinuation<Bool, Never>? = continuation
+            let timeout = Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1))
+                pending?.resume(returning: false)
+                pending = nil
+            }
+            webView.callAsyncJavaScript(script, in: nil, in: .page) { result in
+                timeout.cancel()
+                pending?.resume(returning: (try? result.get() as? Bool) == true)
+                pending = nil
+            }
         }
-        if webView.canGoBack {
-            webView.goBack()
-            return true
-        }
-        return false
     }
 }
 

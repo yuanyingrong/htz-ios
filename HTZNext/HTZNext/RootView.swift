@@ -51,6 +51,9 @@ struct RootView: View {
     }
 
     @State private var selectedTab = 0
+    @ObservedObject private var sharedAlbums = SharedAlbumInbox.shared
+    @State private var sharedAlbumMessage: String?
+    @ObservedObject private var forceUpgrade = ForceUpgradeCenter.shared
     @Environment(\.scenePhase) private var scenePhase
     @Shared(.hidesBottomChrome) private var hidesChrome
     #if !HTZ_STORE
@@ -134,7 +137,7 @@ struct RootView: View {
                         selection: $selectedTab,
                         tabs: tabs,
                         tabBarHeight: HTZMetric.tabBarHeight,
-                        selectedColor: HTZColor.title
+                        selectedColor: HTZColor.statsAccent
                     ) { id in
                         WithPerceptionTracking {
                             switch id {
@@ -194,6 +197,10 @@ struct RootView: View {
                     ))
                     .ignoresSafeArea(.keyboard)
                     .environment(\.playerStore, playerStore)
+                    .htzToast($sharedAlbumMessage)
+                    .task(id: sharedAlbums.pending) {
+                        if let link = sharedAlbums.pending { await openSharedAlbum(link) }
+                    }
                     .onAppear {
                         playerStore.send(.subscribeToPlayerState)
                         #if targetEnvironment(simulator)
@@ -222,6 +229,7 @@ struct RootView: View {
             // The 宽两秒 widget cannot read the Keychain, so tell it who is signed in.
             .onAppear {
                 authStore.send(.watchSession)
+                Task { await forceUpgrade.check() }
                 #if !HTZ_STORE
                 QuickNotesApp.syncAccount()
                 Task { await QuickNotesApp.rescheduleAlarms() }
@@ -231,6 +239,7 @@ struct RootView: View {
                 if loggedIn {
                     consumePendingInteraction()
                 } else {
+                    sharedAlbums.pending = nil
                     playerStore.send(.sessionEnded)
                     InteractionAlerts.shared.reset()
                     profileStore.send(.noticeSessionEnded)
@@ -243,16 +252,47 @@ struct RootView: View {
             }
             .onChange(of: scenePhase) { phase in
                 guard phase == .active else { return }
+                Task { await forceUpgrade.check() }
                 if authStore.isLoggedIn { profileStore.send(.refreshNotices) }
                 #if !HTZ_STORE
                 QuickNotesApp.syncAccount()
                 Task { await QuickNotesApp.rescheduleAlarms() }
                 #endif
             }
+            .onChange(of: forceUpgrade.isBlocking) { blocking in
+                if blocking { playerStore.send(.pauseButtonTapped) }
+            }
             #if !HTZ_STORE
             // 闹钟响的时候，顶部出现「关闭」。
             .overlay(alignment: .top) { AlarmRingingOverlay() }
             #endif
+            .overlay { ForceUpgradeOverlay(center: forceUpgrade) }
+        }
+    }
+
+    @MainActor
+    private func openSharedAlbum(_ link: SharedAlbumLink) async {
+        guard authStore.isLoggedIn, let owner = NoticeAccount.current else { return }
+        defer {
+            if !Task.isCancelled, sharedAlbums.pending == link { sharedAlbums.pending = nil }
+        }
+        sharedAlbumMessage = nil
+        playerStore.send(.closeFullPlayer)
+        selectedTab = 1
+        do {
+            // 按接收者的最新书架检查付费和试听权限，不能从分享参数构造专辑。
+            let albums = try await LibraryAPI.loadAlbums()
+            guard !Task.isCancelled, sharedAlbums.pending == link, authStore.isLoggedIn,
+                  owner == NoticeAccount.current, selectedTab == 1 else { return }
+            guard let album = link.visibleAlbum(in: albums) else {
+                sharedAlbumMessage = "当前账号暂时无法查看这个专辑"
+                return
+            }
+            albumStore.send(.openSharedAlbum(album))
+        } catch {
+            guard !Task.isCancelled, sharedAlbums.pending == link, authStore.isLoggedIn,
+                  owner == NoticeAccount.current, selectedTab == 1 else { return }
+            sharedAlbumMessage = "专辑加载失败，请检查网络后重新打开链接"
         }
     }
 

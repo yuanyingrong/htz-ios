@@ -322,6 +322,8 @@ extension HTZAPI: TargetType {
         }
         // 设备操作须使用确认时校验过的凭证，防止组装请求期间换号。
         switch self {
+        case .sutraItemFileURL:
+            headers["token"] = AuthManager.shared.mediaToken
         case let .notifications(_, _, token), let .markNotificationsRead(_, token), let .bindMobileUnified(_, _, token):
             headers["token"] = token ?? AuthManager.shared.token
         case let .deviceSessions(token), let .deleteDeviceSession(_, token),

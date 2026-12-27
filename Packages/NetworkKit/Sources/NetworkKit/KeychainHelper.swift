@@ -32,6 +32,10 @@ public final class KeychainHelper {
     }
     
     public func read(forKey key: String) -> String? {
+        readWithStatus(forKey: key).value
+    }
+
+    func readWithStatus(forKey key: String) -> (value: String?, status: OSStatus) {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -44,10 +48,10 @@ public final class KeychainHelper {
         let status = SecItemCopyMatching(query as CFDictionary, &dataTypeRef)
         
         guard status == errSecSuccess, let data = dataTypeRef as? Data else {
-            return nil
+            return (nil, status)
         }
         
-        return String(data: data, encoding: .utf8)
+        return (String(data: data, encoding: .utf8), status)
     }
     
     @discardableResult

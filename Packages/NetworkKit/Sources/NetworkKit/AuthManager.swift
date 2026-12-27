@@ -1,9 +1,56 @@
 import Foundation
+import Security
+
+/// 只供音频签名。Keychain 仍按原策略保存，播放队列关闭后不保留内存副本。
+final class PlaybackCredential {
+    private let lock = NSLock()
+    private var active = false
+    private var cached: String?
+
+    func setActive(_ active: Bool, read: () -> (value: String?, status: OSStatus)) {
+        lock.lock()
+        defer { lock.unlock() }
+        self.active = active
+        if active {
+            // 第一集可能已下载，起播时没有签名请求。
+            _ = resolve(read())
+        } else {
+            cached = nil
+        }
+    }
+
+    func token(read: () -> (value: String?, status: OSStatus)) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return resolve(read())
+    }
+
+    private func resolve(_ result: (value: String?, status: OSStatus)) -> String? {
+        if result.status == errSecInteractionNotAllowed { return cached }
+        let value = result.status == errSecSuccess ? result.value : nil
+        cached = active ? value : nil
+        return value
+    }
+
+    func replaceToken(_ write: () -> Void) {
+        lock.lock()
+        defer { lock.unlock() }
+        cached = nil
+        write()
+    }
+
+    func reject(_ token: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        if cached == token { cached = nil }
+    }
+}
 
 public class AuthManager {
     public static let shared = AuthManager()
     
     private let tokenKey = "auth_token"
+    private let playbackCredential = PlaybackCredential()
     private let unionidKey = "auth_unionid"
     private let appleUserIdKey = "auth_apple_user_id"
     
@@ -12,12 +59,22 @@ public class AuthManager {
             return KeychainHelper.shared.read(forKey: tokenKey)
         }
         set {
-            if let newValue = newValue {
-                KeychainHelper.shared.save(newValue, forKey: tokenKey)
-            } else {
-                KeychainHelper.shared.delete(forKey: tokenKey)
+            playbackCredential.replaceToken {
+                if let newValue = newValue {
+                    KeychainHelper.shared.save(newValue, forKey: tokenKey)
+                } else {
+                    KeychainHelper.shared.delete(forKey: tokenKey)
+                }
             }
         }
+    }
+
+    public func setPlaybackActive(_ active: Bool) {
+        playbackCredential.setActive(active) { KeychainHelper.shared.readWithStatus(forKey: tokenKey) }
+    }
+
+    var mediaToken: String? {
+        playbackCredential.token { KeychainHelper.shared.readWithStatus(forKey: tokenKey) }
     }
     
     /// 账号 id（微信 unionid / `apple:…`）。和 token 一样进 Keychain，避免只清了 UserDefaults
@@ -68,6 +125,7 @@ public class AuthManager {
     /// `usedToken` 是发起那次请求时带的 token：请求在路上时用户可能已经重新登录，
     /// 拿旧 token 的 401 去清新登录态会把刚登上的账号又踢掉。
     public func onTokenRejected(_ usedToken: String) {
+        playbackCredential.reject(usedToken)
         guard !usedToken.isEmpty, token == usedToken else { return }
         logout()
         NotificationCenter.default.post(name: .htzSessionCleared, object: nil)

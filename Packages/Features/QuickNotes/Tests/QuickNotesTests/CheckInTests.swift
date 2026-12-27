@@ -1,6 +1,7 @@
 import ComposableArchitecture
 import AcademyNetwork
 import NetworkKit
+import WebKit
 import XCTest
 @testable import DesignSystem
 @testable import QuickNotes
@@ -60,6 +61,96 @@ final class CheckInTests: XCTestCase {
         let script = try XCTUnwrap(HTZWebView.storageScript(["unionid": "u1", "htz_nickname": "张'三"]))
         XCTAssertTrue(script.contains(#"localStorage.setItem("unionid", JSON.stringify("u1"));"#))
         XCTAssertTrue(script.contains(#"JSON.stringify("张'三")"#))
+    }
+
+    private func checkInWebView(_ setup: String) async throws -> WKWebView {
+        let view = WKWebView()
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).html")
+        try "<html></html>".write(to: file, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: file) }
+        view.loadFileURL(file, allowingReadAccessTo: file)
+        for _ in 0..<200 where view.isLoading {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertFalse(view.isLoading)
+        _ = try await view.evaluateJavaScript("""
+        history.replaceState({}, '', '#/myHome');
+        window.__htzHandleBack = async () => false;
+        \(setup)
+        void 0;
+        """)
+        return view
+    }
+
+    func testBackHonorsH5BeforeNativeDismiss() async throws {
+        let view = try await checkInWebView("""
+        history.replaceState({}, '', '#/group');
+        window.__htzHandleBack = async () => {
+            history.replaceState({}, '', '#/myHome');
+            return true;
+        };
+        """)
+        let bridge = HTZWebBackBridge()
+        bridge.webView = view
+        let handled = await bridge.handleBack()
+        XCTAssertTrue(handled)
+        XCTAssertEqual(view.url?.fragment, "/myHome")
+    }
+
+    func testBackOnMyHomeReturnsToAppWhenScriptStalls() async throws {
+        let view = try await checkInWebView("""
+        window.__htzHandleBack = () => new Promise(resolve => setTimeout(() => resolve(true), 3000));
+        """)
+        let bridge = HTZWebBackBridge()
+        bridge.webView = view
+        let start = ContinuousClock.now
+        let handled = await bridge.handleBack()
+        XCTAssertEqual(view.url?.fragment, "/myHome")
+        XCTAssertFalse(handled)
+        XCTAssertLessThan(start.duration(to: .now), .seconds(2))
+    }
+
+    func testBackOnMyHomeAfterTabSwitchReturnsToApp() async throws {
+        let view = try await checkInWebView("""
+        history.replaceState({}, '', '#/statistics');
+        history.replaceState({}, '', '#/myHome');
+        """)
+        let bridge = HTZWebBackBridge()
+        bridge.webView = view
+        let handled = await bridge.handleBack()
+        XCTAssertFalse(handled)
+    }
+
+    func testBackOnMyHomeIgnoresDuplicateHistory() async throws {
+        // 「我的」里点统计卡片走 push，再点底栏「我的」走 replace。
+        let view = try await checkInWebView("""
+        for (let i = 0; i < 3; i++) {
+            history.pushState({}, '', '#/statistics');
+            history.replaceState({}, '', '#/myHome');
+        }
+        """)
+        let bridge = HTZWebBackBridge()
+        bridge.webView = view
+        XCTAssertEqual(view.backForwardList.backList.map { $0.url.fragment }, Array(repeating: "/myHome", count: 3))
+        let handled = await bridge.handleBack()
+        XCTAssertFalse(handled)
+    }
+
+    func testBackOnMyHomePreservesDistinctHistory() async throws {
+        let view = try await checkInWebView("""
+        history.replaceState({}, '', '#/tenyearsHome');
+        history.pushState({}, '', '#/myHome');
+        history.pushState({}, '', '#/statistics');
+        history.replaceState({}, '', '#/myHome');
+        """)
+        let bridge = HTZWebBackBridge()
+        bridge.webView = view
+        let handled = await bridge.handleBack()
+        XCTAssertTrue(handled)
+        for _ in 0..<100 where view.url?.fragment != "/tenyearsHome" {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(view.url?.fragment, "/tenyearsHome")
     }
 
     func testLoadPrefersFullCheckInListOverMonthly() async {

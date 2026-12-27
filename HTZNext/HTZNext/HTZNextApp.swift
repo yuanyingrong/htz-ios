@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import ComposableArchitecture
 import DesignSystem
@@ -10,6 +11,19 @@ import QuickNotes
 import AcademyNetwork
 #endif
 import UserNotifications
+
+/// 冷启动和未登录时先保留链接，等登录后的导航栈挂载再打开。
+@MainActor
+final class SharedAlbumInbox: ObservableObject {
+    static let shared = SharedAlbumInbox()
+    @Published var pending: SharedAlbumLink?
+
+    func receive(_ url: URL?) -> Bool {
+        guard let url, let link = SharedAlbumLink(url: url) else { return false }
+        if pending != link { pending = link }
+        return true
+    }
+}
 
 #if !targetEnvironment(simulator)
 /// Sends an episode link card through the WeChat SDK (chat / moments / favourites), like Android's `WXShareUtil`.
@@ -232,6 +246,7 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
     }
     
     func application(_ app: UIApplication, open url: URL, options: [UIApplication.OpenURLOptionsKey : Any] = [:]) -> Bool {
+        if SharedAlbumInbox.shared.receive(url) { return true }
         #if !targetEnvironment(simulator)
         return WXApi.handleOpen(url, delegate: self)
         #else
@@ -240,6 +255,7 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
     }
     
     func application(_ application: UIApplication, continue userActivity: NSUserActivity, restorationHandler: @escaping ([UIUserActivityRestoring]?) -> Void) -> Bool {
+        if SharedAlbumInbox.shared.receive(userActivity.webpageURL) { return true }
         #if !targetEnvironment(simulator)
         return WXApi.handleOpenUniversalLink(userActivity, delegate: self)
         #else
@@ -295,6 +311,7 @@ struct HTZApp: App {
         WindowGroup {
             RootView()
                 .onOpenURL { url in
+                    guard !SharedAlbumInbox.shared.receive(url) else { return }
                     // 小组件的链接由 RootView 处理，不交给微信 SDK。
                     #if !HTZ_STORE
                     guard QuickNotesLink(url: url) == nil else { return }
@@ -304,6 +321,7 @@ struct HTZApp: App {
                     #endif
                 }
                 .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { userActivity in
+                    guard !SharedAlbumInbox.shared.receive(userActivity.webpageURL) else { return }
                     #if !targetEnvironment(simulator)
                     _ = WXApi.handleOpenUniversalLink(userActivity, delegate: appDelegate)
                     #endif

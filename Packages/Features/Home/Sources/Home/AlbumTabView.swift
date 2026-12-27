@@ -14,9 +14,10 @@ public struct AlbumTabView: View {
 
     private var columns: [GridItem] {
         if horizontalSizeClass == .regular {
-            return [GridItem(.adaptive(minimum: 150, maximum: 200), spacing: 16)]
+            return [GridItem(.adaptive(minimum: 150, maximum: 200), spacing: 16, alignment: .top)]
         }
-        return Array(repeating: GridItem(.flexible(), spacing: 12), count: 3)
+        // 顶对齐：专辑名换成两行时，同一排的封面仍在一条线上。
+        return Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: 3)
     }
 
     public var body: some View {
@@ -26,8 +27,6 @@ public struct AlbumTabView: View {
                     LibrarySearchBar(onSearch: { store.send(.searchTapped) })
                     ScrollView {
                         VStack(alignment: .leading, spacing: HTZSpacing.cardGap) {
-                            HTZSectionHeader("所有专辑")
-
                             if let recent = store.recent, let album = store.recentAlbum {
                                 RecentListenCard(album: album, itemTitle: recent.title) {
                                     store.send(.albumTapped(album))
@@ -35,6 +34,9 @@ public struct AlbumTabView: View {
                                     store.send(.resumeRecent)
                                 }
                             }
+
+                            HTZSectionHeader("所有专辑")
+                                .padding(.top, 4)
 
                             if store.isLoading && store.albums.isEmpty {
                                 ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
@@ -71,7 +73,7 @@ public struct AlbumTabView: View {
                                         } label: {
                                             AlbumGridCell(album: album)
                                         }
-                                        .buttonStyle(HTZPressButtonStyle())
+                                        .buttonStyle(HTZCardButtonStyle())
                                     }
                                 }
                             }
@@ -180,8 +182,9 @@ private struct AlbumGridCell: View {
             Text(album.name)
                 .htzFont(HTZType.secondary)
                 .foregroundColor(HTZColor.title)
+                .multilineTextAlignment(.center)
                 .lineLimit(2)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .center)
         }
         .contentShape(Rectangle())
     }

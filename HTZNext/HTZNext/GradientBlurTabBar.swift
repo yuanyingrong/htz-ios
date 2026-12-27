@@ -99,11 +99,16 @@ private struct TabBarItemView: View {
     let accentColor: Color
 
     private let unselectedColor = Color(red: 138 / 255, green: 138 / 255, blue: 138 / 255)
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: 3) {
             Image(systemName: icon)
                 .htzFont(21, weight: isSelected ? .semibold : .regular)
+                // 各个图标高矮不一，固定图标行高，四个标题才在一条线上。
+                .frame(height: 28)
+                .scaleEffect(isSelected && !reduceMotion ? 1.08 : 1)
+                .animation(.spring(response: 0.3, dampingFraction: 0.55), value: isSelected)
             Text(title)
                 .htzFont(11)
         }

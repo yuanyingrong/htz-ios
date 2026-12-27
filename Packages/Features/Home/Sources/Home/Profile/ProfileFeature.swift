@@ -217,8 +217,15 @@ public struct ProfileView: View {
             NavigationStack(path: $store.scope(state: \.path, action: \.path)) {
                 ScrollView {
                     VStack(spacing: HTZSpacing.cardGap) {
-                        header
-                        studyStrip
+                        // 资料和学习概览合成一张卡。
+                        VStack(spacing: 0) {
+                            header
+                            HTZDivider()
+                                .padding(.trailing, HTZSpacing.cardInner)
+                            studyStrip
+                        }
+                        .background(HTZColor.card)
+                        .clipShape(RoundedRectangle(cornerRadius: HTZRadius.card, style: .continuous))
                         VStack(spacing: 0) {
                             menu("star", "我的收藏") { store.send(.favoritesTapped) }
                             HTZDivider(leading: 52)
@@ -241,6 +248,7 @@ public struct ProfileView: View {
                     .padding(.top, 8)
                     .padding(.bottom, 120)
                 }
+                .htzStatusBarBackdrop()
                 .htzTabRoot()
                 .toolbar(.hidden, for: .navigationBar)
                 .onAppear { store.send(.onAppear) }
@@ -268,12 +276,12 @@ public struct ProfileView: View {
         Button {
             store.send(.headerTapped)
         } label: {
-            HStack(spacing: 16) {
-                Avatar(url: store.profile.avatar, size: 70)
+            HStack(spacing: 14) {
+                Avatar(url: store.profile.avatar, size: 60)
                 VStack(alignment: .leading, spacing: 6) {
                     Text(store.profile.nickname.isEmpty ? "未设置昵称" : store.profile.nickname)
-                        .htzFont(18, weight: .medium)
-                        .foregroundColor(HTZColor.title)
+                        .htzFont(18, weight: .semibold)
+                        .foregroundColor(HTZColor.navTitle)
                     Text(store.profile.signature.isEmpty ? "签名" : store.profile.signature)
                         .htzFont(14)
                         .foregroundColor(HTZColor.hint)
@@ -284,8 +292,7 @@ public struct ProfileView: View {
             }
             .padding(.horizontal, HTZSpacing.cardInner)
             .padding(.vertical, 16)
-            .background(HTZColor.card)
-            .clipShape(RoundedRectangle(cornerRadius: HTZRadius.card, style: .continuous))
+            .contentShape(Rectangle())
         }
         .buttonStyle(HTZPressButtonStyle())
     }
@@ -295,15 +302,13 @@ public struct ProfileView: View {
         let total = store.study.totalParts
         let month = store.study.monthParts
         return HStack(spacing: 0) {
-            StatNumber(value: total.0, unit: total.1, caption: "累计学习", tint: HTZColor.statsAccent)
+            StatNumber(value: total.0, unit: total.1, caption: "累计学习", tint: HTZColor.title)
             Rectangle().fill(HTZColor.divider).frame(width: 0.5, height: 34)
             StatNumber(value: "\(store.study.completedLessons)", unit: "课", caption: "完成课程", tint: HTZColor.title)
             Rectangle().fill(HTZColor.divider).frame(width: 0.5, height: 34)
             StatNumber(value: month.0, unit: month.1, caption: "本月学习", tint: HTZColor.title)
         }
-        .padding(.vertical, 18)
-        .background(HTZColor.card)
-        .clipShape(RoundedRectangle(cornerRadius: HTZRadius.card, style: .continuous))
+        .padding(.vertical, 14)
         .accessibilityElement(children: .combine)
     }
 

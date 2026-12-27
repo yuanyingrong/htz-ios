@@ -111,28 +111,47 @@ struct AcademyHomeFeature {
     }
 }
 
-struct AcademyHomeSection: View {
+/// 首页附加卡片共用的加载、刷新和提示。
+struct AcademyHomeHost: View {
     let store: StoreOf<AcademyHomeFeature>
+    let content: () -> AnyView
+    @Shared(.quickNotesEnabled) private var quickNotesEnabled
+
+    var body: some View {
+        WithPerceptionTracking {
+            let _ = quickNotesEnabled
+            content()
+                .htzToast(Binding(
+                    get: { store.toast },
+                    set: { store.send(.binding(.set(\.toast, $0))) }
+                ))
+                .onAppear { store.send(.onAppear) }
+                .onReceive(NotificationCenter.default.publisher(for: .htzHomeAcademyRefresh)) { _ in
+                    store.send(.refresh)
+                }
+        }
+    }
+}
+
+struct AcademyHomeCard: View {
+    let store: StoreOf<AcademyHomeFeature>
+    let id: String
     var onShortcut: (HomeShortcut) -> Void
     @Shared(.quickNotesEnabled) private var quickNotesEnabled
 
     var body: some View {
         WithPerceptionTracking {
-            VStack(alignment: .leading, spacing: HTZSpacing.cardGap) {
-                if quickNotesEnabled {
-                    shortcutCard
-                    groupCard
-                    checkInCircleCard
-                }
+            switch id {
+            case "shortcuts":
+                if quickNotesEnabled { shortcutCard }
+            case "group":
+                if quickNotesEnabled { groupCard }
+            case "shanbenCircle":
                 shanbenCircleCard
-            }
-            .htzToast(Binding(
-                get: { store.toast },
-                set: { store.send(.binding(.set(\.toast, $0))) }
-            ))
-            .onAppear { store.send(.onAppear) }
-            .onReceive(NotificationCenter.default.publisher(for: .htzHomeAcademyRefresh)) { _ in
-                store.send(.refresh)
+            case "checkInCircle":
+                if quickNotesEnabled { checkInCircleCard }
+            default:
+                EmptyView()
             }
         }
     }

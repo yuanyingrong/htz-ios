@@ -3,17 +3,50 @@ import Foundation
 import NetworkKit
 import SwiftUI
 
-/// 首页上的卡片。
-public enum HomeItem: String, Codable, CaseIterable, Equatable, Hashable, Sendable {
-    case recommendations
-    case history
-    case study
+/// 首页上的卡片。内部版启动时会注册额外的卡片，上架版只有共用的三张。
+public struct HomeItem: RawRepresentable, Codable, CaseIterable, Equatable, Hashable, Sendable {
+    public let rawValue: String
+
+    private init(_ rawValue: String) { self.rawValue = rawValue }
+
+    public init?(rawValue: String) {
+        guard ["recommendations", "history", "study"].contains(rawValue)
+                || HomeAcademySlot.cards.contains(where: { $0.id == rawValue }) else { return nil }
+        self.rawValue = rawValue
+    }
+
+    public static let recommendations = HomeItem("recommendations")
+    public static let history = HomeItem("history")
+    public static let study = HomeItem("study")
+
+    public static var allCases: [HomeItem] {
+        [.recommendations, .history] + HomeAcademySlot.cards.map { HomeItem($0.id) } + [.study]
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        guard let item = HomeItem(rawValue: raw) else {
+            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unknown home item")
+        }
+        self = item
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+
+    private var academyCard: HomeAcademyCard? {
+        HomeAcademySlot.cards.first { $0.id == rawValue }
+    }
 
     public var title: String {
         switch self {
         case .recommendations: return "推荐专辑"
         case .history: return "收听历史"
         case .study: return "学习统计"
+        default: return academyCard?.title ?? ""
         }
     }
 
@@ -22,7 +55,31 @@ public enum HomeItem: String, Codable, CaseIterable, Equatable, Hashable, Sendab
         case .recommendations: return "waveform"
         case .history: return "clock"
         case .study: return "chart.bar"
+        default: return academyCard?.icon ?? ""
         }
+    }
+
+    var isAvailable: Bool {
+        guard HomeItem.allCases.contains(self) else { return false }
+        if academyCard?.needsDailyCourse == true {
+            return HomeAcademySlot.showsDailyCourse()
+        }
+        return true
+    }
+}
+
+/// 内部版注册到首页的附加卡片。
+public struct HomeAcademyCard: Sendable {
+    public let id: String
+    public let title: String
+    public let icon: String
+    public let needsDailyCourse: Bool
+
+    public init(id: String, title: String, icon: String, needsDailyCourse: Bool) {
+        self.id = id
+        self.title = title
+        self.icon = icon
+        self.needsDailyCourse = needsDailyCourse
     }
 }
 
@@ -37,7 +94,7 @@ public struct HomeLayout: Codable, Equatable, Sendable {
         normalize()
     }
 
-    public static let `default` = HomeLayout()
+    public static var `default`: HomeLayout { HomeLayout() }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -69,14 +126,14 @@ public struct HomeLayout: Codable, Equatable, Sendable {
         order = order.map { available.contains($0) ? (iterator.next() ?? $0) : $0 }
     }
 
-    /// 首页要画的卡片：学员没藏起来的。
+    /// 首页要画的卡片：学员没藏起来、并且对应开关打开了的。
     public func visible() -> [HomeItem] {
-        order.filter(isShown)
+        order.filter { isShown($0) && $0.isAvailable }
     }
 
     /// 此刻能在编辑页里排列的卡片。
     public func available() -> [HomeItem] {
-        order
+        order.filter(\.isAvailable)
     }
 }
 
@@ -126,7 +183,10 @@ extension DependencyValues {
 
 /// 内部包装上的首页附加卡片、设置行和文案。上架包保持空。
 public enum HomeAcademySlot {
-    nonisolated(unsafe) public static var section: (() -> AnyView)?
+    nonisolated(unsafe) public static var cards: [HomeAcademyCard] = []
+    nonisolated(unsafe) public static var card: ((HomeItem) -> AnyView)?
+    nonisolated(unsafe) public static var host: ((@escaping () -> AnyView) -> AnyView)?
+    nonisolated(unsafe) public static var showsDailyCourse: @Sendable () -> Bool = { true }
     nonisolated(unsafe) public static var settingsRows: (() -> AnyView)?
     nonisolated(unsafe) public static var fontScaleSubtitle: String = "应用内文字会跟着变"
     nonisolated(unsafe) public static var restoreMessage: String =

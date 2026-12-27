@@ -156,8 +156,7 @@ public struct WaitView: View {
                     plusButton
                     noteCard
                     ReminderSettingsView(
-                        store: store.scope(state: \.reminder, action: \.reminder),
-                        subtitle: WaitReminderCopy.explanation
+                        store: store.scope(state: \.reminder, action: \.reminder)
                     )
                         .clipShape(RoundedRectangle(cornerRadius: HTZRadius.md, style: .continuous))
                     links

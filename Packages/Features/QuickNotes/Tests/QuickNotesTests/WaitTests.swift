@@ -158,17 +158,42 @@ final class WaitTests: XCTestCase {
         XCTAssertEqual(store.state.carried, 40)
     }
 
-    /// 宽两秒的提醒默认开、时间固定；别的模块仍默认关、时间自选。
-    func testWaitReminderIsOnByDefaultWithFixedTimes() {
+    /// 宽两秒的提醒默认开、三档时间可改；别的模块仍默认关、一天一次。
+    func testWaitReminderIsOnByDefaultWithThreeAdjustableTimes() {
         XCTAssertTrue(NoteModule.wait.defaultReminderIsOn)
-        XCTAssertTrue(NoteModule.wait.hasFixedTimes)
+        XCTAssertTrue(NoteModule.wait.usesWaitSlots)
         XCTAssertTrue(ReminderSettingsFeature.State(module: .wait).setting.isOn)
+        XCTAssertEqual(ReminderSettingsFeature.State(module: .wait).setting.waitTimes, .standard)
         for module in NoteModule.allCases where module != .wait {
             XCTAssertFalse(module.defaultReminderIsOn)
-            XCTAssertFalse(module.hasFixedTimes)
+            XCTAssertFalse(module.usesWaitSlots)
             XCTAssertFalse(ReminderSettingsFeature.State(module: module).setting.isOn)
         }
         XCTAssertEqual(NoteModule.wait.reminderBody, "心情来的时候，宽两秒。")
+    }
+
+    func testWaitReminderTimesCanMoveButStayOrdered() async {
+        let store = TestStore(initialState: ReminderSettingsFeature.State(module: .wait)) {
+            ReminderSettingsFeature()
+        } withDependencies: {
+            $0.reminders = .testValue
+        }
+        store.exhaustivity = .off
+        await store.send(.minutesChanged(9 * 60))
+        XCTAssertEqual(store.state.setting.minutes, 9 * 60)
+        await store.send(.eveningMinutesChanged(15 * 60))
+        XCTAssertEqual(store.state.setting.eveningMinutes, 15 * 60)
+        await store.send(.bedtimeMinutesChanged(21 * 60 + 30))
+        XCTAssertEqual(store.state.setting.bedtimeMinutes, WaitReminderTimes.latestBedtime)
+        await store.send(.eveningMinutesChanged(8 * 60))
+        XCTAssertEqual(store.state.setting.eveningMinutes, 9 * 60 + 1)
+    }
+
+    func testOldWaitReminderSettingWithoutSlotsKeepsTheDefaultTimes() throws {
+        let data = Data(#"{"isOn":true,"minutes":720}"#.utf8)
+        let setting = try JSONDecoder().decode(ReminderSetting.self, from: data)
+        XCTAssertTrue(setting.isOn)
+        XCTAssertEqual(setting.waitTimes, .standard)
     }
 
     /// 默认开着的提醒：第一次来到页面时请求通知权限，允许了就排上，拒绝了就关掉并说明。

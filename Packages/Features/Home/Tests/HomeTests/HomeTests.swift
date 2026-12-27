@@ -123,7 +123,7 @@ final class HomeTests: XCTestCase {
         )
         XCTAssertEqual(stats.todayText, "30分钟")
         XCTAssertEqual(stats.weekText, "40分钟")
-        XCTAssertEqual(stats.monthText, "1小时0分钟")
+        XCTAssertEqual(stats.monthText, "1.0小时")
         XCTAssertEqual(stats.totalMilliseconds, 7_200_000)
         XCTAssertEqual(stats.bars.map { $0.milliseconds }, [0, 0, 0, 0, 0, 600_000, 1_800_000])
     }
@@ -157,7 +157,7 @@ final class HomeTests: XCTestCase {
             now: now,
             calendar: calendar
         )
-        XCTAssertEqual(longMonth.monthText, "1小时30分钟")
+        XCTAssertEqual(longMonth.monthText, "1.5小时")
         XCTAssertEqual(longMonth.monthParts.0, "1.5")
         XCTAssertEqual(longMonth.monthParts.1, "小时")
     }
@@ -227,6 +227,38 @@ final class HomeTests: XCTestCase {
     }
 
     @MainActor
+    func testFavoriteTapUsesLatestLocalPositionWithoutWaitingForHistoryRequest() async {
+        let first = FavoriteItem(id: "a", serverId: "1", sutraItemId: "a", sutraId: "s", title: "甲", sutraName: "专辑", cover: "")
+        let second = FavoriteItem(id: "b", serverId: "2", sutraItemId: "b", sutraId: "s", title: "乙", sutraName: "专辑", cover: "")
+        var state = FavoritesFeature.State()
+        state.items = [first, second]
+        let cached = [homeRecord("b", album: "s", name: "专辑", position: 120_000),
+                      homeRecord("b", album: "s", name: "专辑", position: 30_000)]
+        let requests = LockIsolated(0)
+        let started = LockIsolated<[Double]>([])
+        let store = TestStore(initialState: state) {
+            FavoritesFeature()
+        } withDependencies: {
+            $0.library.cachedHistories = { cached }
+            $0.library.histories = {
+                requests.withValue { $0 += 1 }
+                try await Task.sleep(for: .milliseconds(800))
+                return []
+            }
+            $0.playback.play = { tracks, index, present, position in
+                XCTAssertEqual(tracks.map(\.id), ["a", "b"])
+                XCTAssertEqual(index, 1)
+                XCTAssertTrue(present)
+                started.withValue { $0.append(position) }
+            }
+        }
+        await store.send(.play(second))
+        await store.finish()
+        XCTAssertEqual(requests.value, 0)
+        XCTAssertEqual(started.value, [120])
+    }
+
+    @MainActor
     func testFavoriteAndDownloadPlayContinueFromHistory() async {
         let started = LockIsolated<[(String, Double)]>([])
         let history = ListenHistoryItem(id: "h", sutraItemId: "a", sutraId: "s", title: "甲", sutraName: "专辑", cover: "", lastPosition: 120_000)
@@ -234,14 +266,27 @@ final class HomeTests: XCTestCase {
         var favorites = FavoritesFeature.State()
         let favorite = FavoriteItem(id: "f", serverId: "x", sutraItemId: "a", sutraId: "s", title: "甲", sutraName: "专辑", cover: "")
         favorites.items = [favorite]
+        let cache = LockIsolated<[ListenHistoryItem]>([])
         let favoritesStore = TestStore(initialState: favorites) {
             FavoritesFeature()
         } withDependencies: {
-            $0.library.histories = { [history] }
+            $0.library.cachedAlbums = { [] }
+            $0.library.favorites = { throw URLError(.notConnectedToInternet) }
+            $0.library.cachedCoverURL = { _ in nil }
+            $0.library.coverURL = { _ in nil }
+            $0.library.cachedHistories = { cache.value }
+            $0.library.histories = {
+                cache.setValue([history])
+                return [history]
+            }
             $0.playback.play = { tracks, index, _, position in
                 started.withValue { $0.append((tracks[index].id, position)) }
             }
         }
+        favoritesStore.exhaustivity = .off
+        await favoritesStore.send(.onAppear)
+        await favoritesStore.finish()
+        XCTAssertEqual(cache.value, [history])
         await favoritesStore.send(.play(favorite))
         await favoritesStore.finish()
 

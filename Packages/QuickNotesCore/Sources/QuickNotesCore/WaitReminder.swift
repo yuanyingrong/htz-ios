@@ -33,9 +33,9 @@ public enum WaitReminderCopy {
         "累计 \(carried) 次，今天练到 \(goal) 次就接着算。"
     }
 
-    /// 提醒开关下面的说明：时间是固定的，学员不用选。
-    public static let explanation =
-        "每天 12:00、17:30、20:30 提醒；练到目标就不再提醒"
+    /// 提醒开关下面的说明：带上当前三档时间。
+    /// 开关下面那行说明。三个钟点在下面直接能看到，这里不再重复。
+    public static let explanation = "练到目标就不再提醒"
 
     public static func body(_ kind: WaitReminderKind, carried: Int, goal: Int) -> String {
         switch kind {
@@ -54,13 +54,13 @@ public enum WaitReminderCopy {
 }
 
 public enum WaitReminderKind: String, Equatable, Sendable {
-    /// 中午 12:00。
+    /// 第一档，默认 12:00。
     case daily
-    /// 累计刚断掉的第二天中午 12:00。
+    /// 累计刚断掉的第二天第一档。
     case fresh
-    /// 傍晚 17:30。
+    /// 第二档，默认 17:30。
     case evening
-    /// 睡前 20:30，赶在 21 点早睡之前。
+    /// 第三档，默认 20:30，必须早于 21 点早睡。
     case bedtime
 }
 
@@ -88,8 +88,8 @@ public struct WaitReminderItem: Equatable, Sendable {
 /// 归零提醒：宽两秒当天没练到阶段目标，累计就归零。要让提醒真的有用，有三条：
 ///
 /// 1. **有条件才发**：今天已经练到目标，今天剩下的提醒一条都不排。
-/// 2. **时间固定、分三档**：中午 12:00 → 傍晚 17:30 → 睡前 20:30，学员不用选。
-///    有累计时，傍晚和睡前会说累计有多少、不到会怎样；没有累计就只说今天的目标。
+/// 2. **分三档**：默认 12:00 → 17:30 → 20:30，学员可以改钟点，但要按先后排，第三次早于 21:00。
+///    有累计时，第二档和第三档会说累计有多少、不到会怎样；没有累计就只说今天的目标。
 /// 3. **不过期**：通知文案写进去的只有「昨天为止的累计」和目标，这两个当天不会变。
 ///    往后的日子按「什么都不做」推：今天达标，明天带累计；今天没达标，明天起累计是 0。
 ///    每次点按、回到前台、通知响了之后都会重排。
@@ -108,8 +108,10 @@ public enum WaitReminderPlanner {
     public static func plan(
         entries: [WaitEntry],
         stage: WaitStage,
-        now: Date = Date()
+        now: Date = Date(),
+        times: WaitReminderTimes = .standard
     ) -> [WaitReminderItem] {
+        let times = times.normalized()
         let calendar = NoteCalendar.calendar
         let today = NoteCalendar.startOfDay(now)
         let goal = stage.dailyGoal
@@ -131,9 +133,9 @@ public enum WaitReminderPlanner {
             let noonKind: WaitReminderKind = (offset == 1 && !doneToday && carriedToday > 0) ? .fresh : .daily
 
             let slots: [(WaitReminderKind, Int)] = [
-                (noonKind, dailyMinutes),
-                (.evening, eveningMinutes),
-                (.bedtime, bedtimeMinutes),
+                (noonKind, times.daily),
+                (.evening, times.evening),
+                (.bedtime, times.bedtime),
             ]
             for (kind, minutes) in slots {
                 guard let date = calendar.date(byAdding: .minute, value: minutes, to: day), date > now else { continue }

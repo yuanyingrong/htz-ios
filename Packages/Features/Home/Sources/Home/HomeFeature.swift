@@ -342,6 +342,7 @@ public struct AlbumsFeature {
         case albumsFailed
         case recentLoaded(ListenHistoryItem?)
         case albumTapped(Album)
+        case openSharedAlbum(Album)
         case resumeRecent
         case historyTapped
         case searchTapped
@@ -422,6 +423,13 @@ public struct AlbumsFeature {
 
             case let .recentLoaded(item):
                 state.recent = item
+                return .none
+
+            case let .openSharedAlbum(album):
+                guard album.isLibraryVisible else { return .none }
+                if case let .albumDetail(detail)? = state.path.last, detail.album == album { return .none }
+                state.path.removeAll()
+                state.path.append(.albumDetail(AlbumDetailFeature.State(album: album)))
                 return .none
 
             case let .albumTapped(album):

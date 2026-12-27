@@ -43,10 +43,7 @@ public struct NowPlayingBarView: View {
                         store.send(.openFullPlayer)
                     } label: {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(item.title)
-                                .htzFont(14)
-                                .foregroundColor(PlayerPalette.ink)
-                                .lineLimit(1)
+                            MiniPlayerMarqueeTitle(title: item.title)
                             if let artist = item.artist, !artist.isEmpty {
                                 Text(artist)
                                     .htzFont(11)
@@ -126,6 +123,141 @@ public struct NowPlayingBarView: View {
     }
 }
 
+/// 迷你条标题超长时横向滚动；系统减弱动态效果时仍单行截断。
+private struct MiniPlayerMarqueeTitle: View {
+    let title: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var boxWidth: CGFloat = 0
+    @State private var textWidth: CGFloat = 0
+    @State private var startedAt = Date()
+    @Environment(\.scenePhase) private var scenePhase
+
+    private var canScroll: Bool {
+        !reduceMotion && boxWidth > 0 && textWidth > boxWidth + 1
+    }
+
+    var body: some View {
+        Text(title)
+            .htzFont(14)
+            .foregroundColor(PlayerPalette.ink)
+            .lineLimit(1)
+            .hidden()
+            .overlay(alignment: .leading) {
+                TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !canScroll || scenePhase != .active)) { context in
+                    let frame = MiniPlayerMarquee.frame(
+                        elapsed: context.date.timeIntervalSince(startedAt),
+                        textWidth: Double(textWidth),
+                        boxWidth: Double(boxWidth)
+                    )
+                    Text(title)
+                        .htzFont(14)
+                        .foregroundColor(PlayerPalette.ink)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: canScroll, vertical: false)
+                        .overlay(alignment: .leading) {
+                            if canScroll {
+                                Text(title)
+                                    .htzFont(14)
+                                    .foregroundColor(PlayerPalette.ink)
+                                    .lineLimit(1)
+                                    .fixedSize()
+                                    .offset(x: CGFloat(MiniPlayerMarquee.repeatDistance(
+                                        textWidth: Double(textWidth),
+                                        boxWidth: Double(boxWidth)
+                                    )))
+                            }
+                        }
+                        .offset(x: canScroll ? -CGFloat(frame.offset) : 0)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .mask {
+                            if canScroll {
+                                let edge = min(0.5, MiniPlayerMarquee.fadingEdge / Double(boxWidth))
+                                LinearGradient(
+                                    stops: [
+                                        .init(color: .black.opacity(1 - frame.leftFade), location: 0),
+                                        .init(color: .black, location: edge),
+                                        .init(color: .black, location: 1 - edge),
+                                        .init(color: .clear, location: 1)
+                                    ],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
+                            } else {
+                                Rectangle()
+                            }
+                        }
+                }
+            }
+            .clipped()
+            .background(widthReader)
+            .onChange(of: title) { _ in startedAt = Date() }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(title)
+    }
+
+    private var widthReader: some View {
+        GeometryReader { geo in
+            Color.clear
+                .onAppear { boxWidth = geo.size.width }
+                .onChange(of: geo.size.width) { boxWidth = $0 }
+                .overlay(alignment: .leading) {
+                    Text(title)
+                        .htzFont(14)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .hidden()
+                        .background(
+                            GeometryReader { textGeo in
+                                Color.clear
+                                    .onAppear { textWidth = textGeo.size.width }
+                                    .onChange(of: textGeo.size.width) { textWidth = $0 }
+                            }
+                        )
+                }
+        }
+    }
+
+}
+
+/// 与 Android TextView 的 marquee 相同：标题向左移出，下一份标题从右侧接上。
+enum MiniPlayerMarquee {
+    /// 与 Android 相同，每秒 30 点。
+    static let speed: Double = 30
+    static let restartPause: Double = 1.2
+    static let fadingEdge: Double = 12
+
+    static func repeatDistance(textWidth: Double, boxWidth: Double) -> Double {
+        textWidth + boxWidth / 3
+    }
+
+    static func frame(elapsed: Double, textWidth: Double, boxWidth: Double) -> (offset: Double, leftFade: Double) {
+        guard boxWidth > 0, textWidth > boxWidth else { return (0, 0) }
+        let distance = repeatDistance(textWidth: textWidth, boxWidth: boxWidth)
+        let travel = distance / speed
+        let time = max(0, elapsed).truncatingRemainder(dividingBy: travel + restartPause)
+        // 每轮结束后，接上来的标题已回到起始位置，停顿后再开始下一轮。
+        let offset = time < travel ? time * speed : 0
+        let leftFade = offset <= textWidth + boxWidth / 6 ? min(1, offset / fadingEdge) : 0
+        return (offset, leftFade)
+    }
+}
+
+/// 全屏播放从左缘右滑返回。位移或速度够了才关，竖滑和进度条拖动不带走。
+enum FullPlayerDismiss {
+    static let edgeWidth: CGFloat = 24
+    static let distance: CGFloat = 80
+    static let predictedDistance: CGFloat = 140
+
+    static func isEdgeStart(_ startX: CGFloat) -> Bool {
+        startX <= edgeWidth
+    }
+
+    static func shouldClose(translation: CGSize, predicted: CGSize) -> Bool {
+        guard translation.width > 0, abs(translation.width) >= abs(translation.height) else { return false }
+        return translation.width >= distance || predicted.width >= predictedDistance
+    }
+}
+
 public struct FullPlayerView: View {
     @ComposableArchitecture.Bindable var store: StoreOf<PlayerFeature>
     @State private var showFont = false
@@ -133,6 +265,10 @@ public struct FullPlayerView: View {
     @State private var showTimer = false
     @State private var showSpeed = false
     @State private var showShare = false
+    @State private var dismissDrag: CGFloat = 0
+    @State private var isSwipingBack = false
+    @StateObject private var backdrop = FullPlayerBackdrop()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var scrubPreview = ScrubPreview()
 
     public init(store: StoreOf<PlayerFeature>) {
@@ -154,14 +290,18 @@ public struct FullPlayerView: View {
                                 store.send(.setLyricKind(store.lyricKind == .original ? .explanation : .original))
                             }
                         }
+                        // 没有歌词时调字号没有意义；占位保留，歌词到了版面不跳。
                         chip("字号", selected: showFont) { showFont.toggle() }
+                            .opacity(store.lyricLines.isEmpty ? 0 : 1)
+                            .disabled(store.lyricLines.isEmpty)
+                            .accessibilityHidden(store.lyricLines.isEmpty)
                         Spacer()
                     }
                     .padding(.horizontal, 20)
                     .padding(.top, 12)
                     .padding(.bottom, 10)
 
-                    if showFont {
+                    if showFont, !store.lyricLines.isEmpty {
                         HStack(spacing: 10) {
                             Text("字号")
                                 .htzFont(13)
@@ -188,8 +328,6 @@ public struct FullPlayerView: View {
                     }
 
                     PlayerLyricSection(store: store, scrubPreview: scrubPreview)
-                        .clipShape(RoundedRectangle(cornerRadius: 22))
-                        .overlay(RoundedRectangle(cornerRadius: 22).stroke(PlayerPalette.line, lineWidth: 1))
                         .padding(.horizontal, 20)
 
                     controlPanel
@@ -230,6 +368,67 @@ public struct FullPlayerView: View {
                 .htzToast($store.toast.sending(\.toastChanged))
                 .onAppear { store.send(.fullPlayerAppeared) }
                 .onDisappear { store.send(.fullPlayerDisappeared) }
+            }
+            .background {
+                if dismissDrag > 0 {
+                    PlayerPalette.bg
+                        .ignoresSafeArea()
+                        .shadow(color: .black.opacity(0.15), radius: 8, x: -3)
+                }
+            }
+            .offset(x: dismissDrag)
+            .background {
+                FullPlayerBackdropProbe(backdrop: backdrop)
+            }
+            .simultaneousGesture(edgeDismissGesture)
+        }
+    }
+
+    private var edgeDismissGesture: some Gesture {
+        DragGesture(minimumDistance: 12, coordinateSpace: .global)
+            .onChanged { value in
+                guard !isSwipingBack else { return }
+                guard FullPlayerDismiss.isEdgeStart(value.startLocation.x) else { return }
+                guard value.translation.width > 0,
+                      abs(value.translation.width) >= abs(value.translation.height) else { return }
+                backdrop.show()
+                dismissDrag = value.translation.width
+            }
+            .onEnded { value in
+                guard !isSwipingBack else { return }
+                guard FullPlayerDismiss.isEdgeStart(value.startLocation.x),
+                      FullPlayerDismiss.shouldClose(
+                        translation: value.translation,
+                        predicted: value.predictedEndTranslation
+                      ) else {
+                    if dismissDrag > 0 {
+                        withAnimation(.easeOut(duration: 0.2)) { dismissDrag = 0 }
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .seconds(0.22))
+                            if dismissDrag == 0, !isSwipingBack { backdrop.hide() }
+                        }
+                    }
+                    return
+                }
+                finishSwipeBack()
+            }
+    }
+
+    private func finishSwipeBack() {
+        isSwipingBack = true
+        let width = backdrop.presentedController?.view.window?.bounds.width ?? UIScreen.main.bounds.width
+        let duration = reduceMotion ? 0.0 : 0.22
+        withAnimation(.easeOut(duration: duration)) {
+            dismissDrag = width + 20
+        }
+        Task { @MainActor in
+            if duration > 0 {
+                try? await Task.sleep(for: .seconds(duration))
+            }
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                store.send(.closeFullPlayer)
             }
         }
     }
@@ -448,15 +647,55 @@ private struct PlayerLyricSection: View {
                 let ms = Int(t * 1000)
                 return store.lyricLines.lastIndex { $0.millisecond <= ms }
             }
-            LyricPage(
-                lines: store.lyricLines,
-                activeIndex: scrubPreview.time != nil ? previewIndex : store.activeLyricIndex,
-                fontSize: store.lyricFontSize,
-                isScrubbing: scrubPreview.time != nil,
-                onSelect: { store.send(.seek($0)) }
-            )
-            .equatable()
-            .background(Color.white)
+            if store.lyricLines.isEmpty {
+                CoverStage(url: store.currentItem?.imageUrl, isPlaying: store.isPlaying)
+            } else {
+                LyricPage(
+                    lines: store.lyricLines,
+                    activeIndex: scrubPreview.time != nil ? previewIndex : store.activeLyricIndex,
+                    fontSize: store.lyricFontSize,
+                    isScrubbing: scrubPreview.time != nil,
+                    onSelect: { store.send(.seek($0)) }
+                )
+                .equatable()
+                // 歌词直接落在纸色底上，上下两端渐隐。
+                .mask {
+                    LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: 0),
+                            .init(color: .black, location: 0.1),
+                            .init(color: .black, location: 0.9),
+                            .init(color: .clear, location: 1)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                }
+            }
+        }
+    }
+}
+
+/// 没有歌词时放大封面。播放时略微放大，暂停时收回。
+private struct CoverStage: View {
+    let url: URL?
+    let isPlaying: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        GeometryReader { geo in
+            let side = max(0, min(geo.size.width * 0.82, geo.size.height - 72))
+            VStack(spacing: 24) {
+                HTZRemoteImage(url, radius: 20)
+                    .frame(width: side, height: side)
+                    .shadow(color: PlayerPalette.shadow.opacity(isPlaying ? 0.28 : 0.14), radius: isPlaying ? 24 : 12, y: 10)
+                    .scaleEffect(isPlaying || reduceMotion ? 1 : 0.92)
+                    .animation(.spring(response: 0.5, dampingFraction: 0.7), value: isPlaying)
+                Text("暂无歌词")
+                    .htzFont(13)
+                    .foregroundColor(PlayerPalette.label)
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
         }
     }
 }
@@ -636,24 +875,18 @@ private struct LyricPage: View, Equatable {
                     ScrollView(showsIndicators: false) {
                         VStack(spacing: 26) {
                             Color.clear.frame(height: geo.size.height * 0.42)
-                            if lines.isEmpty {
-                                Text("暂无歌词")
-                                    .foregroundColor(PlayerPalette.label)
+                            ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
+                                Text(line.text)
+                                    .font(.system(size: fontSize, weight: index == activeIndex ? .semibold : .regular))
+                                    .foregroundColor(index == activeIndex ? PlayerPalette.lyricActive : PlayerPalette.sub)
+                                    .multilineTextAlignment(.center)
                                     .frame(maxWidth: .infinity)
-                            } else {
-                                ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
-                                    Text(line.text)
-                                        .font(.system(size: fontSize, weight: index == activeIndex ? .semibold : .regular))
-                                        .foregroundColor(index == activeIndex ? PlayerPalette.lyricActive : PlayerPalette.lyric)
-                                        .multilineTextAlignment(.center)
-                                        .frame(maxWidth: .infinity)
-                                        .contentShape(Rectangle())
-                                        .onTapGesture {
-                                            follow = true
-                                            onSelect(line.time)
-                                        }
-                                        .id(index)
-                                }
+                                    .contentShape(Rectangle())
+                                    .onTapGesture {
+                                        follow = true
+                                        onSelect(line.time)
+                                    }
+                                    .id(index)
                             }
                             Color.clear.frame(height: geo.size.height * 0.42)
                         }

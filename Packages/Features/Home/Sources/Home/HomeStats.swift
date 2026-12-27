@@ -13,9 +13,11 @@ public enum HomeStats {
         var totalMilliseconds = 0
         var monthMilliseconds = 0
         var completedLessons = 0
-        var todayText = "0秒"
-        var weekText = "0秒"
-        var monthText = "0秒"
+        var todayMilliseconds = 0
+        var weekMilliseconds = 0
+        var todayText: String { HomeStats.formatDuration(todayMilliseconds) }
+        var weekText: String { HomeStats.formatDuration(weekMilliseconds) }
+        var monthText: String { HomeStats.formatDuration(monthMilliseconds) }
         var bars: [Bar] = []
         /// Merged per-day totals (`yyyy-MM-dd` → ms) these numbers were computed from.
         var durations: [String: Int] = [:]
@@ -36,7 +38,7 @@ public enum HomeStats {
         stats.durations = durations
         stats.totalMilliseconds = durations.values.reduce(0, +)
         let today = dayKey(now, calendar: calendar)
-        stats.todayText = formatDuration(durations[today] ?? 0)
+        stats.todayMilliseconds = durations[today] ?? 0
 
         var week = 0
         let weekday = calendar.component(.weekday, from: now)
@@ -48,7 +50,7 @@ public enum HomeStats {
                 }
             }
         }
-        stats.weekText = formatDuration(week)
+        stats.weekMilliseconds = week
 
         var month = 0
         let day = calendar.component(.day, from: now)
@@ -60,7 +62,6 @@ public enum HomeStats {
             }
         }
         stats.monthMilliseconds = month
-        stats.monthText = formatDuration(month)
 
         var bars: [Bar] = []
         for offset in stride(from: 6, through: 0, by: -1) {
@@ -82,14 +83,16 @@ public enum HomeStats {
         return (String(minutes), "分钟")
     }
 
-    static func formatDuration(_ milliseconds: Int) -> String {
+    /// 数字和单位分开，和累计学习同一种写法；不到 1 分钟写秒。
+    static func durationParts(_ milliseconds: Int) -> (String, String) {
         let seconds = milliseconds / 1000
-        let minutes = seconds / 60
-        let hours = minutes / 60
-        let remain = minutes % 60
-        if hours > 0 { return "\(hours)小时\(remain)分钟" }
-        if minutes > 0 { return "\(minutes)分钟" }
-        return "\(seconds)秒"
+        if seconds < 60 { return (String(seconds), "秒") }
+        return splitDuration(milliseconds)
+    }
+
+    static func formatDuration(_ milliseconds: Int) -> String {
+        let parts = durationParts(milliseconds)
+        return parts.0 + parts.1
     }
 
     /// Study time/lessons only: cheap enough to re-run whenever the Home tab is shown or playback pauses.
